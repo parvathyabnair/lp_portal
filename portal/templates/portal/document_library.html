@@ -1,0 +1,204 @@
+{% extends 'portal/base.html' %}
+
+{% block title %}Document Library | CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="row mb-3 align-items-center">
+    <div class="col-md-7">
+        <h2 class="fw-bold mb-1">
+            <i class="bi bi-folder2-open text-success me-2"></i>Product Document Library
+        </h2>
+        <p class="text-secondary small mb-0">
+            Official Safety Data Sheets (SDS), Technical Data Sheets (TDS), Product Labels, and Declarations of Conformity.
+        </p>
+    </div>
+    <div class="col-md-5 text-md-end mt-3 mt-md-0 d-flex justify-content-md-end align-items-center gap-2">
+        <a href="{% url 'product_catalog' %}" class="btn btn-outline-secondary btn-sm px-3 py-2">
+            <i class="bi bi-grid me-1"></i> Product Grid Catalog
+        </a>
+        <a href="{% url 'batch_search' %}" class="btn btn-outline-success btn-sm px-3 py-2">
+            <i class="bi bi-upc-scan me-1"></i> Batch Search &rarr;
+        </a>
+    </div>
+</div>
+
+<!-- Search & Filtering Bar -->
+<div class="card card-canna border-0 shadow-sm p-3 mb-4">
+    <form method="get" class="row g-2 align-items-center">
+        <!-- Search Keyword -->
+        <div class="col-lg-3 col-md-6">
+            <div class="input-group">
+                <span class="input-group-text bg-white border-end-0 text-muted">
+                    <i class="bi bi-search"></i>
+                </span>
+                <input type="text" name="q" class="form-control border-start-0 ps-0" placeholder="Product, code, or title..." value="{{ selected_q }}">
+            </div>
+        </div>
+
+        <!-- Country Filter (Scoped) -->
+        <div class="col-lg-2 col-md-3 col-6">
+            <select name="country" class="form-select" onchange="this.form.submit()">
+                {% if user.is_global_admin %}
+                <option value="ALL">All Countries</option>
+                {% endif %}
+                {% for country in allowed_countries %}
+                <option value="{{ country.code }}" {% if selected_country == country.code %}selected{% endif %}>
+                    {{ country.name }} ({{ country.code }})
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <!-- Category Filter -->
+        <div class="col-lg-2 col-md-3 col-6">
+            <select name="category" class="form-select" onchange="this.form.submit()">
+                <option value="ALL">All Categories</option>
+                {% for cat in categories %}
+                <option value="{{ cat.code }}" {% if selected_category == cat.code %}selected{% endif %}>
+                    {{ cat.name }}
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <!-- Language Filter -->
+        <div class="col-lg-2 col-md-3 col-6">
+            <select name="lang" class="form-select" onchange="this.form.submit()">
+                <option value="ALL">All Languages</option>
+                {% for lang in languages %}
+                <option value="{{ lang.code }}" {% if selected_lang == lang.code %}selected{% endif %}>
+                    {{ lang.name }}
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <!-- Document Type Selector Pills -->
+        <div class="col-lg-3 col-md-9 col-12 d-flex flex-wrap gap-1 justify-content-lg-end mt-2 mt-lg-0">
+            <a href="?q={{ selected_q }}&country={{ selected_country }}&lang={{ selected_lang }}&category={{ selected_category }}&type=" class="btn btn-sm {% if not selected_type %}btn-dark{% else %}btn-outline-secondary{% endif %}">
+                All
+            </a>
+            {% for dtype_code, dtype_label in doc_types %}
+            <a href="?q={{ selected_q }}&country={{ selected_country }}&lang={{ selected_lang }}&category={{ selected_category }}&type={{ dtype_code }}" class="btn btn-sm {% if selected_type == dtype_code %}btn-dark{% else %}btn-outline-secondary{% endif %}">
+                {{ dtype_code }}
+            </a>
+            {% endfor %}
+            {% if selected_q or selected_type or selected_category != 'ALL' or selected_lang != 'ALL' %}
+            <a href="{% url 'document_library' %}?country={{ selected_country }}" class="btn btn-sm btn-outline-danger" title="Clear Filters">
+                <i class="bi bi-x-circle"></i>
+            </a>
+            {% endif %}
+        </div>
+    </form>
+</div>
+
+<!-- Active Filter Pills Feedback -->
+<div class="d-flex align-items-center justify-content-between mb-3 text-secondary small">
+    <div>
+        Found <strong>{{ total_count }}</strong> document{{ total_count|pluralize }}
+        {% if selected_country and selected_country != 'ALL' %}
+            for <strong>{{ selected_country }}</strong>
+        {% endif %}
+        {% if selected_type %}
+            filtered by <strong>{{ selected_type }}</strong>
+        {% endif %}
+    </div>
+    {% if user.user_country %}
+    <div class="text-muted">
+        <i class="bi bi-geo-alt me-1"></i> Operating Country: <strong>{{ user.user_country.name }}</strong>
+    </div>
+    {% endif %}
+</div>
+
+<!-- Documents Table/Grid -->
+{% if documents %}
+<div class="card card-canna border-0 shadow-sm overflow-hidden">
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-light text-secondary text-uppercase small" style="font-size: 0.72rem; letter-spacing: 0.5px;">
+                <tr>
+                    <th scope="col" class="ps-4">Document Title & Product</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Country & Lang</th>
+                    <th scope="col">Version</th>
+                    <th scope="col">Effective Date</th>
+                    <th scope="col" class="text-end pe-4">Actions (Preview & Download)</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for doc in documents %}
+                <tr>
+                    <td class="ps-4 py-3">
+                        <div class="fw-bold text-dark">{{ doc.title }}</div>
+                        <div class="text-muted small">
+                            <span class="badge bg-light text-secondary border me-1">{{ doc.product.product_code }}</span>
+                            <a href="{% url 'product_detail' doc.product.id %}" class="text-decoration-none text-secondary">
+                                {{ doc.product.name }} &rarr;
+                            </a>
+                        </div>
+                    </td>
+                    <td>
+                        {% if doc.doc_type == 'SDS' %}
+                            <span class="badge badge-sds px-2 py-1"><i class="bi bi-shield-shaded me-1"></i> SDS</span>
+                        {% elif doc.doc_type == 'TDS' %}
+                            <span class="badge badge-tds px-2 py-1"><i class="bi bi-file-earmark-text me-1"></i> TDS</span>
+                        {% elif doc.doc_type == 'LABEL' %}
+                            <span class="badge badge-label px-2 py-1"><i class="bi bi-tag me-1"></i> Label</span>
+                        {% elif doc.doc_type == 'REG_CERT' %}
+                            <span class="badge badge-reg px-2 py-1"><i class="bi bi-award me-1"></i> Reg Cert</span>
+                        {% else %}
+                            <span class="badge badge-doc px-2 py-1"><i class="bi bi-patch-check me-1"></i> {{ doc.doc_type }}</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <div class="d-flex align-items-center gap-1">
+                            <span class="fw-semibold">{{ doc.country.name }}</span>
+                            <span class="text-muted small">({{ doc.language.name }})</span>
+                        </div>
+                    </td>
+                    <td>
+                        <span class="badge bg-light text-dark border">{{ doc.version }}</span>
+                    </td>
+                    <td class="text-muted small">
+                        {{ doc.effective_date|default:"-" }}
+                    </td>
+                    <td class="text-end pe-4">
+                        {% if doc.file %}
+                        <div class="d-inline-flex gap-1">
+                            <!-- 5.2.7 Inline Browser Preview -->
+                            <button type="button" class="btn btn-sm btn-outline-secondary px-3" onclick="openPdfPreview('{% url 'preview_document' doc.id %}', '{% url 'download_document' doc.id %}', '{{ doc.title|escapejs }}')">
+                                <i class="bi bi-eye me-1"></i> Preview
+                            </button>
+                            <!-- Direct Individual Download -->
+                            <a href="{% url 'download_document' doc.id %}" class="btn btn-sm btn-canna px-3">
+                                <i class="bi bi-download me-1"></i> Download
+                            </a>
+                        </div>
+                        {% else %}
+                        <span class="text-muted small">Unavailable</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% else %}
+<div class="card card-canna border-0 shadow-sm p-5 text-center">
+    <div class="mb-3">
+        <i class="bi bi-journal-x fs-1 text-muted"></i>
+    </div>
+    <h5 class="fw-bold text-dark mb-1">No documents found</h5>
+    <p class="text-muted small mb-3">
+        No documents matched your current search filters for the selected country.
+    </p>
+    <div>
+        <a href="{% url 'document_library' %}?country={{ selected_country }}" class="btn btn-outline-secondary btn-sm px-3">
+            Reset Filters
+        </a>
+    </div>
+</div>
+{% endif %}
+
+{% endblock %}

@@ -1,0 +1,274 @@
+{% extends 'portal/base.html' %}
+
+{% block title %}LP Account Approvals | CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="row mb-4 align-items-center">
+    <div class="col-md-8">
+        <h2 class="fw-bold mb-1">
+            <i class="bi bi-person-check-fill text-success me-2"></i>Entity Profile Approvals Dashboard
+        </h2>
+        <p class="text-secondary small mb-0">
+            Review, approve, activate, or reject Licensed Producer (LP) customer accounts for your Legal Entity / Country.
+        </p>
+    </div>
+    <div class="col-md-4 text-md-end mt-3 mt-md-0">
+        <span class="badge bg-light text-dark border p-2">
+            <i class="bi bi-shield-shaded text-success me-1"></i> Administrator: <strong>{{ user.first_name }} {{ user.last_name }}</strong>
+            {% if user.user_entity %} ({{ user.user_entity.code }}){% endif %}
+        </span>
+    </div>
+</div>
+
+<!-- Stat Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-6 col-lg-3">
+        <a href="?status=pending_approval" class="card card-canna border-0 shadow-sm p-3 text-decoration-none {% if selected_status == 'pending_approval' %}border border-warning border-2{% endif %}">
+            <div class="d-flex justify-content-between align-items-center">
+                <div>
+                    <div class="text-muted small fw-bold text-uppercase">Pending Approval</div>
+                    <div class="fs-3 fw-bold text-warning">{{ pending_count }}</div>
+                </div>
+                <div class="p-3 rounded-circle bg-warning-subtle text-warning fs-4">
+                    <i class="bi bi-clock-history"></i>
+                </div>
+            </div>
+        </a>
+    </div>
+
+    <div class="col-6 col-lg-3">
+        <a href="?status=active" class="card card-canna border-0 shadow-sm p-3 text-decoration-none {% if selected_status == 'active' %}border border-success border-2{% endif %}">
+            <div class="d-flex justify-content-between align-items-center">
+                <div>
+                    <div class="text-muted small fw-bold text-uppercase">Active LP Accounts</div>
+                    <div class="fs-3 fw-bold text-success">{{ active_count }}</div>
+                </div>
+                <div class="p-3 rounded-circle bg-success-subtle text-success fs-4">
+                    <i class="bi bi-check-circle"></i>
+                </div>
+            </div>
+        </a>
+    </div>
+
+    <div class="col-6 col-lg-3">
+        <a href="?status=rejected" class="card card-canna border-0 shadow-sm p-3 text-decoration-none {% if selected_status == 'rejected' %}border border-danger border-2{% endif %}">
+            <div class="d-flex justify-content-between align-items-center">
+                <div>
+                    <div class="text-muted small fw-bold text-uppercase">Rejected</div>
+                    <div class="fs-3 fw-bold text-danger">{{ rejected_count }}</div>
+                </div>
+                <div class="p-3 rounded-circle bg-danger-subtle text-danger fs-4">
+                    <i class="bi bi-x-circle"></i>
+                </div>
+            </div>
+        </a>
+    </div>
+
+    <div class="col-6 col-lg-3">
+        <a href="?status=deactivated" class="card card-canna border-0 shadow-sm p-3 text-decoration-none {% if selected_status == 'deactivated' %}border border-secondary border-2{% endif %}">
+            <div class="d-flex justify-content-between align-items-center">
+                <div>
+                    <div class="text-muted small fw-bold text-uppercase">Deactivated</div>
+                    <div class="fs-3 fw-bold text-secondary">{{ deactivated_count }}</div>
+                </div>
+                <div class="p-3 rounded-circle bg-light text-secondary fs-4">
+                    <i class="bi bi-slash-circle"></i>
+                </div>
+            </div>
+        </a>
+    </div>
+</div>
+
+<!-- Filter Controls -->
+<div class="card card-canna border-0 shadow-sm p-3 mb-4">
+    <form method="get" class="row g-2 align-items-center">
+        <div class="col-md-4">
+            <div class="input-group">
+                <span class="input-group-text bg-white border-end-0 text-muted"><i class="bi bi-search"></i></span>
+                <input type="text" name="q" class="form-control border-start-0 ps-0" placeholder="Search email, company, or contact..." value="{{ search_query }}">
+            </div>
+        </div>
+
+        <div class="col-md-3">
+            <select name="status" class="form-select" onchange="this.form.submit()">
+                <option value="ALL" {% if selected_status == 'ALL' %}selected{% endif %}>All Statuses</option>
+                <option value="pending_approval" {% if selected_status == 'pending_approval' %}selected{% endif %}>Pending Approval ({{ pending_count }})</option>
+                <option value="active" {% if selected_status == 'active' %}selected{% endif %}>Active ({{ active_count }})</option>
+                <option value="rejected" {% if selected_status == 'rejected' %}selected{% endif %}>Rejected ({{ rejected_count }})</option>
+                <option value="deactivated" {% if selected_status == 'deactivated' %}selected{% endif %}>Deactivated ({{ deactivated_count }})</option>
+            </select>
+        </div>
+
+        {% if user.is_global_admin %}
+        <div class="col-md-2">
+            <select name="entity" class="form-select" onchange="this.form.submit()">
+                <option value="ALL">All Legal Entities</option>
+                {% for entity in legal_entities %}
+                <option value="{{ entity.code }}" {% if selected_entity == entity.code %}selected{% endif %}>
+                    {{ entity.code }}
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+
+        <div class="col-md-2">
+            <select name="country" class="form-select" onchange="this.form.submit()">
+                <option value="ALL">All Countries</option>
+                {% for c in countries %}
+                <option value="{{ c.code }}" {% if selected_country == c.code %}selected{% endif %}>
+                    {{ c.name }} ({{ c.code }})
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="col-md-1 text-end">
+            <a href="{% url 'approval_dashboard' %}" class="btn btn-outline-secondary w-100" title="Reset Filters">
+                <i class="bi bi-arrow-counterclockwise"></i>
+            </a>
+        </div>
+    </form>
+</div>
+
+<!-- Requests Table -->
+{% if lp_users %}
+<div class="card card-canna border-0 shadow-sm overflow-hidden">
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-light text-secondary text-uppercase small" style="font-size: 0.72rem; letter-spacing: 0.5px;">
+                <tr>
+                    <th scope="col" class="ps-4">Company & Country</th>
+                    <th scope="col">Contact Person</th>
+                    <th scope="col">Legal Entity</th>
+                    <th scope="col">Registered</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="text-end pe-4">Approval Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for lp in lp_users %}
+                <tr>
+                    <td class="ps-4 py-3">
+                        <div class="fw-bold text-dark">
+                            {{ lp.lp_profile.company_name|default:"(No Company Name)" }}
+                        </div>
+                        <div class="text-muted small">
+                            <i class="bi bi-geo-alt me-1 text-danger"></i>
+                            {{ lp.user_country.name|default:"-" }} ({{ lp.user_country.code|default:"-" }})
+                            {% if lp.lp_profile.phone %}• {{ lp.lp_profile.phone }}{% endif %}
+                        </div>
+                    </td>
+                    <td>
+                        <div class="fw-semibold">{{ lp.first_name }} {{ lp.last_name }}</div>
+                        <div class="text-muted small">{{ lp.email }}</div>
+                    </td>
+                    <td>
+                        <span class="badge bg-light text-dark border">
+                            {{ lp.user_entity.code|default:"Unassigned" }}
+                        </span>
+                    </td>
+                    <td class="text-muted small">
+                        {{ lp.created_at|date:"M d, Y H:i" }}
+                    </td>
+                    <td>
+                        {% if lp.status == 'pending_approval' %}
+                            <span class="badge bg-warning-subtle text-warning border border-warning-subtle px-2 py-1">
+                                <i class="bi bi-clock-history me-1"></i> Pending
+                            </span>
+                        {% elif lp.status == 'active' %}
+                            <span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1">
+                                <i class="bi bi-check-circle-fill me-1"></i> Active
+                            </span>
+                        {% elif lp.status == 'rejected' %}
+                            <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2 py-1" title="{{ lp.lp_profile.rejection_reason }}">
+                                <i class="bi bi-x-circle-fill me-1"></i> Rejected
+                            </span>
+                        {% else %}
+                            <span class="badge bg-secondary-subtle text-secondary px-2 py-1">
+                                Deactivated
+                            </span>
+                        {% endif %}
+                    </td>
+                    <td class="text-end pe-4">
+                        <div class="d-inline-flex gap-1">
+                            {% if lp.status == 'pending_approval' or lp.status == 'rejected' %}
+                                <!-- Approve Button -->
+                                <form method="post" action="{% url 'approve_user' lp.id %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-sm btn-success px-3 fw-semibold">
+                                        <i class="bi bi-check-lg me-1"></i> Approve
+                                    </button>
+                                </form>
+
+                                <!-- Reject Button Triggering Modal -->
+                                <button type="button" class="btn btn-sm btn-outline-danger px-2" data-bs-toggle="modal" data-bs-target="#rejectModal{{ lp.id }}">
+                                    <i class="bi bi-x-lg"></i> Reject
+                                </button>
+
+                                <!-- Rejection Modal -->
+                                <div class="modal fade text-start" id="rejectModal{{ lp.id }}" tabindex="-1" aria-labelledby="rejectModalLabel{{ lp.id }}" aria-hidden="true">
+                                    <div class="modal-dialog">
+                                        <div class="modal-content">
+                                            <form method="post" action="{% url 'reject_user' lp.id %}">
+                                                {% csrf_token %}
+                                                <div class="modal-header">
+                                                    <h5 class="modal-title fs-6 fw-bold" id="rejectModalLabel{{ lp.id }}">
+                                                        Reject Registration for {{ lp.email }}
+                                                    </h5>
+                                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                                                </div>
+                                                <div class="modal-body">
+                                                    <p class="small text-muted mb-3">
+                                                        Provide the reason why this Licensed Producer account cannot be activated at this time:
+                                                    </p>
+                                                    <div class="mb-3">
+                                                        {{ rejection_form.reason }}
+                                                    </div>
+                                                </div>
+                                                <div class="modal-footer">
+                                                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                                                    <button type="submit" class="btn btn-sm btn-danger fw-bold">Confirm Rejection</button>
+                                                </div>
+                                            </form>
+                                        </div>
+                                    </div>
+                                </div>
+                            {% elif lp.status == 'active' %}
+                                <!-- Deactivate Button -->
+                                <form method="post" action="{% url 'toggle_user_active' lp.id %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-sm btn-outline-secondary px-3" onclick="return confirm('Deactivate this LP customer account?')">
+                                        <i class="bi bi-slash-circle me-1"></i> Deactivate
+                                    </button>
+                                </form>
+                            {% elif lp.status == 'deactivated' %}
+                                <!-- Reactivate Button -->
+                                <form method="post" action="{% url 'toggle_user_active' lp.id %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-sm btn-outline-success px-3">
+                                        <i class="bi bi-arrow-repeat me-1"></i> Reactivate
+                                    </button>
+                                </form>
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% else %}
+<div class="card card-canna border-0 shadow-sm p-5 text-center">
+    <div class="mb-3">
+        <i class="bi bi-people fs-1 text-muted"></i>
+    </div>
+    <h5 class="fw-bold text-dark mb-1">No user registrations found</h5>
+    <p class="text-muted small mb-0">
+        No applicants matched the selected filters.
+    </p>
+</div>
+{% endif %}
+
+{% endblock %}

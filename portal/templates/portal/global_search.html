@@ -1,0 +1,233 @@
+{% extends 'portal/base.html' %}
+
+{% block title %}Search: {{ query }} | CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="row mb-4 align-items-center">
+    <div class="col-md-8">
+        <h2 class="fw-bold mb-1">
+            <i class="bi bi-search text-success me-2"></i>Unified Search Results
+        </h2>
+        <p class="text-secondary small mb-0">
+            Relational results for query: <strong class="text-dark">"{{ query }}"</strong>
+        </p>
+    </div>
+    <div class="col-md-4 text-md-end mt-2 mt-md-0">
+        <a href="{% url 'product_catalog' %}" class="btn btn-outline-secondary btn-sm">
+            &larr; Back to Catalog
+        </a>
+    </div>
+</div>
+
+{% if has_results %}
+
+    <!-- 1. Relational Batch Matches (Batch Number + Associated Product + QCC Report) -->
+    {% if batch_matches %}
+    <div class="mb-5">
+        <div class="d-flex align-items-center gap-2 mb-3">
+            <span class="p-2 rounded bg-success-subtle text-success fs-5">
+                <i class="bi bi-upc-scan"></i>
+            </span>
+            <h4 class="fw-bold mb-0 text-dark">
+                Batch Matches <span class="badge bg-success ms-1 small">{{ batch_matches.count }}</span>
+            </h4>
+        </div>
+
+        {% for batch in batch_matches %}
+        <div class="card card-canna border-0 shadow-sm rounded-4 overflow-hidden mb-3" style="border-left: 6px solid #198754 !important;">
+            <div class="card-header bg-white py-3 px-4 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-1 fs-6 fw-bold">
+                        <i class="bi bi-check-circle-fill me-1"></i> {{ batch.batch_number }}
+                    </span>
+                    <span class="badge bg-light text-dark border">
+                        Status: <strong class="text-success text-uppercase">{{ batch.status }}</strong>
+                    </span>
+                </div>
+                <div class="text-muted small">
+                    ERP Ref: <strong>{{ batch.external_erp_id|default:"Direct Lab Release" }}</strong>
+                </div>
+            </div>
+
+            <div class="card-body p-4">
+                <div class="row g-4 align-items-center">
+                    <!-- Associated Product Info -->
+                    <div class="col-lg-7">
+                        <div class="d-flex align-items-center gap-2 mb-1">
+                            <span class="badge bg-secondary text-white">{{ batch.product.product_code }}</span>
+                            {% if batch.product.category %}
+                            <span class="badge bg-light text-dark border">{{ batch.product.category.name }}</span>
+                            {% endif %}
+                        </div>
+                        <h4 class="fw-bold text-dark mb-2">
+                            <a href="{% url 'product_detail' batch.product.id %}" class="text-decoration-none text-dark">
+                                {{ batch.product.name }} &rarr;
+                            </a>
+                        </h4>
+                        <p class="text-secondary small mb-3">
+                            {{ batch.product.short_description|default:batch.product.description|truncatewords:20 }}
+                        </p>
+
+                        <div class="row g-2 text-center">
+                            <div class="col-6">
+                                <div class="p-2 rounded bg-light border small">
+                                    <div class="text-muted" style="font-size: 0.72rem;">PRODUCTION DATE</div>
+                                    <div class="fw-bold text-dark">{{ batch.production_date|default:"-" }}</div>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="p-2 rounded bg-light border small">
+                                    <div class="text-muted" style="font-size: 0.72rem;">EXPIRY DATE</div>
+                                    <div class="fw-bold text-dark">{{ batch.expiry_date|default:"-" }}</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Quality Control Certificate Action Area -->
+                    <div class="col-lg-5 text-center text-lg-end border-start-lg ps-lg-4">
+                        <div class="p-3 bg-light rounded-3 mb-3 text-start">
+                            <div class="fw-bold small text-dark mb-1">
+                                <i class="bi bi-file-earmark-pdf-fill text-danger me-1"></i> Quality Control Certificate (QCC / COA)
+                            </div>
+                            <div class="text-muted" style="font-size: 0.75rem;">
+                                Plant Research & Distrifill assayed batch documentation.
+                            </div>
+                        </div>
+
+                        {% if batch.certificate %}
+                        <div class="d-flex flex-column gap-2">
+                            <button type="button" class="btn btn-outline-secondary w-100 py-2 fw-semibold" onclick="openPdfPreview('{% url 'preview_certificate' batch.id %}', '{% url 'download_certificate' batch.id %}', 'QCC Certificate - {{ batch.batch_number }}')">
+                                <i class="bi bi-eye me-1"></i> Preview QCC Inline
+                            </button>
+                            <a href="{% url 'download_certificate' batch.id %}" class="btn btn-canna w-100 py-2 fw-bold">
+                                <i class="bi bi-download me-1"></i> Download QCC Report
+                            </a>
+                        </div>
+                        {% else %}
+                        <button class="btn btn-secondary w-100 py-2" disabled>
+                            Certificate Pending
+                        </button>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <!-- 2. Product Matches -->
+    {% if product_matches %}
+    <div class="mb-5">
+        <div class="d-flex align-items-center gap-2 mb-3">
+            <span class="p-2 rounded bg-primary-subtle text-primary fs-5">
+                <i class="bi bi-grid-fill"></i>
+            </span>
+            <h4 class="fw-bold mb-0 text-dark">
+                Product Matches <span class="badge bg-primary ms-1 small">{{ product_matches.count }}</span>
+            </h4>
+        </div>
+
+        <div class="row g-3">
+            {% for prod in product_matches %}
+            <div class="col-md-6 col-lg-4">
+                <div class="card card-canna border-0 shadow-sm h-100 p-3">
+                    <div class="d-flex justify-content-between align-items-start mb-2">
+                        <span class="badge bg-secondary text-white">{{ prod.product_code }}</span>
+                        {% if prod.category %}
+                        <span class="badge bg-success-subtle text-success">{{ prod.category.name }}</span>
+                        {% endif %}
+                    </div>
+                    <h5 class="fw-bold text-dark mb-1">{{ prod.name }}</h5>
+                    <p class="text-secondary small mb-3 flex-grow-1">
+                        {{ prod.short_description|default:prod.description|truncatewords:15 }}
+                    </p>
+                    <div class="pt-2 border-top">
+                        <a href="{% url 'product_detail' prod.id %}" class="btn btn-outline-success btn-sm w-100 fw-semibold">
+                            View Product & Documentation &rarr;
+                        </a>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- 3. Category Matches -->
+    {% if category_matches %}
+    <div class="mb-5">
+        <div class="d-flex align-items-center gap-2 mb-3">
+            <span class="p-2 rounded bg-warning-subtle text-warning fs-5">
+                <i class="bi bi-collection-fill"></i>
+            </span>
+            <h4 class="fw-bold mb-0 text-dark">
+                Category Matches
+            </h4>
+        </div>
+
+        {% for item in category_matches %}
+        <div class="card card-canna border-0 shadow-sm p-4 mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h5 class="fw-bold text-dark mb-0">
+                    <i class="bi bi-tag-fill text-warning me-2"></i>{{ item.category.name }}
+                </h5>
+                <a href="{% url 'product_catalog' %}?category={{ item.category.code }}" class="btn btn-sm btn-outline-secondary">
+                    View All in Category &rarr;
+                </a>
+            </div>
+            <p class="text-muted small mb-3">{{ item.category.description }}</p>
+
+            <div class="d-flex flex-wrap gap-2">
+                {% for prod in item.products %}
+                <a href="{% url 'product_detail' prod.id %}" class="badge bg-light text-dark border text-decoration-none p-2 hover-shadow">
+                    <i class="bi bi-box me-1 text-success"></i>{{ prod.name }} ({{ prod.product_code }})
+                </a>
+                {% endfor %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <!-- 4. Document Matches -->
+    {% if document_matches %}
+    <div class="mb-4">
+        <div class="d-flex align-items-center gap-2 mb-3">
+            <span class="p-2 rounded bg-info-subtle text-info fs-5">
+                <i class="bi bi-files"></i>
+            </span>
+            <h4 class="fw-bold mb-0 text-dark">
+                Document Matches <span class="badge bg-info text-dark ms-1 small">{{ document_matches.count }}</span>
+            </h4>
+        </div>
+
+        <div class="card card-canna border-0 shadow-sm overflow-hidden">
+            {% include "portal/partials/document_table.html" with docs=document_matches empty_msg="No documents found." %}
+        </div>
+    </div>
+    {% endif %}
+
+{% else %}
+    <div class="card card-canna border-0 shadow-sm p-5 text-center my-4">
+        <div class="mb-3 text-muted">
+            <i class="bi bi-search fs-1"></i>
+        </div>
+        <h4 class="fw-bold text-dark mb-2">No results found for "{{ query }}"</h4>
+        <p class="text-secondary small mb-4 col-md-6 mx-auto">
+            Try searching for a physical batch code (e.g. <code>BN-2026-TF881</code>), a product name (e.g. <code>Terra Flores</code>), or category (e.g. <code>Nutrients</code>).
+        </p>
+        <div class="d-flex justify-content-center gap-2">
+            <a href="{% url 'product_catalog' %}" class="btn btn-canna btn-sm px-4">
+                Explore Product Catalog
+            </a>
+            <a href="{% url 'batch_search' %}" class="btn btn-outline-secondary btn-sm px-4">
+                Batch Lookup Tool
+            </a>
+        </div>
+    </div>
+{% endif %}
+
+{% endblock %}
+

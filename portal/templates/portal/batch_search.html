@@ -1,0 +1,200 @@
+{% extends 'portal/base.html' %}
+
+{% block title %}Batch Number Lookup | CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center py-2">
+    <div class="col-lg-9 col-xl-8">
+        
+        <!-- Header Section -->
+        <div class="text-center mb-4">
+            <h2 class="fw-bold mb-1">
+                <i class="bi bi-upc-scan text-success me-2"></i>Product Batch Number Search
+            </h2>
+            <p class="text-secondary small">
+                Verify product authenticity and instantly download your Quality Control Certificate (QCC / COA) from Plant Research & Distrifill.
+            </p>
+        </div>
+
+        <!-- Search Input Card -->
+        <div class="card card-canna border-0 shadow-sm p-4 mb-4">
+            <form method="get" class="mb-3">
+                <label for="batch_input" class="form-label fw-bold text-dark mb-2">
+                    Enter Physical Batch Number:
+                </label>
+                <div class="input-group input-group-lg">
+                    <span class="input-group-text bg-white border-end-0 text-muted">
+                        <i class="bi bi-upc"></i>
+                    </span>
+                    <input 
+                        type="text" 
+                        id="batch_input" 
+                        name="batch_number" 
+                        class="form-control border-start-0 ps-0" 
+                        placeholder="e.g. BN-2026-TF881, BN-2026-AV412, BN-2026-CC109" 
+                        value="{{ query }}" 
+                        required 
+                        autofocus
+                    >
+                    <button class="btn btn-canna px-4 fw-bold" type="submit">
+                        <i class="bi bi-search me-1"></i> Look Up Batch
+                    </button>
+                </div>
+            </form>
+
+            <!-- Demo Quick Click Suggestions -->
+            <div class="d-flex flex-wrap align-items-center gap-2 pt-2 border-top">
+                <span class="text-muted small fw-semibold">Quick Demo Batches:</span>
+                {% for sample in sample_batches %}
+                <a href="?batch_number={{ sample.batch_number }}" class="badge bg-light text-dark border text-decoration-none py-2 px-2 hover-shadow">
+                    <i class="bi bi-tag me-1 text-success"></i>{{ sample.batch_number }} <span class="text-muted">({{ sample.product.product_code }})</span>
+                </a>
+                {% endfor %}
+            </div>
+        </div>
+
+        <!-- Results Area -->
+        {% if has_searched %}
+            {% if batch %}
+            <!-- Found Batch Card -->
+            <div class="card border-0 shadow-sm rounded-4 overflow-hidden mb-4" style="border-left: 6px solid #198754 !important; background: #ffffff;">
+                <div class="card-header bg-white py-3 px-4 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div>
+                        <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-1 fs-6 fw-bold">
+                            <i class="bi bi-check-circle-fill me-1"></i> Verified Batch
+                        </span>
+                        <span class="badge bg-light text-secondary border ms-2">CANNA QC Verified</span>
+                    </div>
+                    <div class="text-muted small">
+                        ERP Trace: <strong>{{ batch.external_erp_id|default:"Direct Lab Release" }}</strong>
+                    </div>
+                </div>
+
+                <div class="card-body p-4">
+                    <div class="row g-4 align-items-center">
+                        <div class="col-md-7">
+                            <h4 class="fw-bold text-dark mb-1">
+                                <a href="{% url 'product_detail' batch.product.id %}" class="text-decoration-none text-dark">
+                                    {{ batch.product.name }} &rarr;
+                                </a>
+                            </h4>
+                            <div class="text-muted mb-3">
+                                Product Code: <span class="fw-semibold text-dark">{{ batch.product.product_code }}</span>
+                                {% if batch.product.category %}
+                                • <span class="badge bg-light text-secondary border">{{ batch.product.category.name }}</span>
+                                {% endif %}
+                            </div>
+                            <p class="text-secondary small mb-3">
+                                {{ batch.product.short_description|default:batch.product.description|truncatewords:20 }}
+                            </p>
+
+                            <div class="row g-2">
+                                <div class="col-6">
+                                    <div class="p-2 rounded bg-light border small">
+                                        <div class="text-muted" style="font-size: 0.75rem;">BATCH CODE</div>
+                                        <div class="fw-bold fs-6 text-dark">{{ batch.batch_number }}</div>
+                                    </div>
+                                </div>
+                                <div class="col-6">
+                                    <div class="p-2 rounded bg-light border small">
+                                        <div class="text-muted" style="font-size: 0.75rem;">RELEASE STATUS</div>
+                                        <div class="fw-bold text-success text-uppercase">{{ batch.status }}</div>
+                                    </div>
+                                </div>
+                                <div class="col-6">
+                                    <div class="p-2 rounded bg-light border small">
+                                        <div class="text-muted" style="font-size: 0.75rem;">PRODUCTION DATE</div>
+                                        <div class="fw-semibold text-dark">{{ batch.production_date|default:"-" }}</div>
+                                    </div>
+                                </div>
+                                <div class="col-6">
+                                    <div class="p-2 rounded bg-light border small">
+                                        <div class="text-muted" style="font-size: 0.75rem;">EXPIRY DATE</div>
+                                        <div class="fw-semibold text-dark">{{ batch.expiry_date|default:"-" }}</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-5 text-center text-md-end border-start-md ps-md-4">
+                            <div class="p-3 bg-light rounded-3 mb-3 text-start">
+                                <div class="fw-bold small text-dark mb-1">
+                                    <i class="bi bi-file-earmark-pdf-fill text-danger me-1"></i> Quality Control Certificate (QCC)
+                                </div>
+                                <div class="text-muted" style="font-size: 0.75rem;">
+                                    Lab certified by Distrifill / Plant Research. Includes purity, heavy metal, pH, and EC assay results.
+                                </div>
+                            </div>
+                            {% if batch.certificate %}
+                            <div class="d-flex flex-column gap-2">
+                                <button type="button" class="btn btn-outline-secondary w-100 py-2 fw-semibold" onclick="openPdfPreview('{% url 'preview_certificate' batch.id %}', '{% url 'download_certificate' batch.id %}', 'QCC Certificate - {{ batch.batch_number }}')">
+                                    <i class="bi bi-eye me-1"></i> Preview QCC Inline
+                                </button>
+                                <a href="{% url 'download_certificate' batch.id %}" class="btn btn-success btn-lg w-100 py-2 shadow-sm fw-bold">
+                                    <i class="bi bi-download me-1"></i> Download QCC Report
+                                </a>
+                            </div>
+                            {% else %}
+                            <button class="btn btn-secondary btn-lg w-100 py-3" disabled>
+                                Certificate Pending Upload
+                            </button>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% else %}
+            <!-- Not Found Card -->
+            <div class="card border-0 shadow-sm p-4 text-center mb-4 bg-white">
+                <div class="mb-3 text-warning">
+                    <i class="bi bi-exclamation-triangle-fill fs-1"></i>
+                </div>
+                <h5 class="fw-bold text-dark mb-2">No matching batch record found for "{{ query }}"</h5>
+                <p class="text-secondary small mb-3 col-md-8 mx-auto">
+                    Please double-check the batch code printed on your product packaging. If this is a recently received shipment or custom substrate batch, the quality laboratory certificate may still be undergoing final sign-off.
+                </p>
+                <div class="d-flex justify-content-center gap-2">
+                    <a href="{% url 'batch_search' %}" class="btn btn-outline-secondary btn-sm px-3">
+                        Clear Search
+                    </a>
+                    <a href="{% url 'document_library' %}" class="btn btn-canna btn-sm px-3">
+                        Browse General SDS/TDS Documents
+                    </a>
+                </div>
+            </div>
+            {% endif %}
+        {% endif %}
+
+        <!-- Packaging Guidance Note (From CANNA Presentation Requirements) -->
+        <div class="card border-0 shadow-sm bg-white p-4">
+            <h6 class="fw-bold text-dark mb-3">
+                <i class="bi bi-info-circle text-success me-2"></i> Where can I find my batch code?
+            </h6>
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <div class="p-3 rounded bg-light h-100">
+                        <div class="fw-bold small text-dark mb-1">
+                            <i class="bi bi-droplet-half text-primary me-1"></i> Liquids (Bottles & Jerrycans)
+                        </div>
+                        <p class="text-secondary small mb-0">
+                            Printed on the neck of the bottle or on the side of the container above or adjacent to the barcode. Usually starts with <code>BN-</code> or a 6-to-8 digit production code.
+                        </p>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="p-3 rounded bg-light h-100">
+                        <div class="fw-bold small text-dark mb-1">
+                            <i class="bi bi-layers text-success me-1"></i> Substrates (Coco, Pebbles & Soil)
+                        </div>
+                        <p class="text-secondary small mb-0">
+                            Heat-stamped or laser-printed on the side gusset or seal edge of the 50L / 45L bag.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+</div>
+{% endblock %}
+
