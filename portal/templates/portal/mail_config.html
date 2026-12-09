@@ -1,0 +1,183 @@
+{% extends "portal/app_base.html" %}
+
+{% block title %}Email Configuration — CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="space-y-6 max-w-3xl">
+  <div>
+    <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Email Configuration</h1>
+    <p class="text-sm text-slate-500 mt-0.5">
+      Configure outbound SMTP notifications and the automated IMAP QCC batch ingestion mailbox.
+    </p>
+  </div>
+
+  {% if can_view_outgoing and outgoing_form %}
+    <form method="post" action="{% url 'mail_config' %}" class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save_outgoing" />
+
+      <div class="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <svg class="w-4 h-4 text-[#0f766e] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="20" height="16" x="2" y="4" rx="2" />
+            <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+          </svg>
+          <h2 class="text-base font-semibold text-slate-900">
+            Outbound SMTP Relay
+          </h2>
+        </div>
+        <span class="text-xs font-mono tabular-nums text-slate-400">
+          {% if outgoing_updated_at %}Updated {{ outgoing_updated_at|date:"M d, Y, h:i a" }}{% else %}Not configured yet{% endif %}
+        </span>
+      </div>
+
+      {% if outgoing_form.non_field_errors %}
+        <div role="alert" class="mx-6 mt-6 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {% for error in outgoing_form.non_field_errors %}
+            <p>{{ error }}</p>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      <div class="p-6 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="sm:col-span-2">
+            <label for="{{ outgoing_form.smtp_server.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+              {{ outgoing_form.smtp_server.label }}
+            </label>
+            {{ outgoing_form.smtp_server }}
+            {% if outgoing_form.smtp_server.errors %}
+              <p id="id_smtp_server_error" class="mt-1 text-xs text-red-600">{{ outgoing_form.smtp_server.errors|join:", " }}</p>
+            {% endif %}
+          </div>
+          <div>
+            <label for="{{ outgoing_form.smtp_port.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+              {{ outgoing_form.smtp_port.label }}
+            </label>
+            {{ outgoing_form.smtp_port }}
+            {% if outgoing_form.smtp_port.errors %}
+              <p id="id_smtp_port_error" class="mt-1 text-xs text-red-600">{{ outgoing_form.smtp_port.errors|join:", " }}</p>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="{{ outgoing_form.admin_mailbox_email.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+              {{ outgoing_form.admin_mailbox_email.label }}
+            </label>
+            {{ outgoing_form.admin_mailbox_email }}
+            {% if outgoing_form.admin_mailbox_email.errors %}
+              <p id="id_admin_mailbox_email_error" class="mt-1 text-xs text-red-600">{{ outgoing_form.admin_mailbox_email.errors|join:", " }}</p>
+            {% endif %}
+          </div>
+          <div>
+            <label for="{{ outgoing_form.admin_mailbox_password.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+              {{ outgoing_form.admin_mailbox_password.label }}
+            </label>
+            {{ outgoing_form.admin_mailbox_password }}
+            {% if outgoing_form.admin_mailbox_password.errors %}
+              <p id="id_admin_mailbox_password_error" class="mt-1 text-xs text-red-600">{{ outgoing_form.admin_mailbox_password.errors|join:", " }}</p>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+
+      {% if can_edit_outgoing %}
+        <div class="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end">
+          <button
+            type="submit"
+            class="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#0f766e] hover:bg-[#0d9488] rounded-lg transition-colors cursor-pointer"
+          >
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
+              <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" />
+              <path d="M7 3v4a1 1 0 0 0 1 1h7" />
+            </svg>
+            Save Outbound SMTP
+          </button>
+        </div>
+      {% endif %}
+    </form>
+  {% endif %}
+
+  {% if can_view_incoming and incoming_form %}
+    <form method="post" action="{% url 'mail_config' %}" class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save_incoming" />
+
+      <div class="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <svg class="w-4 h-4 text-[#0f766e] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+            <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+          </svg>
+          <h2 class="text-base font-semibold text-slate-900">
+            Inbound IMAP Document Fetching (QCC Automation)
+          </h2>
+        </div>
+        <span class="text-xs font-mono tabular-nums text-slate-400">
+          {% if incoming_updated_at %}Updated {{ incoming_updated_at|date:"M d, Y, h:i a" }}{% else %}Not configured yet{% endif %}
+        </span>
+      </div>
+
+      {% if incoming_form.non_field_errors %}
+        <div role="alert" class="mx-6 mt-6 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {% for error in incoming_form.non_field_errors %}
+            <p>{{ error }}</p>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      <div class="p-6 space-y-4">
+        <div>
+          <label for="{{ incoming_form.imap_url.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+            {{ incoming_form.imap_url.label }}
+          </label>
+          {{ incoming_form.imap_url }}
+          {% if incoming_form.imap_url.errors %}
+            <p id="id_imap_url_error" class="mt-1 text-xs text-red-600">{{ incoming_form.imap_url.errors|join:", " }}</p>
+          {% endif %}
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="{{ incoming_form.doc_fetching_email.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+              {{ incoming_form.doc_fetching_email.label }}
+            </label>
+            {{ incoming_form.doc_fetching_email }}
+            {% if incoming_form.doc_fetching_email.errors %}
+              <p id="id_doc_fetching_email_error" class="mt-1 text-xs text-red-600">{{ incoming_form.doc_fetching_email.errors|join:", " }}</p>
+            {% endif %}
+          </div>
+          <div>
+            <label for="{{ incoming_form.doc_fetching_password.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+              {{ incoming_form.doc_fetching_password.label }}
+            </label>
+            {{ incoming_form.doc_fetching_password }}
+            {% if incoming_form.doc_fetching_password.errors %}
+              <p id="id_doc_fetching_password_error" class="mt-1 text-xs text-red-600">{{ incoming_form.doc_fetching_password.errors|join:", " }}</p>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+
+      {% if can_edit_incoming %}
+        <div class="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end">
+          <button
+            type="submit"
+            class="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#0f766e] hover:bg-[#0d9488] rounded-lg transition-colors cursor-pointer"
+          >
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
+              <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" />
+              <path d="M7 3v4a1 1 0 0 0 1 1h7" />
+            </svg>
+            Save Inbound IMAP
+          </button>
+        </div>
+      {% endif %}
+    </form>
+  {% endif %}
+</div>
+{% endblock %}
