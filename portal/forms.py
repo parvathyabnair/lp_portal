@@ -529,7 +529,6 @@ class GroupCreateForm(forms.Form):
             )
         return name
 
-
 class _EntityScopedCatalogMasterForm(forms.Form):
     """Shared base form for ProductCategory and ProductPackaging master data."""
 
@@ -719,4 +718,127 @@ class DocumentTypeForm(forms.Form):
 
 
 
+class OutgoingMailConfigForm(forms.Form):
+    """Form for outbound SMTP relay settings."""
+
+    smtp_server = forms.CharField(
+        label=_("SMTP Server"),
+        max_length=50,
+        required=True,
+        widget=forms.TextInput(
+            attrs={
+                "id": "id_smtp_server",
+                "placeholder": "smtp.canna-compliance.eu",
+                "spellcheck": "false",
+                "autocomplete": "off",
+            }
+        ),
+    )
+    smtp_port = forms.IntegerField(
+        label=_("SMTP Port"),
+        min_value=1,
+        max_value=65535,
+        required=True,
+        widget=forms.NumberInput(
+            attrs={
+                "id": "id_smtp_port",
+                "placeholder": "587",
+                "inputmode": "numeric",
+            }
+        ),
+    )
+    admin_mailbox_email = forms.CharField(
+        label=_("Admin Mailbox Email"),
+        max_length=50,
+        required=True,
+        widget=forms.EmailInput(
+            attrs={
+                "id": "id_admin_mailbox_email",
+                "placeholder": "compliance-admin@canna.com",
+                "spellcheck": "false",
+                "autocomplete": "off",
+            }
+        ),
+    )
+    admin_mailbox_password = forms.CharField(
+        label=_("Admin Mailbox Password"),
+        max_length=255,
+        required=False,
+        strip=False,
+        widget=forms.PasswordInput(
+            render_value=False,
+            attrs={
+                "id": "id_admin_mailbox_password",
+                "autocomplete": "new-password",
+            },
+        ),
+    )
+
+    def __init__(self, *args, has_smtp_pw=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        _apply_input_classes(
+            self,
+            extra_classes={
+                "smtp_server": "font-mono",
+                "smtp_port": "font-mono tabular-nums",
+            },
+        )
+        if has_smtp_pw:
+            self.fields["admin_mailbox_password"].widget.attrs["placeholder"] = "••••••••••••"
+
+
+class IncomingMailConfigForm(forms.Form):
+    """Form for inbound IMAP QCC mailbox settings."""
+
+    imap_url = forms.CharField(
+        label=_("IMAP URL"),
+        max_length=255,
+        required=True,
+        widget=forms.TextInput(
+            attrs={
+                "id": "id_imap_url",
+                "placeholder": "imap.canna-compliance.eu:993",
+                "spellcheck": "false",
+                "autocomplete": "off",
+            }
+        ),
+    )
+    doc_fetching_email = forms.CharField(
+        label=_("Document Fetching Email"),
+        max_length=50,
+        required=True,
+        widget=forms.EmailInput(
+            attrs={
+                "id": "id_doc_fetching_email",
+                "placeholder": "qcc@canna.com",
+                "spellcheck": "false",
+                "autocomplete": "off",
+            }
+        ),
+    )
+    doc_fetching_password = forms.CharField(
+        label=_("Document Fetching Password"),
+        max_length=255,
+        required=False,
+        strip=False,
+        widget=forms.PasswordInput(
+            render_value=False,
+            attrs={
+                "id": "id_doc_fetching_password",
+                "autocomplete": "new-password",
+            },
+        ),
+    )
+
+    def __init__(self, *args, has_imap_pw=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        _apply_input_classes(
+            self,
+            extra_classes={
+                "imap_url": "font-mono",
+                "doc_fetching_email": "font-mono",
+            },
+        )
+        if has_imap_pw:
+            self.fields["doc_fetching_password"].widget.attrs["placeholder"] = "••••••••••••"
 

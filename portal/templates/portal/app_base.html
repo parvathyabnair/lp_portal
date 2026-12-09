@@ -142,6 +142,20 @@
         </a>
         {% endif %}
 
+        {% if perms.portal.view_outgoingmailconfig or perms.portal.view_incomingmailconfig %}
+        <a href="{% url 'mail_config' %}" {% if active_section == "mail_config" %}aria-current="page"{% endif %}
+          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'mail_config' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          <svg
+            class="w-4 h-4 shrink-0 {% if active_section == 'mail_config' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true">
+            <rect width="20" height="16" x="2" y="4" rx="2" />
+            <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+          </svg>
+          <span class="truncate">Email Configuration</span>
+        </a>
+        {% endif %}
+
         {% if perms.portal.view_user %}
         <a href="{% url 'users' %}" {% if active_section == "users" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'users' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
@@ -245,6 +259,12 @@
               <a href="{% url 'entities' %}" {% if active_section == 'entities' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'entities' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Entities
                 &amp; Countries</a>
+            </li>
+            {% endif %}
+            {% if perms.portal.view_outgoingmailconfig or perms.portal.view_incomingmailconfig %}
+            <li>
+              <a href="{% url 'mail_config' %}" {% if active_section == 'mail_config' %}aria-current="page"{% endif %}
+                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'mail_config' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Email Configuration</a>
             </li>
             {% endif %}
             {% if perms.portal.view_user %}

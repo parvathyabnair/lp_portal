@@ -3,7 +3,7 @@ import mimetypes
 import zipfile
 from collections import defaultdict
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, unquote, urlencode, urlsplit
 
 from django.conf import settings
 from django.contrib import messages
@@ -36,12 +36,14 @@ from .forms import (
     CustomerRegistrationForm,
     DocumentTypeForm,
     GroupCreateForm,
+    IncomingMailConfigForm,
     InviteUserForm,
     LegalEntityForm,
     LoginForm,
     ProductCategoryForm,
     ProductForm,
     ProductPackagingForm,
+    OutgoingMailConfigForm,
     ProfileUpdateForm,
 )
 from .models import (
@@ -50,7 +52,9 @@ from .models import (
     Country,
     Document,
     DocumentType,
+    IncomingMailConfig,
     LegalEntity,
+    OutgoingMailConfig,
     Product,
     ProductCategory,
     ProductPackaging,
@@ -1737,7 +1741,6 @@ def group_create_view(request):
     messages.success(request, f"Created group '{new_group.name}'.")
     return _permissions_redirect(new_group.pk)
 
-
 def _catalog_master_redirect(url_name, entity="all"):
     if entity and entity != "all":
         return redirect(f"{reverse(url_name)}?{urlencode({'entity': entity})}")
@@ -2256,3 +2259,167 @@ def document_type_delete_view(request, doc_type_id):
             f"Cannot delete {label} while documents or batches reference it.",
         )
     return redirect("document_types")
+
+def _split_imap_url(raw_url):
+    """Extract clean IMAP host/URL and any embedded password from IncomingMailConfig.url."""
+    if not raw_url:
+        return "", ""
+    if "://" in raw_url:
+        parsed = urlsplit(raw_url)
+        clean_host = parsed.hostname or ""
+        if parsed.port:
+            clean_host = f"{clean_host}:{parsed.port}"
+        if parsed.path and parsed.path != "/":
+            clean_host = f"{clean_host}{parsed.path}"
+        return clean_host or raw_url, unquote(parsed.password or "")
+    return raw_url, ""
+
+
+def _build_imap_url(clean_url, username, password):
+    """Build IncomingMailConfig.url, embedding credentials only when a password is set."""
+    host_part, _ = _split_imap_url(clean_url.strip())
+    if password:
+        user_q = quote(username.strip(), safe="")
+        pw_q = quote(password, safe="")
+        candidate = f"imap+ssl://{user_q}:{pw_q}@{host_part}"
+        if len(candidate) <= 255:
+            return candidate
+    return host_part[:255]
+
+
+@login_required
+def mail_config_view(request):
+    """View and update outbound SMTP and inbound IMAP QCC mailbox settings independently."""
+    can_view_outgoing = request.user.has_perm("portal.view_outgoingmailconfig")
+    can_view_incoming = request.user.has_perm("portal.view_incomingmailconfig")
+    if not (can_view_outgoing or can_view_incoming):
+        raise PermissionDenied("You do not have permission to view email configuration.")
+    can_edit_outgoing = can_view_outgoing and (
+            request.user.has_perm("portal.change_outgoingmailconfig")
+            or request.user.has_perm("portal.add_outgoingmailconfig")
+    )
+    can_edit_incoming = can_view_incoming and (
+            request.user.has_perm("portal.change_incomingmailconfig")
+            or request.user.has_perm("portal.add_incomingmailconfig")
+    )
+
+    ctx = _shell_context(request, "mail_config")
+    out_cfg = (
+        OutgoingMailConfig.objects.order_by("-is_active", "-updated_at").first()
+        if can_view_outgoing
+        else None
+    )
+    in_cfg = (
+        IncomingMailConfig.objects.order_by("-is_active", "-updated_at").first()
+        if can_view_incoming
+        else None
+    )
+
+    clean_imap_url, existing_imap_pw = _split_imap_url(in_cfg.url if in_cfg else "")
+    has_smtp_pw = bool(out_cfg and out_cfg.password)
+    has_imap_pw = bool(existing_imap_pw)
+
+    outgoing_initial = {
+        "smtp_server": out_cfg.host if out_cfg else "",
+        "smtp_port": out_cfg.port if out_cfg else 587,
+        "admin_mailbox_email": out_cfg.username if out_cfg else "",
+    }
+    incoming_initial = {
+        "imap_url": clean_imap_url,
+        "doc_fetching_email": in_cfg.username if in_cfg else "",
+    }
+
+    outgoing_form = (
+        OutgoingMailConfigForm(initial=outgoing_initial, has_smtp_pw=has_smtp_pw)
+        if can_view_outgoing
+        else None
+    )
+    incoming_form = (
+        IncomingMailConfigForm(initial=incoming_initial, has_imap_pw=has_imap_pw)
+        if can_view_incoming
+        else None
+    )
+
+    if request.method == "POST":
+        action = request.POST.get("action")
+        if action == "save_outgoing":
+            if not can_edit_outgoing:
+                raise PermissionDenied(
+                    "You do not have permission to update outgoing email configuration.")
+            outgoing_form = OutgoingMailConfigForm(request.POST,
+                                                   has_smtp_pw=has_smtp_pw)
+            if outgoing_form.is_valid():
+                cd = outgoing_form.cleaned_data
+                new_smtp_pw = cd["admin_mailbox_password"] or (
+                    out_cfg.password if out_cfg else "")
+                if out_cfg is None:
+                    out_cfg = OutgoingMailConfig(
+                        name="Outbound SMTP Relay",
+                        host=cd["smtp_server"].strip(),
+                        port=cd["smtp_port"],
+                        username=cd["admin_mailbox_email"].strip(),
+                        password=new_smtp_pw,
+                        is_active=True,
+                        created_by=request.user,
+                        updated_by=request.user,
+                    )
+                else:
+                    out_cfg.host = cd["smtp_server"].strip()
+                    out_cfg.port = cd["smtp_port"]
+                    out_cfg.username = cd["admin_mailbox_email"].strip()
+                    out_cfg.password = new_smtp_pw
+                    out_cfg.is_active = True
+                    out_cfg.updated_by = request.user
+                out_cfg.save()
+                messages.success(request, "Outbound SMTP configuration saved.")
+                return redirect("mail_config")
+        elif action == "save_incoming":
+            if not can_edit_incoming:
+                raise PermissionDenied(
+                    "You do not have permission to update incoming email configuration.")
+            incoming_form = IncomingMailConfigForm(request.POST,
+                                                   has_imap_pw=has_imap_pw)
+            if incoming_form.is_valid():
+                cd = incoming_form.cleaned_data
+                new_imap_pw = cd["doc_fetching_password"] or existing_imap_pw
+                built_url = _build_imap_url(
+                    cd["imap_url"],
+                    cd["doc_fetching_email"],
+                    new_imap_pw,
+                )
+                if in_cfg is None:
+                    in_cfg = IncomingMailConfig(
+                        name="Inbound IMAP QCC",
+                        url=built_url,
+                        username=cd["doc_fetching_email"].strip(),
+                        is_active=True,
+                        created_by=request.user,
+                        updated_by=request.user,
+                    )
+                else:
+                    in_cfg.url = built_url
+                    in_cfg.username = cd["doc_fetching_email"].strip()
+                    in_cfg.is_active = True
+                    in_cfg.updated_by = request.user
+                in_cfg.save()
+                messages.success(request, "Inbound IMAP configuration saved.")
+                return redirect("mail_config")
+        else:
+            if not (can_edit_outgoing or can_edit_incoming):
+                raise PermissionDenied(
+                    "You do not have permission to update email configuration.")
+            messages.error(request, "Invalid email configuration action.")
+
+    ctx.update(
+        {
+            "can_view_outgoing": can_view_outgoing,
+            "can_view_incoming": can_view_incoming,
+            "can_edit_outgoing": can_edit_outgoing,
+            "can_edit_incoming": can_edit_incoming,
+            "outgoing_form": outgoing_form,
+            "incoming_form": incoming_form,
+            "outgoing_updated_at": out_cfg.updated_at if out_cfg else None,
+            "incoming_updated_at": in_cfg.updated_at if in_cfg else None,
+        }
+    )
+    return render(request, "portal/mail_config.html", ctx)
