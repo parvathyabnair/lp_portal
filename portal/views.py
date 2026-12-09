@@ -16,6 +16,7 @@ from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import PermissionDenied
 from django.core.mail import send_mail
+from django.db import transaction
 from django.db.models import Count, ProtectedError, Q
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -1219,6 +1220,9 @@ def product_detail_view(request, product_id):
         or _can_review_documents(request.user)
         or _is_uploader_only_document_scope(request.user, ctx["is_global"])
     )
+    can_publish_docs = request.user.is_superuser or request.user.has_perm(
+        "portal.publish_document"
+    )
     linked_docs = Document.objects.none()
     if ctx["can_view_documents"]:
         scoped_docs = _scoped_documents_queryset(
@@ -1228,6 +1232,8 @@ def product_detail_view(request, product_id):
         linked_docs = scoped_docs.filter(
             Q(product=product) | Q(product__isnull=True, package_id__in=packaging_ids)
         ).distinct()
+        if can_publish_docs:
+            linked_docs = _attach_publish_conflicts(linked_docs)
 
     ctx.update(
         {
@@ -1240,6 +1246,107 @@ def product_detail_view(request, product_id):
         }
     )
     return render(request, "portal/product_detail.html", ctx)
+
+
+def _safe_next_redirect(request, fallback_url_name):
+    """Redirect to POST/GET next URL if same-host, else to fallback_url_name."""
+    next_url = (request.POST.get("next") or request.GET.get("next") or "").strip()
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return redirect(next_url)
+    return redirect(fallback_url_name)
+
+
+def _attach_publish_conflicts(docs):
+    """Attach .replaces_published_doc on non-published docs matching an active published doc."""
+    docs_list = list(docs)
+    pairs = {
+        (d.product_id, d.country_id, d.doc_type_id)
+        for d in docs_list
+        if d.status != Document.Status.PUBLISHED and d.product_id and d.country_id
+    }
+    if not pairs:
+        for d in docs_list:
+            d.replaces_published_doc = None
+        return docs_list
+
+    product_ids = {p[0] for p in pairs}
+    country_ids = {p[1] for p in pairs}
+    doc_type_ids = {p[2] for p in pairs}
+    published_map = {
+        (pub.product_id, pub.country_id, pub.doc_type_id): pub
+        for pub in Document.objects.filter(
+            status=Document.Status.PUBLISHED,
+            product_id__in=product_ids,
+            country_id__in=country_ids,
+            doc_type_id__in=doc_type_ids,
+        ).only("id", "title", "product_id", "country_id", "doc_type_id")
+    }
+    for d in docs_list:
+        if d.status != Document.Status.PUBLISHED and d.product_id and d.country_id:
+            match = published_map.get((d.product_id, d.country_id, d.doc_type_id))
+            d.replaces_published_doc = match if match and match.pk != d.pk else None
+        else:
+            d.replaces_published_doc = None
+    return docs_list
+
+
+def _published_conflicts_map(exclude_doc_id=None):
+    """Map '<product_id>|<country_code>|<doc_type_code>' to active published doc titles."""
+    qs = Document.objects.filter(
+        status=Document.Status.PUBLISHED,
+        product__isnull=False,
+        country__isnull=False,
+    ).only("id", "title", "product_id", "country_id", "doc_type_id")
+    if exclude_doc_id is not None:
+        qs = qs.exclude(pk=exclude_doc_id)
+    return {
+        f"{pub.product_id}|{pub.country_id}|{pub.doc_type_id}": pub.title
+        for pub in qs
+    }
+
+
+def _apply_document_status(document, target_status, actor):
+    """
+    Transition document status atomically, automatically unpublishing any prior
+    published document for (product, country, doc_type) when publishing.
+    Returns list of superseded document titles.
+    """
+    replaced_titles = []
+    with transaction.atomic():
+        if target_status == Document.Status.PUBLISHED:
+            if document.product_id is not None and document.country_id is not None:
+                conflicts = list(
+                    Document.objects.select_for_update()
+                    .filter(
+                        status=Document.Status.PUBLISHED,
+                        product_id=document.product_id,
+                        country_id=document.country_id,
+                        doc_type_id=document.doc_type_id,
+                    )
+                    .exclude(pk=document.pk)
+                )
+                for prev in conflicts:
+                    prev.status = Document.Status.UNPUBLISHED
+                    prev.published_at = None
+                    prev.reviewed_by = actor
+                    prev.updated_by = actor
+                    prev.save()
+                    replaced_titles.append(prev.title)
+            if document.status != Document.Status.PUBLISHED or document.published_at is None:
+                document.published_at = timezone.now()
+            document.reviewed_by = actor
+        elif target_status == Document.Status.UNPUBLISHED:
+            document.published_at = None
+            document.reviewed_by = actor
+        else:
+            document.published_at = None
+
+        document.status = target_status
+        document.updated_by = actor
+        document.save()
+    return replaced_titles
 
 
 @login_required
@@ -1314,9 +1421,16 @@ def documents_view(request):
         )
     ).distinct().order_by("name")
 
+    can_publish_docs = request.user.is_superuser or request.user.has_perm(
+        "portal.publish_document"
+    )
+    documents_list = (
+        _attach_publish_conflicts(docs_qs) if can_publish_docs else docs_qs
+    )
+
     ctx.update(
         {
-            "documents": docs_qs,
+            "documents": documents_list,
             "available_countries": available_countries,
             "available_doc_types": available_doc_types,
             "available_categories": available_categories,
@@ -1416,6 +1530,15 @@ def _render_document_form(request, ctx, form, doc_types_qs, document=None, initi
         },
     )
     has_assigned_scope = ctx["is_global"] or request.user.countries.exists()
+    can_publish_docs = (
+        document is not None
+        and (request.user.is_superuser or request.user.has_perm("portal.publish_document"))
+    )
+    published_conflicts = (
+        _published_conflicts_map(exclude_doc_id=document.pk)
+        if can_publish_docs
+        else {}
+    )
     ctx.update(
         {
             "form": form,
@@ -1424,6 +1547,9 @@ def _render_document_form(request, ctx, form, doc_types_qs, document=None, initi
             "doc_type_rules": rules_map,
             "active_rules": active_rules,
             "has_assigned_scope": has_assigned_scope,
+            "can_publish_docs": can_publish_docs,
+            "published_conflicts": published_conflicts,
+            "conflicting_published_doc": getattr(form, "conflicting_published_doc", None),
         }
     )
     return render(request, "portal/document_form.html", ctx)
@@ -1486,11 +1612,14 @@ def document_upload_view(request):
 @login_required
 @permission_required("portal.change_document", raise_exception=True)
 def document_edit_view(request, doc_id):
-    """Edit metadata, tag mapping, or replace PDF for an existing document within user scope."""
+    """Edit metadata, tag mapping, status, or replace PDF for an existing document within user scope."""
     ctx = _shell_context(request, "documents")
     scoped_docs = _scoped_documents_queryset(request.user, ctx["is_global"], "all")
     document = get_object_or_404(scoped_docs, pk=doc_id)
 
+    can_publish_docs = request.user.is_superuser or request.user.has_perm(
+        "portal.publish_document"
+    )
     products_qs, packages_qs, countries_qs, doc_types_qs = _document_form_querysets(
         request.user, instance=document
     )
@@ -1501,6 +1630,7 @@ def document_edit_view(request, doc_id):
         "package": document.package_id,
         "country": document.country_id,
         "batch_number": document.batch_number,
+        "status": document.status,
     }
 
     form = DocumentForm(
@@ -1512,6 +1642,7 @@ def document_edit_view(request, doc_id):
         package_queryset=packages_qs,
         country_queryset=countries_qs,
         doc_type_queryset=doc_types_qs,
+        allow_status_edit=can_publish_docs,
     )
 
     if request.method == "POST" and form.is_valid():
@@ -1524,12 +1655,18 @@ def document_edit_view(request, doc_id):
         document.batch_number = cd.get("batch_number", "")
         if cd.get("file"):
             document.file = cd["file"]
-        document.updated_by = request.user
-        document.save()
-        messages.success(
-            request,
-            f"Updated document '{document.title}' ({document.doc_type.code}).",
-        )
+        target_status = cd.get("status") or document.status
+        replaced = _apply_document_status(document, target_status, request.user)
+        if replaced:
+            messages.success(
+                request,
+                f"Updated & published '{document.title}' ({document.doc_type.code}); automatically unpublished previous version '{', '.join(replaced)}'.",
+            )
+        else:
+            messages.success(
+                request,
+                f"Updated document '{document.title}' ({document.doc_type.code}).",
+            )
         if _can_view_documents(request.user):
             return redirect("documents")
         return redirect("document_edit", doc_id=document.pk)
@@ -1537,6 +1674,61 @@ def document_edit_view(request, doc_id):
     return _render_document_form(
         request, ctx, form, doc_types_qs, document=document, initial=initial
     )
+
+
+@login_required
+@require_POST
+@permission_required("portal.publish_document", raise_exception=True)
+def document_status_view(request, doc_id):
+    """Toggle or set Document status (PENDING_REVIEW / PUBLISHED / UNPUBLISHED) atomically within scope."""
+    is_global = _is_global_scope(request.user)
+    scoped_docs = _scoped_documents_queryset(request.user, is_global, "all")
+    document = get_object_or_404(scoped_docs, pk=doc_id)
+
+    valid_statuses = {choice for choice, _ in Document.Status.choices}
+    raw_status = (request.POST.get("status") or "").strip()
+    if raw_status:
+        if raw_status not in valid_statuses:
+            messages.error(request, "Invalid document status requested.")
+            return _safe_next_redirect(request, "documents")
+        target_status = raw_status
+    else:
+        target_status = (
+            Document.Status.UNPUBLISHED
+            if document.status == Document.Status.PUBLISHED
+            else Document.Status.PUBLISHED
+        )
+
+    replaced = _apply_document_status(document, target_status, request.user)
+    if target_status == Document.Status.PUBLISHED:
+        if replaced:
+            messages.success(
+                request,
+                f"Published '{document.title}' and automatically unpublished previous version '{', '.join(replaced)}'.",
+            )
+        else:
+            messages.success(request, f"Published '{document.title}'.")
+    elif target_status == Document.Status.UNPUBLISHED:
+        messages.success(request, f"Unpublished '{document.title}'.")
+    else:
+        messages.success(request, f"Moved '{document.title}' to Pending Review.")
+
+    return _safe_next_redirect(request, "documents")
+
+
+@login_required
+@require_POST
+@permission_required("portal.delete_document", raise_exception=True)
+def document_delete_view(request, doc_id):
+    """Delete a regulatory document within user scope."""
+    is_global = _is_global_scope(request.user)
+    scoped_docs = _scoped_documents_queryset(request.user, is_global, "all")
+    document = get_object_or_404(scoped_docs, pk=doc_id)
+    title = document.title
+    code = document.doc_type_id
+    document.delete()
+    messages.success(request, f"Deleted document '{title}' ({code}).")
+    return _safe_next_redirect(request, "documents")
 
 
 @login_required

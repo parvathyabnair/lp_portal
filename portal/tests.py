@@ -1435,3 +1435,336 @@ class DocumentUploadAndMappingTests(TestCase):
         pub_2.refresh_from_db()
         self.assertEqual(pub_2.doc_type, self.dt_doc)
         self.assertEqual(pub_1.status, Document.Status.PUBLISHED)
+
+
+class DocumentPublishingLifecycleTests(TestCase):
+    """Tests for Phase 3 Item 2: DM / BU Document Review, Status Switch, Rename/Delete, and UniqueConstraint Handling."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.media_override = override_settings(MEDIA_ROOT=self.temp_dir.name)
+        self.media_override.enable()
+        self.addCleanup(self.media_override.disable)
+
+        call_command("seed_portal")
+        self.entity_ca = LegalEntity.objects.get(code="CANNA-CA")
+        self.entity_de = LegalEntity.objects.get(code="CANNA-DE")
+        self.country_ca = Country.objects.get(code="CA")
+        self.country_de = Country.objects.get(code="DE")
+
+        self.cat_base = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
+        self.cat_base.legal_entities.add(self.entity_ca, self.entity_de)
+
+        self.pkg_1l = ProductPackaging.objects.create(code="1L", name="1 L Bottle")
+        self.pkg_1l.legal_entities.add(self.entity_ca)
+        self.pkg_5l = ProductPackaging.objects.create(code="5L", name="5 L Canister")
+        self.pkg_5l.legal_entities.add(self.entity_ca)
+
+        self.prod_ca = Product.objects.create(
+            category=self.cat_base,
+            product_code="CN-TV-001",
+            name="Terra Vega",
+            is_active=True,
+        )
+        self.prod_ca.legal_entities.add(self.entity_ca)
+        self.prod_ca.packaging.add(self.pkg_1l, self.pkg_5l)
+
+        self.prod_de = Product.objects.create(
+            category=self.cat_base,
+            product_code="CN-DE-002",
+            name="Terra Flores DE",
+            is_active=True,
+        )
+        self.prod_de.legal_entities.add(self.entity_de)
+
+        self.dt_sds = DocumentType.objects.get(code="SDS")
+        self.dt_doc = DocumentType.objects.get(code="DOC")
+
+        self.admin = User.objects.create_superuser(
+            email="admin@canna.com",
+            password="Password123!",
+        )
+
+        supplier_grp = Group.objects.get(name="Supplier")
+        self.supplier_ca = User.objects.create_user(
+            email="supplier@plantresearch.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.supplier_ca.groups.add(supplier_grp)
+        self.supplier_ca.user_permissions.set(supplier_grp.permissions.all())
+        self.supplier_ca.countries.set([self.country_ca])
+
+        dm_grp = Group.objects.get(name="DM Role")
+        self.dm_ca = User.objects.create_user(
+            email="dm_ca@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.dm_ca.groups.add(dm_grp)
+        self.dm_ca.user_permissions.set(dm_grp.permissions.all())
+        self.dm_ca.countries.set([self.country_ca])
+
+        bu_grp = Group.objects.get(name="BU User")
+        self.bu_ca = User.objects.create_user(
+            email="bu_ca@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.bu_ca.groups.add(bu_grp)
+        self.bu_ca.user_permissions.set(bu_grp.permissions.all())
+        self.bu_ca.countries.set([self.country_ca])
+
+        cust_grp = Group.objects.get(name="Customer (LP User)")
+        self.customer_ca = User.objects.create_user(
+            email="cust_ca@northstar.ca",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.customer_ca.groups.add(cust_grp)
+        self.customer_ca.user_permissions.set(cust_grp.permissions.all())
+        self.customer_ca.countries.set([self.country_ca])
+
+    def _pdf(self, name="doc.pdf"):
+        return SimpleUploadedFile(name, b"%PDF-1.4\n%%EOF\n", content_type="application/pdf")
+
+    def test_bu_and_dm_can_toggle_all_three_statuses_within_scope(self):
+        doc_ca = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_sds,
+            title="Terra Vega SDS CA v1",
+            file=self._pdf("tv_sds_ca.pdf"),
+            status=Document.Status.PENDING_REVIEW,
+            created_by=self.supplier_ca,
+        )
+        doc_de = Document.objects.create(
+            product=self.prod_de,
+            country=self.country_de,
+            doc_type=self.dt_sds,
+            title="Terra Flores SDS DE",
+            file=self._pdf("tf_sds_de.pdf"),
+            status=Document.Status.PENDING_REVIEW,
+            created_by=self.admin,
+        )
+
+        # Supplier & Customer cannot toggle status (403)
+        self.client.force_login(self.supplier_ca)
+        self.assertEqual(
+            self.client.post(reverse("document_status", args=[doc_ca.pk]), {"status": "published"}).status_code,
+            403,
+        )
+        self.client.force_login(self.customer_ca)
+        self.assertEqual(
+            self.client.post(reverse("document_status", args=[doc_ca.pk]), {"status": "published"}).status_code,
+            403,
+        )
+
+        # BU User in CA cannot touch DE docs (404)
+        self.client.force_login(self.bu_ca)
+        self.assertEqual(
+            self.client.post(reverse("document_status", args=[doc_de.pk]), {"status": "published"}).status_code,
+            404,
+        )
+
+        # BU User publishes CA upload
+        pub_resp = self.client.post(
+            reverse("document_status", args=[doc_ca.pk]),
+            {"status": "published"},
+        )
+        self.assertRedirects(pub_resp, reverse("documents"))
+        doc_ca.refresh_from_db()
+        self.assertEqual(doc_ca.status, Document.Status.PUBLISHED)
+        self.assertIsNotNone(doc_ca.published_at)
+        self.assertEqual(doc_ca.reviewed_by, self.bu_ca)
+
+        # Customer now sees the published document
+        self.client.force_login(self.customer_ca)
+        self.assertContains(self.client.get(reverse("documents")), "Terra Vega SDS CA v1")
+
+        # BU User unpublishes/archives via default toggle (no explicit status field)
+        self.client.force_login(self.bu_ca)
+        toggle_resp = self.client.post(reverse("document_status", args=[doc_ca.pk]))
+        self.assertRedirects(toggle_resp, reverse("documents"))
+        doc_ca.refresh_from_db()
+        self.assertEqual(doc_ca.status, Document.Status.UNPUBLISHED)
+        self.assertIsNone(doc_ca.published_at)
+
+        # Customer no longer sees unpublished document
+        self.client.force_login(self.customer_ca)
+        self.assertNotContains(self.client.get(reverse("documents")), "Terra Vega SDS CA v1")
+
+        # DM Role moves document back to PENDING_REVIEW
+        self.client.force_login(self.dm_ca)
+        pending_resp = self.client.post(
+            reverse("document_status", args=[doc_ca.pk]),
+            {"status": "pending_review"},
+        )
+        self.assertRedirects(pending_resp, reverse("documents"))
+        doc_ca.refresh_from_db()
+        self.assertEqual(doc_ca.status, Document.Status.PENDING_REVIEW)
+
+    def test_publishing_new_version_atomically_unpublishes_previous_doc_for_same_mapping(self):
+        doc_v1 = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_sds,
+            title="Terra Vega SDS CA v1",
+            file=self._pdf("sds_v1.pdf"),
+            status=Document.Status.PUBLISHED,
+            created_by=self.admin,
+        )
+        doc_v2 = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_sds,
+            title="Terra Vega SDS CA v2",
+            file=self._pdf("sds_v2.pdf"),
+            status=Document.Status.PENDING_REVIEW,
+            created_by=self.supplier_ca,
+        )
+
+        # Documents page renders conflict metadata for confirmation modal
+        self.client.force_login(self.bu_ca)
+        list_resp = self.client.get(reverse("documents"))
+        self.assertContains(list_resp, "data-confirm-publish-form")
+        self.assertContains(list_resp, 'data-replace-title="Terra Vega SDS CA v1"')
+
+        # Publishing v2 automatically unpublishes v1 inside transaction.atomic()
+        replace_resp = self.client.post(
+            reverse("document_status", args=[doc_v2.pk]),
+            {"status": "published"},
+            follow=True,
+        )
+        self.assertEqual(replace_resp.status_code, 200)
+        self.assertContains(replace_resp, "automatically unpublished previous version")
+
+        doc_v1.refresh_from_db()
+        doc_v2.refresh_from_db()
+        self.assertEqual(doc_v1.status, Document.Status.UNPUBLISHED)
+        self.assertIsNone(doc_v1.published_at)
+        self.assertEqual(doc_v1.reviewed_by, self.bu_ca)
+        self.assertEqual(doc_v2.status, Document.Status.PUBLISHED)
+        self.assertEqual(doc_v2.reviewed_by, self.bu_ca)
+
+        # Customer sees v2 and not v1
+        self.client.force_login(self.customer_ca)
+        cust_resp = self.client.get(reverse("documents"))
+        self.assertContains(cust_resp, "Terra Vega SDS CA v2")
+        self.assertNotContains(cust_resp, "Terra Vega SDS CA v1")
+
+        # Packaging-only DOCs (product=None) for different packages in same country remain independently published
+        doc_1l = Document.objects.create(
+            package=self.pkg_1l,
+            country=self.country_ca,
+            doc_type=self.dt_doc,
+            title="1L DoC CA",
+            file=self._pdf("doc_1l.pdf"),
+            status=Document.Status.PUBLISHED,
+            created_by=self.admin,
+        )
+        doc_5l = Document.objects.create(
+            package=self.pkg_5l,
+            country=self.country_ca,
+            doc_type=self.dt_doc,
+            title="5L DoC CA",
+            file=self._pdf("doc_5l.pdf"),
+            status=Document.Status.PENDING_REVIEW,
+            created_by=self.supplier_ca,
+        )
+        self.client.force_login(self.dm_ca)
+        self.client.post(reverse("document_status", args=[doc_5l.pk]), {"status": "published"})
+        doc_1l.refresh_from_db()
+        doc_5l.refresh_from_db()
+        self.assertEqual(doc_1l.status, Document.Status.PUBLISHED)
+        self.assertEqual(doc_5l.status, Document.Status.PUBLISHED)
+
+    def test_dm_rename_edit_confirm_replace_and_delete(self):
+        doc_v1 = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_sds,
+            title="Active SDS v1",
+            file=self._pdf("v1.pdf"),
+            status=Document.Status.PUBLISHED,
+            created_by=self.admin,
+        )
+        doc_v2 = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_sds,
+            title="Draft SDS v2",
+            file=self._pdf("v2.pdf"),
+            status=Document.Status.PENDING_REVIEW,
+            created_by=self.supplier_ca,
+        )
+        doc_de = Document.objects.create(
+            product=self.prod_de,
+            country=self.country_de,
+            doc_type=self.dt_sds,
+            title="Germany SDS",
+            file=self._pdf("de.pdf"),
+            status=Document.Status.PENDING_REVIEW,
+            created_by=self.admin,
+        )
+
+        # BU User & Supplier cannot delete documents (403)
+        self.client.force_login(self.bu_ca)
+        self.assertEqual(
+            self.client.post(reverse("document_delete", args=[doc_v2.pk])).status_code,
+            403,
+        )
+        self.client.force_login(self.supplier_ca)
+        self.assertEqual(
+            self.client.post(reverse("document_delete", args=[doc_v2.pk])).status_code,
+            403,
+        )
+
+        # DM edits/renames v2 and sets status=published without confirm_replace -> shows confirmation prompt
+        self.client.force_login(self.dm_ca)
+        unconfirmed = self.client.post(
+            reverse("document_edit", args=[doc_v2.pk]),
+            {
+                "doc_type": "SDS",
+                "title": "Terra Vega SDS CA Official v2",
+                "product": str(self.prod_ca.pk),
+                "country": "CA",
+                "status": "published",
+            },
+        )
+        self.assertEqual(unconfirmed.status_code, 200)
+        self.assertContains(unconfirmed, "Another published SDS document already exists")
+        self.assertContains(unconfirmed, "Confirm replacement")
+
+        # Submitting with confirm_replace=on renames, publishes v2, and unpublishes v1 atomically
+        confirmed = self.client.post(
+            reverse("document_edit", args=[doc_v2.pk]),
+            {
+                "doc_type": "SDS",
+                "title": "Terra Vega SDS CA Official v2",
+                "product": str(self.prod_ca.pk),
+                "country": "CA",
+                "status": "published",
+                "confirm_replace": "on",
+            },
+        )
+        self.assertRedirects(confirmed, reverse("documents"))
+        doc_v1.refresh_from_db()
+        doc_v2.refresh_from_db()
+        self.assertEqual(doc_v1.status, Document.Status.UNPUBLISHED)
+        self.assertEqual(doc_v2.status, Document.Status.PUBLISHED)
+        self.assertEqual(doc_v2.title, "Terra Vega SDS CA Official v2")
+
+        # DM cannot delete out-of-scope DE doc (404), can delete in-scope CA doc
+        self.assertEqual(
+            self.client.post(reverse("document_delete", args=[doc_de.pk])).status_code,
+            404,
+        )
+        del_resp = self.client.post(reverse("document_delete", args=[doc_v1.pk]))
+        self.assertRedirects(del_resp, reverse("documents"))
+        self.assertFalse(Document.objects.filter(pk=doc_v1.pk).exists())

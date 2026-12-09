@@ -181,9 +181,7 @@
             </td>
             {% if can_see_non_published %}
             <td class="py-3 px-4">
-              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold {% if doc.status == 'published' %}bg-emerald-50 text-emerald-700 border border-emerald-200{% elif doc.status == 'pending_review' %}bg-amber-50 text-amber-800 border border-amber-200{% else %}bg-slate-100 text-slate-700 border border-slate-200{% endif %}">
-                {{ doc.get_status_display }}
-              </span>
+              {% include "portal/_document_status_control.html" with doc=doc %}
             </td>
             {% endif %}
             <td class="py-3 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
@@ -204,4 +202,6 @@
     {% endif %}
   </section>
 </div>
+
+{% include "portal/_publish_conflict_dialog.html" %}
 {% endblock %}

@@ -805,9 +805,14 @@ class DocumentForm(forms.Form):
         package_queryset=None,
         country_queryset=None,
         doc_type_queryset=None,
+        allow_status_edit=False,
+        allow_replace_published=False,
         **kwargs,
     ):
         self.instance = instance
+        self.allow_status_edit = allow_status_edit
+        self.allow_replace_published = allow_replace_published
+        self.conflicting_published_doc = None
         super().__init__(*args, **kwargs)
         if product_queryset is not None:
             self.fields["product"].queryset = product_queryset
@@ -820,16 +825,26 @@ class DocumentForm(forms.Form):
         if self.instance is not None:
             self.fields["file"].required = False
             self.fields["file"].label = _("Replace PDF File (optional)")
-        _apply_input_classes(
-            self,
-            extra_classes={
-                "doc_type": "bg-white",
-                "product": "bg-white",
-                "package": "bg-white",
-                "country": "bg-white",
-                "file": "bg-white",
-            },
-        )
+            if self.allow_status_edit:
+                self.fields["status"] = forms.ChoiceField(
+                    label=_("Publish Status"),
+                    choices=Document.Status.choices,
+                    required=False,
+                )
+                self.fields["confirm_replace"] = forms.BooleanField(
+                    label=_("Unpublish the existing active version and publish this document"),
+                    required=False,
+                )
+        extra_classes = {
+            "doc_type": "bg-white",
+            "product": "bg-white",
+            "package": "bg-white",
+            "country": "bg-white",
+            "file": "bg-white",
+        }
+        if "status" in self.fields:
+            extra_classes["status"] = "bg-white"
+        _apply_input_classes(self, extra_classes=extra_classes)
 
     def clean_title(self):
         title = (self.cleaned_data.get("title") or "").strip()
@@ -902,29 +917,40 @@ class DocumentForm(forms.Form):
         else:
             cleaned["batch_number"] = ""
 
-        if (
-            self.instance is not None
-            and self.instance.status == Document.Status.PUBLISHED
-            and cleaned.get("product") is not None
-            and cleaned.get("country") is not None
-        ):
-            conflict = (
-                Document.objects.filter(
-                    status=Document.Status.PUBLISHED,
-                    product=cleaned["product"],
-                    country=cleaned["country"],
-                    doc_type=doc_type,
+        if self.instance is not None:
+            if self.allow_status_edit:
+                target_status = cleaned.get("status") or self.instance.status
+            else:
+                target_status = self.instance.status
+            cleaned["status"] = target_status
+
+            if (
+                target_status == Document.Status.PUBLISHED
+                and cleaned.get("product") is not None
+                and cleaned.get("country") is not None
+            ):
+                conflict = (
+                    Document.objects.filter(
+                        status=Document.Status.PUBLISHED,
+                        product=cleaned["product"],
+                        country=cleaned["country"],
+                        doc_type=doc_type,
+                    )
+                    .exclude(pk=self.instance.pk)
+                    .first()
                 )
-                .exclude(pk=self.instance.pk)
-                .exists()
-            )
-            if conflict:
-                raise forms.ValidationError(
-                    _(
-                        "Another published %(code)s document already exists for this product and country."
-                    ),
-                    params={"code": doc_type.code},
-                )
+                if conflict is not None:
+                    self.conflicting_published_doc = conflict
+                    should_replace = bool(
+                        self.allow_replace_published or cleaned.get("confirm_replace")
+                    )
+                    if not should_replace:
+                        raise forms.ValidationError(
+                            _(
+                                "Another published %(code)s document already exists for this product and country ('%(title)s'). Confirm replacement below to unpublish the previous version."
+                            ),
+                            params={"code": doc_type.code, "title": conflict.title},
+                        )
 
         return cleaned
 

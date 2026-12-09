@@ -153,6 +153,29 @@
     <div class="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
       Uploads default to <strong class="text-slate-900">Pending Review</strong> (unpublished) until reviewed and published by CANNA Regulatory or Business Unit teams.
     </div>
+    {% elif can_publish_docs %}
+    <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+      <div>
+        <label for="{{ form.status.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+          {{ form.status.label }}
+        </label>
+        {{ form.status }}
+        {% if form.status.errors %}
+        <p id="id_status_error" class="mt-1 text-xs text-red-600">{{ form.status.errors|join:", " }}</p>
+        {% endif %}
+      </div>
+
+      <div id="replace-published-prompt"
+        class="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2 {% if not conflicting_published_doc %}hidden{% endif %}">
+        <p class="text-xs text-amber-900">
+          Another published version (<strong id="replace-published-title">{{ conflicting_published_doc.title|default:"" }}</strong>) already exists for this product, country, and document type.
+        </p>
+        <label for="{{ form.confirm_replace.id_for_label }}" class="inline-flex items-center gap-2 text-xs font-semibold text-amber-950 cursor-pointer">
+          {{ form.confirm_replace }}
+          <span>{{ form.confirm_replace.label }}</span>
+        </label>
+      </div>
+    </div>
     {% endif %}
 
     <div class="pt-4 border-t border-slate-200 flex items-center justify-end gap-2">
@@ -171,6 +194,7 @@
 </div>
 
 {{ doc_type_rules|json_script:"doc-type-rules" }}
+{{ published_conflicts|json_script:"published-conflicts-map" }}
 <script>
   (function () {
     const rulesEl = document.getElementById("doc-type-rules");
@@ -178,12 +202,33 @@
     const hintEl = document.getElementById("dynamic-tags-hint");
     const rules = rulesEl ? JSON.parse(rulesEl.textContent) : {};
 
+    const conflictsEl = document.getElementById("published-conflicts-map");
+    const publishedConflicts = conflictsEl ? JSON.parse(conflictsEl.textContent) : {};
+    const statusSelect = document.getElementById("id_status");
+    const productSelect = document.getElementById("id_product");
+    const countrySelect = document.getElementById("id_country");
+    const replacePrompt = document.getElementById("replace-published-prompt");
+    const replaceTitle = document.getElementById("replace-published-title");
+
     const fieldToRule = {
       product: "has_product",
       package: "has_packaging",
       country: "has_country",
       batch_number: "has_batch_no",
     };
+
+    function syncReplaceConflictPrompt() {
+      if (!replacePrompt || !statusSelect || !docTypeSelect || !productSelect || !countrySelect) return;
+      const isPublishing = statusSelect.value === "published";
+      const key = `${productSelect.value}|${countrySelect.value}|${docTypeSelect.value}`;
+      const conflictTitle = isPublishing && productSelect.value && countrySelect.value ? publishedConflicts[key] : "";
+      if (conflictTitle) {
+        if (replaceTitle) replaceTitle.textContent = conflictTitle;
+        replacePrompt.classList.remove("hidden");
+      } else {
+        replacePrompt.classList.add("hidden");
+      }
+    }
 
     function syncDynamicTagFields() {
       const code = docTypeSelect ? docTypeSelect.value : "";
@@ -214,11 +259,18 @@
           hintEl.classList.add("hidden");
         }
       }
+      syncReplaceConflictPrompt();
     }
 
     if (docTypeSelect) {
       docTypeSelect.addEventListener("change", syncDynamicTagFields);
       syncDynamicTagFields();
+    }
+    if (statusSelect) {
+      statusSelect.addEventListener("change", syncReplaceConflictPrompt);
+      productSelect?.addEventListener("change", syncReplaceConflictPrompt);
+      countrySelect?.addEventListener("change", syncReplaceConflictPrompt);
+      syncReplaceConflictPrompt();
     }
   })();
 </script>
