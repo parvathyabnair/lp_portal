@@ -1,3 +1,4 @@
+from pathlib import Path
 import uuid
 
 from django.conf import settings
@@ -340,6 +341,7 @@ class Document(AuditModel):
         on_delete=models.PROTECT,
         related_name="documents",
     )
+    batch_number = models.CharField(max_length=100, blank=True, db_index=True)
     title = models.CharField(max_length=255)
     file = models.FileField(upload_to="documents/")
     status = models.CharField(
@@ -373,6 +375,13 @@ class Document(AuditModel):
 
     def __str__(self):
         return self.title
+
+    @property
+    def filename(self):
+        """Return the base PDF filename without storage directory prefix."""
+        if not self.file or not self.file.name:
+            return ""
+        return Path(self.file.name).name
 
 
 class Batch(AuditModel):

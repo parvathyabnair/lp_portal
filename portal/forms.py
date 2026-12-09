@@ -5,6 +5,7 @@ from django.utils.translation import gettext_lazy as _
 
 from .models import (
     Country,
+    Document,
     DocumentType,
     LegalEntity,
     Product,
@@ -714,8 +715,218 @@ class DocumentTypeForm(forms.Form):
         return self.cleaned_data["name"].strip()
 
 
+_MAX_DOCUMENT_PDF_BYTES = 15 * 1024 * 1024
+_PDF_MAGIC_HEADER = b"%PDF-"
 
 
+def validate_pdf_upload(uploaded_file):
+    """Validate .pdf extension, %PDF- magic header, non-empty payload, and 15 MB limit."""
+    if uploaded_file is None:
+        return None
+    filename = (getattr(uploaded_file, "name", "") or "").strip()
+    if not filename.lower().endswith(".pdf"):
+        raise forms.ValidationError(
+            _("Only PDF files (.pdf) are allowed. ZIP archives and other formats are not permitted.")
+        )
+    file_size = getattr(uploaded_file, "size", None)
+    if file_size == 0:
+        raise forms.ValidationError(_("The uploaded PDF file is empty."))
+    if file_size is not None and file_size > _MAX_DOCUMENT_PDF_BYTES:
+        raise forms.ValidationError(_("PDF file size must not exceed 15 MB."))
+
+    try:
+        if hasattr(uploaded_file, "seek"):
+            uploaded_file.seek(0)
+        header = uploaded_file.read(len(_PDF_MAGIC_HEADER))
+    finally:
+        if hasattr(uploaded_file, "seek"):
+            uploaded_file.seek(0)
+
+    if header != _PDF_MAGIC_HEADER:
+        raise forms.ValidationError(
+            _("Invalid PDF file: file must begin with a valid PDF header (%PDF-).")
+        )
+    return uploaded_file
+
+
+class DocumentForm(forms.Form):
+    """Upload or edit a regulatory Document with dynamic DocumentType tag validation."""
+
+    doc_type = forms.ModelChoiceField(
+        label=_("Document Type"),
+        queryset=DocumentType.objects.order_by("name"),
+        to_field_name="code",
+        required=True,
+        empty_label=_("Select document type"),
+    )
+    title = forms.CharField(
+        label=_("Document Title"),
+        max_length=255,
+        required=True,
+        widget=forms.TextInput(
+            attrs={"placeholder": "e.g., Terra Vega — Safety Data Sheet (Canada)"}
+        ),
+    )
+    product = forms.ModelChoiceField(
+        label=_("Mapped Product"),
+        queryset=Product.objects.filter(is_active=True).order_by("name"),
+        required=False,
+        empty_label=_("Select product"),
+    )
+    package = forms.ModelChoiceField(
+        label=_("Packaging (Variant)"),
+        queryset=ProductPackaging.objects.order_by("name"),
+        required=False,
+        empty_label=_("Select packaging variant"),
+    )
+    country = forms.ModelChoiceField(
+        label=_("Country"),
+        queryset=Country.objects.select_related("legal_entity").order_by("name"),
+        required=False,
+        empty_label=_("Select country"),
+    )
+    batch_number = forms.CharField(
+        label=_("Batch / Lot Number"),
+        max_length=100,
+        required=False,
+        widget=forms.TextInput(attrs={"placeholder": "e.g., CA-24118"}),
+    )
+    file = forms.FileField(
+        label=_("PDF File"),
+        required=True,
+        widget=forms.FileInput(attrs={"accept": ".pdf,application/pdf"}),
+    )
+
+    def __init__(
+        self,
+        *args,
+        instance=None,
+        product_queryset=None,
+        package_queryset=None,
+        country_queryset=None,
+        doc_type_queryset=None,
+        **kwargs,
+    ):
+        self.instance = instance
+        super().__init__(*args, **kwargs)
+        if product_queryset is not None:
+            self.fields["product"].queryset = product_queryset
+        if package_queryset is not None:
+            self.fields["package"].queryset = package_queryset
+        if country_queryset is not None:
+            self.fields["country"].queryset = country_queryset
+        if doc_type_queryset is not None:
+            self.fields["doc_type"].queryset = doc_type_queryset
+        if self.instance is not None:
+            self.fields["file"].required = False
+            self.fields["file"].label = _("Replace PDF File (optional)")
+        _apply_input_classes(
+            self,
+            extra_classes={
+                "doc_type": "bg-white",
+                "product": "bg-white",
+                "package": "bg-white",
+                "country": "bg-white",
+                "file": "bg-white",
+            },
+        )
+
+    def clean_title(self):
+        title = (self.cleaned_data.get("title") or "").strip()
+        if not title:
+            raise forms.ValidationError(_("Document title is required."))
+        return title
+
+    def clean_file(self):
+        uploaded_file = self.cleaned_data.get("file")
+        if not uploaded_file:
+            if self.instance is None:
+                raise forms.ValidationError(_("Please select a PDF file to upload."))
+            return None
+        return validate_pdf_upload(uploaded_file)
+
+    def clean(self):
+        cleaned = super().clean()
+        doc_type = cleaned.get("doc_type")
+        if doc_type is None:
+            return cleaned
+
+        if doc_type.has_product:
+            if not cleaned.get("product"):
+                self.add_error(
+                    "product",
+                    forms.ValidationError(
+                        _("Product is required for %(code)s documents."),
+                        params={"code": doc_type.code},
+                    ),
+                )
+        else:
+            cleaned["product"] = None
+
+        if doc_type.has_packaging:
+            if not cleaned.get("package"):
+                self.add_error(
+                    "package",
+                    forms.ValidationError(
+                        _("Packaging variant is required for %(code)s documents."),
+                        params={"code": doc_type.code},
+                    ),
+                )
+        else:
+            cleaned["package"] = None
+
+        if doc_type.has_country:
+            if not cleaned.get("country"):
+                self.add_error(
+                    "country",
+                    forms.ValidationError(
+                        _("Country is required for %(code)s documents."),
+                        params={"code": doc_type.code},
+                    ),
+                )
+        else:
+            cleaned["country"] = None
+
+        if doc_type.has_batch_no:
+            batch_no = (cleaned.get("batch_number") or "").strip()
+            if not batch_no:
+                self.add_error(
+                    "batch_number",
+                    forms.ValidationError(
+                        _("Batch number is required for %(code)s documents."),
+                        params={"code": doc_type.code},
+                    ),
+                )
+            else:
+                cleaned["batch_number"] = batch_no
+        else:
+            cleaned["batch_number"] = ""
+
+        if (
+            self.instance is not None
+            and self.instance.status == Document.Status.PUBLISHED
+            and cleaned.get("product") is not None
+            and cleaned.get("country") is not None
+        ):
+            conflict = (
+                Document.objects.filter(
+                    status=Document.Status.PUBLISHED,
+                    product=cleaned["product"],
+                    country=cleaned["country"],
+                    doc_type=doc_type,
+                )
+                .exclude(pk=self.instance.pk)
+                .exists()
+            )
+            if conflict:
+                raise forms.ValidationError(
+                    _(
+                        "Another published %(code)s document already exists for this product and country."
+                    ),
+                    params={"code": doc_type.code},
+                )
+
+        return cleaned
 
 
 class OutgoingMailConfigForm(forms.Form):

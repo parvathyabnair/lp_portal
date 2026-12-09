@@ -34,6 +34,7 @@ from .forms import (
     CreateUserForm,
     CustomerPasswordChangeForm,
     CustomerRegistrationForm,
+    DocumentForm,
     DocumentTypeForm,
     GroupCreateForm,
     IncomingMailConfigForm,
@@ -83,6 +84,23 @@ def _can_view_products(user):
 
 def _can_view_documents(user):
     return user.is_superuser or user.has_perm("portal.view_document")
+
+
+def _can_review_documents(user):
+    return (
+        user.is_superuser
+        or user.has_perm("portal.change_document")
+        or user.has_perm("portal.publish_document")
+        or user.has_perm("portal.delete_document")
+    )
+
+
+def _is_uploader_only_document_scope(user, is_global):
+    return (
+        not is_global
+        and not _can_review_documents(user)
+        and user.has_perm("portal.add_document")
+    )
 
 
 def _can_view_batches(user):
@@ -141,6 +159,8 @@ def _scoped_published_documents_queryset(user, is_global, selected_entity_id):
             "country",
             "country__legal_entity",
             "doc_type",
+            "created_by",
+            "reviewed_by",
         )
         .order_by("doc_type__name", "title")
     )
@@ -149,6 +169,11 @@ def _scoped_published_documents_queryset(user, is_global, selected_entity_id):
             qs = qs.filter(
                 Q(country__legal_entity_id=selected_entity_id)
                 | Q(country__isnull=True, product__legal_entities__pk=selected_entity_id)
+                | Q(
+                    country__isnull=True,
+                    product__isnull=True,
+                    package__legal_entities__pk=selected_entity_id,
+                )
             )
         return qs.distinct()
 
@@ -159,6 +184,84 @@ def _scoped_published_documents_queryset(user, is_global, selected_entity_id):
     return qs.filter(
         Q(country__code__in=country_codes)
         | Q(country__isnull=True, product__legal_entities__pk__in=entity_ids)
+        | Q(
+            country__isnull=True,
+            product__isnull=True,
+            package__legal_entities__pk__in=entity_ids,
+        )
+    ).distinct()
+
+
+def _scoped_documents_queryset(user, is_global, selected_entity_id):
+    """
+    Return Document queryset scoped by user permissions:
+    - Global scope: all statuses across all or selected legal entities.
+    - Reviewers/managers (change/publish/delete_document): all statuses in assigned scope.
+    - Uploaders/Suppliers (add_document only): own uploads only (created_by=user).
+    - Customers (view_document only): published documents in assigned scope.
+    """
+    if not is_global and not _can_review_documents(user) and not user.has_perm("portal.add_document"):
+        return _scoped_published_documents_queryset(user, is_global, selected_entity_id)
+
+    qs = Document.objects.select_related(
+        "product",
+        "product__category",
+        "package",
+        "country",
+        "country__legal_entity",
+        "doc_type",
+        "created_by",
+        "reviewed_by",
+    ).order_by("-created_at", "title")
+
+    if is_global:
+        if selected_entity_id != "all":
+            qs = qs.filter(
+                Q(country__legal_entity_id=selected_entity_id)
+                | Q(country__isnull=True, product__legal_entities__pk=selected_entity_id)
+                | Q(
+                    country__isnull=True,
+                    product__isnull=True,
+                    package__legal_entities__pk=selected_entity_id,
+                )
+                | Q(
+                    country__isnull=True,
+                    product__isnull=True,
+                    package__isnull=True,
+                    created_by__legal_entities__pk=selected_entity_id,
+                )
+            )
+        return qs.distinct()
+
+    if _is_uploader_only_document_scope(user, is_global):
+        return qs.filter(created_by=user)
+
+    country_codes = list(user.countries.values_list("code", flat=True))
+    entity_ids = list(user.legal_entities.values_list("pk", flat=True))
+    untagged_filter = Q(
+        country__isnull=True,
+        product__isnull=True,
+        package__isnull=True,
+        created_by=user,
+    )
+    if not country_codes and not entity_ids:
+        return qs.filter(untagged_filter)
+
+    return qs.filter(
+        Q(country__code__in=country_codes)
+        | Q(country__isnull=True, product__legal_entities__pk__in=entity_ids)
+        | Q(
+            country__isnull=True,
+            product__isnull=True,
+            package__legal_entities__pk__in=entity_ids,
+        )
+        | Q(
+            country__isnull=True,
+            product__isnull=True,
+            package__isnull=True,
+            created_by__legal_entities__pk__in=entity_ids,
+        )
+        | untagged_filter
     ).distinct()
 
 
@@ -630,21 +733,11 @@ def dashboard_view(request):
     # Unpublished / Pending Review Documents count (only if user can view documents)
     unpublished_docs_count = 0
     if user.has_perm("portal.view_document"):
-        docs_qs = Document.objects.exclude(status=Document.Status.PUBLISHED)
-        if is_global and selected_entity_id != "all":
-            docs_qs = docs_qs.filter(
-                Q(country__legal_entity_id=selected_entity_id)
-                | Q(product__legal_entities__pk=selected_entity_id)
-            ).distinct()
-        elif not is_global:
-            if user.has_perm("portal.change_document") or user.has_perm("portal.publish_document"):
-                docs_qs = docs_qs.filter(
-                    Q(country__code__in=user_country_codes)
-                    | Q(product__legal_entities__pk__in=user_entity_ids)
-                ).distinct()
-            else:
-                docs_qs = docs_qs.filter(created_by=user)
-        unpublished_docs_count = docs_qs.count()
+        unpublished_docs_count = (
+            _scoped_documents_queryset(user, is_global, selected_entity_id)
+            .exclude(status=Document.Status.PUBLISHED)
+            .count()
+        )
 
     # Recent Batch Upload Queue
     recent_batch_queue = BatchUploadQueue.objects.none()
@@ -742,7 +835,7 @@ def dashboard_view(request):
             user, is_global, selected_entity_id
         ).count()
     if can_view_documents:
-        scoped_docs = _scoped_published_documents_queryset(
+        scoped_docs = _scoped_documents_queryset(
             user, is_global, selected_entity_id
         ).order_by("-published_at", "-created_at")
         customer_documents_count = scoped_docs.count()
@@ -760,6 +853,7 @@ def dashboard_view(request):
             "customer_products_count": customer_products_count,
             "customer_documents_count": customer_documents_count,
             "recent_published_docs": recent_published_docs,
+            "is_uploader_only": _is_uploader_only_document_scope(user, is_global),
             "show_customer_overview": not (
                 can_review_approvals or can_view_activity or can_view_batch_queue
             )
@@ -1120,9 +1214,14 @@ def product_detail_view(request, product_id):
     )
     product = get_object_or_404(scoped_products, pk=product_id)
 
+    can_see_non_published = (
+        ctx["is_global"]
+        or _can_review_documents(request.user)
+        or _is_uploader_only_document_scope(request.user, ctx["is_global"])
+    )
     linked_docs = Document.objects.none()
     if ctx["can_view_documents"]:
-        scoped_docs = _scoped_published_documents_queryset(
+        scoped_docs = _scoped_documents_queryset(
             request.user, ctx["is_global"], ctx["selected_entity_id"]
         )
         packaging_ids = list(product.packaging.values_list("pk", flat=True))
@@ -1137,6 +1236,7 @@ def product_detail_view(request, product_id):
             "product_entities": product.legal_entities.all().order_by("name"),
             "linked_documents": linked_docs,
             "can_manage_catalog": can_manage_catalog,
+            "can_see_non_published": can_see_non_published,
         }
     )
     return render(request, "portal/product_detail.html", ctx)
@@ -1144,12 +1244,18 @@ def product_detail_view(request, product_id):
 
 @login_required
 def documents_view(request):
-    """Published Regulatory Documents Library scoped to the user's assigned countries."""
+    """Documents Library scoped by permission: own uploads for Suppliers, entity scope for DM/BU, published for Customers."""
     if not _can_view_documents(request.user):
         raise PermissionDenied
 
     ctx = _shell_context(request, "documents")
-    docs_qs = _scoped_published_documents_queryset(
+    can_see_non_published = (
+        ctx["is_global"]
+        or _can_review_documents(request.user)
+        or _is_uploader_only_document_scope(request.user, ctx["is_global"])
+    )
+    is_uploader_only = _is_uploader_only_document_scope(request.user, ctx["is_global"])
+    docs_qs = _scoped_documents_queryset(
         request.user, ctx["is_global"], ctx["selected_entity_id"]
     )
 
@@ -1157,6 +1263,7 @@ def documents_view(request):
     selected_country = request.GET.get("country", "").strip()
     selected_doc_type = request.GET.get("doc_type", "").strip()
     selected_category = request.GET.get("category", "").strip()
+    selected_status = request.GET.get("status", "").strip() if can_see_non_published else ""
 
     if selected_country:
         docs_qs = docs_qs.filter(country__code=selected_country)
@@ -1164,14 +1271,28 @@ def documents_view(request):
         docs_qs = docs_qs.filter(doc_type__code=selected_doc_type)
     if selected_category:
         docs_qs = docs_qs.filter(product__category__code=selected_category)
+    if selected_status in (
+        Document.Status.PENDING_REVIEW,
+        Document.Status.PUBLISHED,
+        Document.Status.UNPUBLISHED,
+    ):
+        docs_qs = docs_qs.filter(status=selected_status)
+    elif selected_status == "not_published":
+        docs_qs = docs_qs.exclude(status=Document.Status.PUBLISHED)
     if search_query:
         docs_qs = docs_qs.filter(
             Q(title__icontains=search_query)
             | Q(file__icontains=search_query)
+            | Q(batch_number__icontains=search_query)
             | Q(product__name__icontains=search_query)
             | Q(product__product_code__icontains=search_query)
+            | Q(package__name__icontains=search_query)
+            | Q(package__code__icontains=search_query)
             | Q(doc_type__name__icontains=search_query)
             | Q(doc_type__code__icontains=search_query)
+            | Q(created_by__first_name__icontains=search_query)
+            | Q(created_by__last_name__icontains=search_query)
+            | Q(created_by__email__icontains=search_query)
         )
 
     if ctx["is_global"]:
@@ -1186,7 +1307,10 @@ def documents_view(request):
     available_doc_types = DocumentType.objects.order_by("name")
     available_categories = ProductCategory.objects.filter(
         products__in=_scoped_products_queryset(
-            request.user, ctx["is_global"], ctx["selected_entity_id"]
+            request.user,
+            ctx["is_global"],
+            ctx["selected_entity_id"],
+            active_only=not can_see_non_published,
         )
     ).distinct().order_by("name")
 
@@ -1199,32 +1323,242 @@ def documents_view(request):
             "selected_country": selected_country,
             "selected_doc_type": selected_doc_type,
             "selected_category": selected_category,
+            "selected_status": selected_status,
+            "status_choices": Document.Status.choices,
+            "can_see_non_published": can_see_non_published,
+            "is_uploader_only": is_uploader_only,
             "search_query": search_query,
         }
     )
     return render(request, "portal/documents.html", ctx)
 
 
+def _document_form_querysets(user, instance=None):
+    """Return scoped Product, ProductPackaging, Country, and DocumentType querysets."""
+    is_global = _is_global_scope(user)
+    doc_types_qs = DocumentType.objects.order_by("name")
+
+    if is_global:
+        prod_q = Q(is_active=True)
+        if instance is not None and instance.product_id:
+            prod_q |= Q(pk=instance.product_id)
+        products_qs = (
+            Product.objects.filter(prod_q)
+            .select_related("category")
+            .order_by("name")
+            .distinct()
+        )
+        packages_qs = ProductPackaging.objects.order_by("name")
+        countries_qs = Country.objects.select_related("legal_entity").order_by("name")
+        return products_qs, packages_qs, countries_qs, doc_types_qs
+
+    entity_ids = list(user.legal_entities.values_list("pk", flat=True))
+    country_codes = list(user.countries.values_list("code", flat=True))
+
+    prod_q = Q(is_active=True, legal_entities__pk__in=entity_ids) if entity_ids else Q(pk__in=[])
+    if instance is not None and instance.product_id:
+        prod_q |= Q(pk=instance.product_id)
+    products_qs = (
+        Product.objects.filter(prod_q)
+        .select_related("category")
+        .order_by("name")
+        .distinct()
+    )
+
+    pkg_q = Q(legal_entities__pk__in=entity_ids) if entity_ids else Q(pk__in=[])
+    if instance is not None and instance.package_id:
+        pkg_q |= Q(pk=instance.package_id)
+    packages_qs = ProductPackaging.objects.filter(pkg_q).order_by("name").distinct()
+
+    country_q = Q(code__in=country_codes) if country_codes else Q(pk__in=[])
+    if instance is not None and instance.country_id:
+        country_q |= Q(pk=instance.country_id)
+    countries_qs = (
+        Country.objects.filter(country_q)
+        .select_related("legal_entity")
+        .order_by("name")
+        .distinct()
+    )
+    return products_qs, packages_qs, countries_qs, doc_types_qs
+
+
+def _document_type_rules_map(doc_types_qs):
+    """Serialize DocumentType dynamic tag booleans keyed by code."""
+    return {
+        dt.code: {
+            "name": dt.name,
+            "has_product": dt.has_product,
+            "has_packaging": dt.has_packaging,
+            "has_country": dt.has_country,
+            "has_batch_no": dt.has_batch_no,
+        }
+        for dt in doc_types_qs
+    }
+
+
+def _render_document_form(request, ctx, form, doc_types_qs, document=None, initial=None):
+    """Render upload/edit document template with SSR + JS tag-boolean metadata."""
+    rules_map = _document_type_rules_map(doc_types_qs)
+    if form.is_bound:
+        active_code = (request.POST.get("doc_type") or "").strip()
+    elif document is not None:
+        active_code = document.doc_type_id
+    else:
+        active_code = (initial or {}).get("doc_type", "")
+
+    active_rules = rules_map.get(
+        active_code,
+        {
+            "has_product": False,
+            "has_packaging": False,
+            "has_country": False,
+            "has_batch_no": False,
+        },
+    )
+    has_assigned_scope = ctx["is_global"] or request.user.countries.exists()
+    ctx.update(
+        {
+            "form": form,
+            "document": document,
+            "is_edit": document is not None,
+            "doc_type_rules": rules_map,
+            "active_rules": active_rules,
+            "has_assigned_scope": has_assigned_scope,
+        }
+    )
+    return render(request, "portal/document_form.html", ctx)
+
+
+@login_required
+@permission_required("portal.add_document", raise_exception=True)
+def document_upload_view(request):
+    """Upload a regulatory PDF with dynamic DocumentType tag mapping (defaults to Pending Review)."""
+    ctx = _shell_context(request, "documents")
+    products_qs, packages_qs, countries_qs, doc_types_qs = _document_form_querysets(
+        request.user
+    )
+
+    initial = {}
+    pre_product_id = request.GET.get("product", "").strip()
+    if pre_product_id and products_qs.filter(pk=pre_product_id).exists():
+        initial["product"] = pre_product_id
+    pre_doc_type = request.GET.get("doc_type", "").strip()
+    if pre_doc_type and doc_types_qs.filter(code=pre_doc_type).exists():
+        initial["doc_type"] = pre_doc_type
+
+    form = DocumentForm(
+        request.POST or None,
+        request.FILES or None,
+        initial=initial,
+        product_queryset=products_qs,
+        package_queryset=packages_qs,
+        country_queryset=countries_qs,
+        doc_type_queryset=doc_types_qs,
+    )
+
+    if request.method == "POST" and form.is_valid():
+        cd = form.cleaned_data
+        doc = Document.objects.create(
+            doc_type=cd["doc_type"],
+            title=cd["title"],
+            product=cd.get("product"),
+            package=cd.get("package"),
+            country=cd.get("country"),
+            batch_number=cd.get("batch_number", ""),
+            file=cd["file"],
+            status=Document.Status.PENDING_REVIEW,
+            published_at=None,
+            reviewed_by=None,
+            created_by=request.user,
+            updated_by=request.user,
+        )
+        messages.success(
+            request,
+            f"Uploaded '{doc.title}' ({doc.doc_type.code}) as Pending Review.",
+        )
+        if _can_view_documents(request.user):
+            return redirect("documents")
+        return redirect("document_upload")
+
+    return _render_document_form(request, ctx, form, doc_types_qs, initial=initial)
+
+
+@login_required
+@permission_required("portal.change_document", raise_exception=True)
+def document_edit_view(request, doc_id):
+    """Edit metadata, tag mapping, or replace PDF for an existing document within user scope."""
+    ctx = _shell_context(request, "documents")
+    scoped_docs = _scoped_documents_queryset(request.user, ctx["is_global"], "all")
+    document = get_object_or_404(scoped_docs, pk=doc_id)
+
+    products_qs, packages_qs, countries_qs, doc_types_qs = _document_form_querysets(
+        request.user, instance=document
+    )
+    initial = {
+        "doc_type": document.doc_type_id,
+        "title": document.title,
+        "product": document.product_id,
+        "package": document.package_id,
+        "country": document.country_id,
+        "batch_number": document.batch_number,
+    }
+
+    form = DocumentForm(
+        request.POST or None,
+        request.FILES or None,
+        initial=initial,
+        instance=document,
+        product_queryset=products_qs,
+        package_queryset=packages_qs,
+        country_queryset=countries_qs,
+        doc_type_queryset=doc_types_qs,
+    )
+
+    if request.method == "POST" and form.is_valid():
+        cd = form.cleaned_data
+        document.doc_type = cd["doc_type"]
+        document.title = cd["title"]
+        document.product = cd.get("product")
+        document.package = cd.get("package")
+        document.country = cd.get("country")
+        document.batch_number = cd.get("batch_number", "")
+        if cd.get("file"):
+            document.file = cd["file"]
+        document.updated_by = request.user
+        document.save()
+        messages.success(
+            request,
+            f"Updated document '{document.title}' ({document.doc_type.code}).",
+        )
+        if _can_view_documents(request.user):
+            return redirect("documents")
+        return redirect("document_edit", doc_id=document.pk)
+
+    return _render_document_form(
+        request, ctx, form, doc_types_qs, document=document, initial=initial
+    )
+
+
 @login_required
 def document_file_view(request, doc_id, download=False):
-    """Serve a published document PDF inline or as download within user scope."""
+    """Serve a document PDF inline or as download within user scope."""
     if not _can_view_documents(request.user):
         raise PermissionDenied
 
     is_global = _is_global_scope(request.user)
-    scoped_docs = _scoped_published_documents_queryset(request.user, is_global, "all")
+    scoped_docs = _scoped_documents_queryset(request.user, is_global, "all")
     document = get_object_or_404(scoped_docs, pk=doc_id)
     return _serve_file_response(document.file, as_attachment=download)
 
 
 @login_required
 def documents_zip_view(request):
-    """Bundle selected (or product-linked) published documents into a ZIP download."""
+    """Bundle selected (or product-linked) documents into a ZIP download within user scope."""
     if not _can_view_documents(request.user):
         raise PermissionDenied
 
     is_global = _is_global_scope(request.user)
-    scoped_docs = _scoped_published_documents_queryset(request.user, is_global, "all")
+    scoped_docs = _scoped_documents_queryset(request.user, is_global, "all")
 
     doc_ids = request.POST.getlist("doc_ids") if request.method == "POST" else []
     product_id = request.POST.get("product_id") or request.GET.get("product_id")

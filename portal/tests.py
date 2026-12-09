@@ -926,3 +926,512 @@ class MasterDataAndCatalogManagementTests(TestCase):
         )
         self.client.force_login(self.customer)
         self.assertEqual(self.client.get(reverse("document_types")).status_code, 403)
+
+
+class DocumentUploadAndMappingTests(TestCase):
+    """Tests for Phase 3 Item 1: PDF Upload, Dynamic Tag Mapping, and Supplier Visibility."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.media_override = override_settings(MEDIA_ROOT=self.temp_dir.name)
+        self.media_override.enable()
+        self.addCleanup(self.media_override.disable)
+
+        call_command("seed_portal")
+        self.entity_ca = LegalEntity.objects.get(code="CANNA-CA")
+        self.entity_de = LegalEntity.objects.get(code="CANNA-DE")
+        self.country_ca = Country.objects.get(code="CA")
+        self.country_de = Country.objects.get(code="DE")
+
+        self.cat_base = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
+        self.cat_base.legal_entities.add(self.entity_ca, self.entity_de)
+
+        self.pkg_1l = ProductPackaging.objects.create(code="1L", name="1 L Bottle")
+        self.pkg_1l.legal_entities.add(self.entity_ca)
+
+        self.prod_ca = Product.objects.create(
+            category=self.cat_base,
+            product_code="CN-TV-001",
+            name="Terra Vega",
+            is_active=True,
+        )
+        self.prod_ca.legal_entities.add(self.entity_ca)
+        self.prod_ca.packaging.add(self.pkg_1l)
+
+        self.prod_de = Product.objects.create(
+            category=self.cat_base,
+            product_code="CN-DE-002",
+            name="Terra Flores DE",
+            is_active=True,
+        )
+        self.prod_de.legal_entities.add(self.entity_de)
+
+        self.dt_sds = DocumentType.objects.get(code="SDS")
+        self.dt_doc = DocumentType.objects.get(code="DOC")
+        self.dt_qcc = DocumentType.objects.get(code="QCC")
+        self.dt_policy = DocumentType.objects.create(
+            code="POLICY",
+            name="Compliance Policy",
+            has_batch_no=False,
+            has_country=False,
+            has_product=False,
+            has_packaging=False,
+        )
+
+        self.admin = User.objects.create_superuser(
+            email="admin@canna.com",
+            password="Password123!",
+        )
+
+        supplier_grp = Group.objects.get(name="Supplier")
+        self.supplier1 = User.objects.create_user(
+            email="supplier1@plantresearch.com",
+            password="Password123!",
+            first_name="Hendrik",
+            last_name="Jansen",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.supplier1.groups.add(supplier_grp)
+        self.supplier1.user_permissions.set(supplier_grp.permissions.all())
+        self.supplier1.countries.set([self.country_ca])
+
+        self.supplier2 = User.objects.create_user(
+            email="supplier2@distrifill.com",
+            password="Password123!",
+            first_name="Sven",
+            last_name="Bakker",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.supplier2.groups.add(supplier_grp)
+        self.supplier2.user_permissions.set(supplier_grp.permissions.all())
+        self.supplier2.countries.set([self.country_ca])
+
+        dm_grp = Group.objects.get(name="DM Role")
+        self.dm_ca = User.objects.create_user(
+            email="dm_ca@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.dm_ca.groups.add(dm_grp)
+        self.dm_ca.user_permissions.set(dm_grp.permissions.all())
+        self.dm_ca.countries.set([self.country_ca])
+
+        bu_grp = Group.objects.get(name="BU User")
+        self.bu_ca = User.objects.create_user(
+            email="bu_ca@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.bu_ca.groups.add(bu_grp)
+        self.bu_ca.user_permissions.set(bu_grp.permissions.all())
+        self.bu_ca.countries.set([self.country_ca])
+
+        cust_grp = Group.objects.get(name="Customer (LP User)")
+        self.customer_ca = User.objects.create_user(
+            email="cust_ca@northstar.ca",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.customer_ca.groups.add(cust_grp)
+        self.customer_ca.user_permissions.set(cust_grp.permissions.all())
+        self.customer_ca.countries.set([self.country_ca])
+
+    def _pdf(self, name="sample.pdf", payload=b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n"):
+        return SimpleUploadedFile(name, payload, content_type="application/pdf")
+
+    def test_pdf_only_validation_rejects_bad_extensions_and_bad_magic_headers(self):
+        self.client.force_login(self.supplier1)
+
+        # Reject non-.pdf extension even with PDF magic header
+        bad_ext = self.client.post(
+            reverse("document_upload"),
+            {
+                "doc_type": "SDS",
+                "title": "Archive Upload",
+                "product": str(self.prod_ca.pk),
+                "country": "CA",
+                "file": SimpleUploadedFile("bundle.zip", b"%PDF-1.4 fake", content_type="application/zip"),
+            },
+        )
+        self.assertEqual(bad_ext.status_code, 200)
+        self.assertContains(bad_ext, "Only PDF files (.pdf) are allowed")
+        self.assertEqual(Document.objects.count(), 0)
+
+        # Reject .pdf extension with non-PDF magic bytes (e.g., ZIP PK header)
+        bad_magic = self.client.post(
+            reverse("document_upload"),
+            {
+                "doc_type": "SDS",
+                "title": "Spoofed PDF",
+                "product": str(self.prod_ca.pk),
+                "country": "CA",
+                "file": SimpleUploadedFile("spoof.pdf", b"PK\x03\x04ZIPPAYLOAD", content_type="application/pdf"),
+            },
+        )
+        self.assertEqual(bad_magic.status_code, 200)
+        self.assertContains(bad_magic, "valid PDF header (%PDF-)")
+        self.assertEqual(Document.objects.count(), 0)
+
+        # Reject empty .pdf file
+        empty_pdf = self.client.post(
+            reverse("document_upload"),
+            {
+                "doc_type": "SDS",
+                "title": "Empty PDF",
+                "product": str(self.prod_ca.pk),
+                "country": "CA",
+                "file": SimpleUploadedFile("empty.pdf", b"", content_type="application/pdf"),
+            },
+        )
+        self.assertEqual(empty_pdf.status_code, 200)
+        self.assertContains(empty_pdf, "empty")
+        self.assertEqual(Document.objects.count(), 0)
+
+        # Accept uppercase .PDF with valid %PDF- magic header and preserve full bytes on disk
+        raw_bytes = b"%PDF-1.7\n%CANNA-TEST-CONTENT\n"
+        ok_resp = self.client.post(
+            reverse("document_upload"),
+            {
+                "doc_type": "SDS",
+                "title": "Valid Uppercase PDF",
+                "product": str(self.prod_ca.pk),
+                "country": "CA",
+                "file": self._pdf("TERRA_VEGA_SDS.PDF", raw_bytes),
+            },
+        )
+        self.assertRedirects(ok_resp, reverse("documents"))
+        doc = Document.objects.get(title="Valid Uppercase PDF")
+        self.assertEqual(doc.status, Document.Status.PENDING_REVIEW)
+        self.assertIsNone(doc.published_at)
+        self.assertIsNone(doc.reviewed_by)
+        self.assertEqual(doc.created_by, self.supplier1)
+        with doc.file.open("rb") as fh:
+            self.assertEqual(fh.read(), raw_bytes)
+
+    def test_dynamic_tag_boolean_requirements_by_document_type(self):
+        self.client.force_login(self.supplier1)
+
+        get_resp = self.client.get(reverse("document_upload"))
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertContains(get_resp, 'id="doc-type-rules"')
+        self.assertContains(get_resp, 'data-tag-field="batch_number"')
+
+        # SDS requires product & country
+        missing_sds = self.client.post(
+            reverse("document_upload"),
+            {
+                "doc_type": "SDS",
+                "title": "Incomplete SDS",
+                "file": self._pdf("sds.pdf"),
+            },
+        )
+        self.assertEqual(missing_sds.status_code, 200)
+        self.assertContains(missing_sds, "Product is required for SDS documents.")
+        self.assertContains(missing_sds, "Country is required for SDS documents.")
+
+        # DOC requires package & country, ignores/clears stray product
+        missing_doc = self.client.post(
+            reverse("document_upload"),
+            {
+                "doc_type": "DOC",
+                "title": "Incomplete DoC",
+                "product": str(self.prod_ca.pk),
+                "file": self._pdf("doc.pdf"),
+            },
+        )
+        self.assertEqual(missing_doc.status_code, 200)
+        self.assertContains(missing_doc, "Packaging variant is required for DOC documents.")
+        self.assertContains(missing_doc, "Country is required for DOC documents.")
+
+        valid_doc = self.client.post(
+            reverse("document_upload"),
+            {
+                "doc_type": "DOC",
+                "title": "1L Bottle DoC Canada",
+                "product": str(self.prod_ca.pk),
+                "package": str(self.pkg_1l.pk),
+                "country": "CA",
+                "file": self._pdf("doc_1l_ca.pdf"),
+            },
+        )
+        self.assertRedirects(valid_doc, reverse("documents"))
+        doc_obj = Document.objects.get(title="1L Bottle DoC Canada")
+        self.assertIsNone(doc_obj.product)
+        self.assertEqual(doc_obj.package, self.pkg_1l)
+        self.assertEqual(doc_obj.country, self.country_ca)
+        self.assertEqual(doc_obj.status, Document.Status.PENDING_REVIEW)
+
+        # QCC requires batch_number & product, not country
+        missing_qcc = self.client.post(
+            reverse("document_upload"),
+            {
+                "doc_type": "QCC",
+                "title": "Missing Batch QCC",
+                "product": str(self.prod_ca.pk),
+                "file": self._pdf("qcc.pdf"),
+            },
+        )
+        self.assertEqual(missing_qcc.status_code, 200)
+        self.assertContains(missing_qcc, "Batch number is required for QCC documents.")
+
+        valid_qcc = self.client.post(
+            reverse("document_upload"),
+            {
+                "doc_type": "QCC",
+                "title": "Lot CA-24118 Certificate",
+                "product": str(self.prod_ca.pk),
+                "batch_number": "CA-24118",
+                "file": self._pdf("qcc_ca24118.pdf"),
+            },
+        )
+        self.assertRedirects(valid_qcc, reverse("documents"))
+        qcc_obj = Document.objects.get(title="Lot CA-24118 Certificate")
+        self.assertEqual(qcc_obj.batch_number, "CA-24118")
+        self.assertEqual(qcc_obj.product, self.prod_ca)
+        self.assertIsNone(qcc_obj.country)
+        self.assertEqual(qcc_obj.status, Document.Status.PENDING_REVIEW)
+
+        # Custom DocumentType with all booleans False needs no mapping tags
+        valid_policy = self.client.post(
+            reverse("document_upload"),
+            {
+                "doc_type": "POLICY",
+                "title": "General Compliance Charter",
+                "file": self._pdf("charter.pdf"),
+            },
+        )
+        self.assertRedirects(valid_policy, reverse("documents"))
+        pol_obj = Document.objects.get(title="General Compliance Charter")
+        self.assertIsNone(pol_obj.product)
+        self.assertIsNone(pol_obj.package)
+        self.assertIsNone(pol_obj.country)
+        self.assertEqual(pol_obj.batch_number, "")
+
+    def test_suppliers_only_see_own_uploads_while_dm_bu_and_customer_follow_scope(self):
+        doc_s1 = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_sds,
+            title="Supplier 1 Pending SDS",
+            file=self._pdf("s1_sds.pdf"),
+            status=Document.Status.PENDING_REVIEW,
+            created_by=self.supplier1,
+        )
+        doc_s2 = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_doc,
+            package=self.pkg_1l,
+            title="Supplier 2 Pending DoC",
+            file=self._pdf("s2_doc.pdf"),
+            status=Document.Status.PENDING_REVIEW,
+            created_by=self.supplier2,
+        )
+        doc_pub_ca = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_sds,
+            title="Official Published CA SDS",
+            file=self._pdf("official_ca.pdf"),
+            status=Document.Status.PUBLISHED,
+            created_by=self.admin,
+        )
+        doc_de = Document.objects.create(
+            product=self.prod_de,
+            country=self.country_de,
+            doc_type=self.dt_sds,
+            title="Germany Pending SDS",
+            file=self._pdf("de_sds.pdf"),
+            status=Document.Status.PENDING_REVIEW,
+            created_by=self.admin,
+        )
+
+        # Supplier 1 sees ONLY own upload in /documents/ and product_detail, can preview own, 404 on others
+        self.client.force_login(self.supplier1)
+        list_s1 = self.client.get(reverse("documents"))
+        self.assertEqual(list_s1.status_code, 200)
+        self.assertContains(list_s1, "Supplier 1 Pending SDS")
+        self.assertNotContains(list_s1, "Supplier 2 Pending DoC")
+        self.assertNotContains(list_s1, "Official Published CA SDS")
+        self.assertNotContains(list_s1, "Germany Pending SDS")
+
+        detail_s1 = self.client.get(reverse("product_detail", args=[self.prod_ca.pk]))
+        self.assertEqual(detail_s1.status_code, 200)
+        self.assertContains(detail_s1, "Supplier 1 Pending SDS")
+        self.assertNotContains(detail_s1, "Official Published CA SDS")
+
+        self.assertEqual(
+            self.client.get(reverse("document_preview", args=[doc_s1.pk])).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(reverse("document_preview", args=[doc_s2.pk])).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(reverse("document_download", args=[doc_pub_ca.pk])).status_code,
+            404,
+        )
+
+        # Supplier cannot select out-of-scope country/product on upload
+        cross_entity = self.client.post(
+            reverse("document_upload"),
+            {
+                "doc_type": "SDS",
+                "title": "Cross Entity Attempt",
+                "product": str(self.prod_de.pk),
+                "country": "DE",
+                "file": self._pdf("de.pdf"),
+            },
+        )
+        self.assertEqual(cross_entity.status_code, 200)
+        self.assertFalse(Document.objects.filter(title="Cross Entity Attempt").exists())
+
+        # Customer sees ONLY published CA docs
+        self.client.force_login(self.customer_ca)
+        list_cust = self.client.get(reverse("documents"))
+        self.assertEqual(list_cust.status_code, 200)
+        self.assertContains(list_cust, "Official Published CA SDS")
+        self.assertNotContains(list_cust, "Supplier 1 Pending SDS")
+        self.assertNotContains(list_cust, "Supplier 2 Pending DoC")
+        self.assertEqual(self.client.get(reverse("document_upload")).status_code, 403)
+
+        # BU User sees all CA statuses (pending + published), scoped out of DE, cannot upload/edit
+        self.client.force_login(self.bu_ca)
+        list_bu = self.client.get(reverse("documents"))
+        self.assertEqual(list_bu.status_code, 200)
+        self.assertContains(list_bu, "Supplier 1 Pending SDS")
+        self.assertContains(list_bu, "Supplier 2 Pending DoC")
+        self.assertContains(list_bu, "Official Published CA SDS")
+        self.assertNotContains(list_bu, "Germany Pending SDS")
+        self.assertEqual(self.client.get(reverse("document_upload")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("document_edit", args=[doc_s1.pk])).status_code, 403)
+
+    def test_document_edit_permissions_dynamic_mapping_and_file_replacement(self):
+        doc_s1 = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_sds,
+            title="Initial Supplier Upload",
+            file=self._pdf("initial.pdf", b"%PDF-1.4 INITIAL"),
+            status=Document.Status.PENDING_REVIEW,
+            created_by=self.supplier1,
+        )
+        doc_de = Document.objects.create(
+            product=self.prod_de,
+            country=self.country_de,
+            doc_type=self.dt_sds,
+            title="Germany SDS",
+            file=self._pdf("de.pdf"),
+            status=Document.Status.PENDING_REVIEW,
+            created_by=self.admin,
+        )
+
+        # Supplier lacks change_document by default -> 403 on edit
+        self.client.force_login(self.supplier1)
+        self.assertEqual(
+            self.client.get(reverse("document_edit", args=[doc_s1.pk])).status_code,
+            403,
+        )
+
+        # DM Role in CA can edit CA docs (even without replacing file), gets 404 on DE docs
+        self.client.force_login(self.dm_ca)
+        self.assertEqual(
+            self.client.get(reverse("document_edit", args=[doc_de.pk])).status_code,
+            404,
+        )
+        edit_get = self.client.get(reverse("document_edit", args=[doc_s1.pk]))
+        self.assertEqual(edit_get.status_code, 200)
+        self.assertContains(edit_get, "initial.pdf")
+
+        # Invalid replacement file is rejected
+        bad_replace = self.client.post(
+            reverse("document_edit", args=[doc_s1.pk]),
+            {
+                "doc_type": "SDS",
+                "title": "Updated Title",
+                "product": str(self.prod_ca.pk),
+                "country": "CA",
+                "file": SimpleUploadedFile("bad.pdf", b"NOT_A_PDF", content_type="application/pdf"),
+            },
+        )
+        self.assertEqual(bad_replace.status_code, 200)
+        self.assertContains(bad_replace, "valid PDF header (%PDF-)")
+
+        # Valid metadata update without uploading new file preserves existing PDF and PENDING_REVIEW status
+        edit_post = self.client.post(
+            reverse("document_edit", args=[doc_s1.pk]),
+            {
+                "doc_type": "QCC",
+                "title": "Remapped Lot Certificate",
+                "product": str(self.prod_ca.pk),
+                "batch_number": "CA-24999",
+            },
+        )
+        self.assertRedirects(edit_post, reverse("documents"))
+        doc_s1.refresh_from_db()
+        self.assertEqual(doc_s1.title, "Remapped Lot Certificate")
+        self.assertEqual(doc_s1.doc_type, self.dt_qcc)
+        self.assertEqual(doc_s1.batch_number, "CA-24999")
+        self.assertIsNone(doc_s1.country)
+        self.assertEqual(doc_s1.status, Document.Status.PENDING_REVIEW)
+        self.assertEqual(doc_s1.updated_by, self.dm_ca)
+        with doc_s1.file.open("rb") as fh:
+            self.assertEqual(fh.read(), b"%PDF-1.4 INITIAL")
+
+        # Valid PDF replacement updates stored file cleanly
+        replace_post = self.client.post(
+            reverse("document_edit", args=[doc_s1.pk]),
+            {
+                "doc_type": "QCC",
+                "title": "Remapped Lot Certificate v2",
+                "product": str(self.prod_ca.pk),
+                "batch_number": "CA-24999",
+                "file": self._pdf("replaced.pdf", b"%PDF-1.7 REPLACED"),
+            },
+        )
+        self.assertRedirects(replace_post, reverse("documents"))
+        doc_s1.refresh_from_db()
+        with doc_s1.file.open("rb") as fh:
+            self.assertEqual(fh.read(), b"%PDF-1.7 REPLACED")
+
+        # Editing a PUBLISHED document guards against UniqueConstraint collision
+        pub_1 = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_sds,
+            title="Published SDS 1",
+            file=self._pdf("p1.pdf"),
+            status=Document.Status.PUBLISHED,
+            created_by=self.admin,
+        )
+        pub_2 = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_doc,
+            package=self.pkg_1l,
+            title="Published DoC 2",
+            file=self._pdf("p2.pdf"),
+            status=Document.Status.PUBLISHED,
+            created_by=self.admin,
+        )
+        collide = self.client.post(
+            reverse("document_edit", args=[pub_2.pk]),
+            {
+                "doc_type": "SDS",
+                "title": "Published DoC 2",
+                "product": str(self.prod_ca.pk),
+                "country": "CA",
+            },
+        )
+        self.assertEqual(collide.status_code, 200)
+        self.assertContains(collide, "Another published SDS document already exists")
+        pub_2.refresh_from_db()
+        self.assertEqual(pub_2.doc_type, self.dt_doc)
+        self.assertEqual(pub_1.status, Document.Status.PUBLISHED)

@@ -153,9 +153,9 @@ class ProductAdmin(admin.ModelAdmin):
 
 @admin.register(Document)
 class DocumentAdmin(admin.ModelAdmin):
-    list_display = ("title", "doc_type", "product", "country", "status", "published_at")
+    list_display = ("title", "doc_type", "product", "country", "batch_number", "status", "published_at")
     list_filter = ("status", "doc_type", "country")
-    search_fields = ("title", "product__name", "product__product_code")
+    search_fields = ("title", "batch_number", "product__name", "product__product_code")
 
 
 @admin.register(Batch)
