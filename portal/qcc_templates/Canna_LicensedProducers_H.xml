@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<template>
+    <meta>
+        <name>LP-B</name>
+        <year>2021</year>
+        <customer>Canna Canada License Producers</customer>
+        <project>docmanager-lp</project>
+    </meta>
+    <fields>
+        <field label="" name="product_name" line="2"/>
+        <field label="Description:" name="description" line="4"/>
+        <field label="Sample date:" name="sample_date" line="7" strip_at="0" type="date" date_format="%d/%m/%Y"/>
+        <field label="Batchcode:" name="batch_code" line="5"/>
+    </fields>
+</template>

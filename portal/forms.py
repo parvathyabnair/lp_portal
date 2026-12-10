@@ -955,6 +955,38 @@ class DocumentForm(forms.Form):
         return cleaned
 
 
+class BatchQccUploadForm(forms.Form):
+    """Manual QCC PDF upload form (defaults to QCC and runs queue validation)."""
+
+    file = forms.FileField(
+        label=_("QCC Certificate PDF"),
+        required=True,
+        widget=forms.FileInput(attrs={"id": "id_qcc_pdf_file", "accept": ".pdf,application/pdf"}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _apply_input_classes(
+            self,
+            extra_classes={
+                "file": "file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-teal-50 file:text-[#0f766e]",
+            },
+        )
+
+    def clean_file(self):
+        uploaded = self.cleaned_data["file"]
+        name = (uploaded.name or "").lower()
+        if not name.endswith(".pdf"):
+            raise forms.ValidationError(_("Only PDF (.pdf) files are allowed."))
+        if uploaded.size > 25 * 1024 * 1024:
+            raise forms.ValidationError(_("PDF file size must not exceed 25 MB."))
+        header = uploaded.read(5)
+        uploaded.seek(0)
+        if header != b"%PDF-":
+            raise forms.ValidationError(_("Uploaded file is not a valid PDF document."))
+        return uploaded
+
+
 class OutgoingMailConfigForm(forms.Form):
     """Form for outbound SMTP relay settings."""
 

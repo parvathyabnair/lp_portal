@@ -31,6 +31,7 @@ from django.utils.http import (
 from django.views.decorators.http import require_POST
 
 from .forms import (
+    BatchQccUploadForm,
     CountryForm,
     CreateUserForm,
     CustomerPasswordChangeForm,
@@ -42,10 +43,10 @@ from .forms import (
     InviteUserForm,
     LegalEntityForm,
     LoginForm,
+    OutgoingMailConfigForm,
     ProductCategoryForm,
     ProductForm,
     ProductPackagingForm,
-    OutgoingMailConfigForm,
     ProfileUpdateForm,
 )
 from .models import (
@@ -62,6 +63,7 @@ from .models import (
     ProductPackaging,
     User,
 )
+from .qcc_processor import QccValidationError, enqueue_qcc_pdf, process_queue_item
 from .tokens import invitation_token_generator
 
 
@@ -1817,6 +1819,7 @@ def batches_view(request):
         matched_batch = batch_qs.filter(batch_number__iexact=batch_query).first()
 
     can_view_queue = request.user.has_perm("portal.view_batchuploadqueue")
+    can_upload_qcc = request.user.has_perm("portal.add_batchuploadqueue")
     upload_queue = (
         BatchUploadQueue.objects.select_related("matched_product", "doc_type", "matched_batch")
         .order_by("-created_at")[:20]
@@ -1830,10 +1833,49 @@ def batches_view(request):
             "searched": searched,
             "matched_batch": matched_batch,
             "can_view_queue": can_view_queue,
+            "can_upload_qcc": can_upload_qcc,
+            "upload_form": BatchQccUploadForm() if can_upload_qcc else None,
             "upload_queue": upload_queue,
         }
     )
     return render(request, "portal/batches.html", ctx)
+
+@login_required
+@permission_required("portal.add_batchuploadqueue", raise_exception=True)
+def batches_upload_view(request):
+    """Manually upload a QCC PDF, track SHA-256 duplicates, and process via XML queue."""
+    if request.method != "POST":
+        return redirect("batches")
+
+    form = BatchQccUploadForm(request.POST, request.FILES)
+    if not form.is_valid():
+        error_text = "; ".join(str(err) for errs in form.errors.values() for err in errs)
+        messages.error(request, error_text or "Invalid QCC upload.")
+        return redirect("batches")
+
+    uploaded_file = form.cleaned_data["file"]
+    queue_item, is_dup = enqueue_qcc_pdf(
+        uploaded_file.name or "qcc_upload.pdf",
+        uploaded_file.read(),
+        created_by=request.user,
+    )
+    if is_dup:
+        messages.error(request, queue_item.failure_reason)
+        return redirect("batches")
+
+    try:
+        batch = process_queue_item(queue_item)
+        messages.success(
+            request,
+            f"Uploaded and published Batch {batch.batch_number} ({batch.product.name}).",
+        )
+        return redirect(f"{reverse('batches')}?{urlencode({'batch': batch.batch_number})}")
+    except QccValidationError as exc:
+        messages.error(request, f"Upload failed validation: {exc}")
+        return redirect("batches")
+    except Exception as exc:
+        messages.error(request, f"Upload failed: {exc}")
+        return redirect("batches")
 
 
 @login_required
