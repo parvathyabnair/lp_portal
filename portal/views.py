@@ -16,12 +16,14 @@ from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import PermissionDenied
 from django.core.mail import send_mail
+from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, ProtectedError, Q
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import (
     url_has_allowed_host_and_scheme,
@@ -105,7 +107,63 @@ def _is_uploader_only_document_scope(user, is_global):
 
 
 def _can_view_batches(user):
-    return user.is_superuser or user.has_perm("portal.view_batch")
+    return (
+        user.is_superuser
+        or user.has_perm("portal.view_batch")
+        or user.has_perm("portal.view_batchuploadqueue")
+        or user.has_perm("portal.add_batchuploadqueue")
+    )
+
+
+def _can_manage_batch_queue(user):
+    return (
+        user.is_superuser
+        or user.has_perm("portal.change_batchuploadqueue")
+        or user.has_perm("portal.change_batch")
+        or user.has_perm("portal.delete_batchuploadqueue")
+    )
+
+
+def _is_uploader_only_queue_scope(user, is_global):
+    return (
+        not is_global
+        and not _can_manage_batch_queue(user)
+        and user.has_perm("portal.add_batchuploadqueue")
+    )
+
+
+def _scoped_batch_queue_queryset(user, is_global, selected_entity_id):
+    """
+    Return BatchUploadQueue queryset scoped by user permissions:
+    - Global scope: all items (or filtered by selected_entity_id).
+    - Queue managers / entity-scoped viewers: entity-matched or own uploads.
+    - Suppliers (add_batchuploadqueue only): own uploads only (created_by=user).
+    """
+    qs = BatchUploadQueue.objects.select_related(
+        "matched_product", "doc_type", "matched_batch", "created_by"
+    ).order_by("-created_at")
+
+    if is_global:
+        if selected_entity_id != "all":
+            qs = qs.filter(
+                Q(matched_product__legal_entities__pk=selected_entity_id)
+                | Q(
+                    matched_product__isnull=True,
+                    created_by__legal_entities__pk=selected_entity_id,
+                )
+            ).distinct()
+        return qs
+
+    if _is_uploader_only_queue_scope(user, is_global):
+        return qs.filter(created_by=user)
+
+    entity_ids = list(user.legal_entities.values_list("pk", flat=True))
+    if not entity_ids:
+        return qs.filter(created_by=user)
+    return qs.filter(
+        Q(matched_product__legal_entities__pk__in=entity_ids)
+        | Q(created_by=user)
+    ).distinct()
 
 
 def _assignable_legal_entities_queryset(user):
@@ -691,6 +749,354 @@ def logout_view(request):
     return redirect(settings.LOGOUT_REDIRECT_URL)
 
 
+ACTIVITY_ACTION_CHOICES = [
+    ("DOCUMENT_UPLOADED", "Document Uploaded"),
+    ("DOCUMENT_UPDATED", "Document Updated"),
+    ("DOCUMENT_PUBLISHED", "Document Published"),
+    ("DOCUMENT_UNPUBLISHED", "Document Unpublished"),
+    ("PRODUCT_CREATED", "Product Created"),
+    ("PRODUCT_UPDATED", "Product Updated"),
+    ("PRODUCT_ARCHIVED", "Product Archived"),
+    ("CATEGORY_CREATED", "Category Created"),
+    ("CATEGORY_UPDATED", "Category Updated"),
+    ("PACKAGING_CREATED", "Packaging Created"),
+    ("PACKAGING_UPDATED", "Packaging Updated"),
+    ("BATCH_RELEASED", "Batch Released"),
+    ("BATCH_QUARANTINED", "Batch Quarantined"),
+    ("BATCH_PDF_UPLOADED", "Batch PDF Queued"),
+    ("BATCH_QUEUE_FAILED", "Batch Queue Failed"),
+    ("LP_USER_INVITED", "LP User Invited"),
+    ("REGISTRATION_RECEIVED", "Registration Received"),
+    ("LP_USER_APPROVED", "LP User Approved"),
+    ("LP_USER_REJECTED", "LP User Rejected"),
+    ("USER_CREATED", "User Created"),
+    ("USER_UPDATED", "User Updated"),
+    ("USER_DEACTIVATED", "User Deactivated"),
+]
+_ACTIVITY_ACTION_LABELS = dict(ACTIVITY_ACTION_CHOICES)
+
+
+def _format_event_entities(entities, allowed_ids=None):
+    """Return deduplicated comma-separated LegalEntity names within allowed scope."""
+    names = []
+    seen = set()
+    for le in entities:
+        if le is None or le.pk in seen:
+            continue
+        if allowed_ids is not None and str(le.pk) not in allowed_ids:
+            continue
+        seen.add(le.pk)
+        names.append(le.name)
+    return ", ".join(names) if names else "Global"
+
+
+def _actor_identity(actor):
+    """Return (display_name, email) for an AuditModel user reference."""
+    if actor is None:
+        return "System", ""
+    return actor.get_full_name() or actor.email, actor.email
+
+
+def _is_initial_create(obj):
+    return abs((obj.updated_at - obj.created_at).total_seconds()) < 2
+
+
+def _collect_activity_events(user, is_global, selected_entity_id, per_source_limit=None):
+    """
+    Collect and sort audit trail events across core domain tables, strictly scoped
+    by LegalEntity for Global Admin (optional switcher) and DM/BU Users (assigned entities).
+    """
+    target_entity_ids = None
+    if is_global:
+        if selected_entity_id != "all":
+            target_entity_ids = [selected_entity_id]
+    else:
+        user_entity_ids = [str(pk) for pk in user.legal_entities.values_list("pk", flat=True)]
+        if not user_entity_ids:
+            return []
+        if selected_entity_id != "all":
+            if selected_entity_id not in user_entity_ids:
+                return []
+            target_entity_ids = [selected_entity_id]
+        else:
+            target_entity_ids = user_entity_ids
+
+    allowed_ids_set = set(target_entity_ids) if target_entity_ids is not None else None
+
+    act_docs = (
+        Document.objects.select_related(
+            "doc_type",
+            "country__legal_entity",
+            "product",
+            "package",
+            "created_by",
+            "updated_by",
+            "reviewed_by",
+        )
+        .prefetch_related(
+            "product__legal_entities",
+            "package__legal_entities",
+            "created_by__legal_entities",
+        )
+        .order_by("-updated_at")
+    )
+    act_batches = (
+        Batch.objects.select_related("product", "doc_type", "created_by", "updated_by")
+        .prefetch_related("product__legal_entities")
+        .order_by("-updated_at")
+    )
+    act_queue = (
+        BatchUploadQueue.objects.select_related(
+            "matched_product", "doc_type", "created_by", "updated_by"
+        )
+        .prefetch_related("matched_product__legal_entities", "created_by__legal_entities")
+        .order_by("-updated_at")
+    )
+    act_users = (
+        User.objects.select_related("created_by", "updated_by", "approved_by", "rejected_by")
+        .prefetch_related("legal_entities", "countries__legal_entity")
+        .order_by("-updated_at")
+    )
+    act_products = (
+        Product.objects.select_related("category", "created_by", "updated_by")
+        .prefetch_related("legal_entities")
+        .order_by("-updated_at")
+    )
+    act_categories = (
+        ProductCategory.objects.select_related("created_by", "updated_by")
+        .prefetch_related("legal_entities")
+        .order_by("-updated_at")
+    )
+    act_packaging = (
+        ProductPackaging.objects.select_related("created_by", "updated_by")
+        .prefetch_related("legal_entities")
+        .order_by("-updated_at")
+    )
+
+    if target_entity_ids is not None:
+        act_docs = act_docs.filter(
+            Q(country__legal_entity_id__in=target_entity_ids)
+            | Q(country__isnull=True, product__legal_entities__pk__in=target_entity_ids)
+            | Q(
+                country__isnull=True,
+                product__isnull=True,
+                package__legal_entities__pk__in=target_entity_ids,
+            )
+            | Q(
+                country__isnull=True,
+                product__isnull=True,
+                package__isnull=True,
+                created_by__legal_entities__pk__in=target_entity_ids,
+            )
+        ).distinct()
+        act_batches = act_batches.filter(
+            product__legal_entities__pk__in=target_entity_ids
+        ).distinct()
+        act_queue = act_queue.filter(
+            Q(matched_product__legal_entities__pk__in=target_entity_ids)
+            | Q(
+                matched_product__isnull=True,
+                created_by__legal_entities__pk__in=target_entity_ids,
+            )
+        ).distinct()
+        act_users = act_users.filter(
+            Q(legal_entities__pk__in=target_entity_ids)
+            | Q(countries__legal_entity_id__in=target_entity_ids)
+        ).distinct()
+        act_products = act_products.filter(
+            legal_entities__pk__in=target_entity_ids
+        ).distinct()
+        act_categories = act_categories.filter(
+            legal_entities__pk__in=target_entity_ids
+        ).distinct()
+        act_packaging = act_packaging.filter(
+            legal_entities__pk__in=target_entity_ids
+        ).distinct()
+
+    if per_source_limit is not None:
+        act_docs = act_docs[:per_source_limit]
+        act_batches = act_batches[:per_source_limit]
+        act_queue = act_queue[:per_source_limit]
+        act_users = act_users[:per_source_limit]
+        act_products = act_products[:per_source_limit]
+        act_categories = act_categories[:per_source_limit]
+        act_packaging = act_packaging[:per_source_limit]
+
+    events = []
+
+    def _append_event(timestamp, actor, action, entity_names, details):
+        user_name, actor_email = _actor_identity(actor)
+        events.append(
+            {
+                "timestamp": timestamp,
+                "user_name": user_name,
+                "actor_email": actor_email,
+                "action": action,
+                "action_label": _ACTIVITY_ACTION_LABELS.get(action, action),
+                "entity_names": entity_names,
+                "details": details,
+            }
+        )
+
+    for doc in act_docs:
+        doc_entities = []
+        if doc.country and doc.country.legal_entity:
+            doc_entities.append(doc.country.legal_entity)
+        elif doc.product:
+            doc_entities.extend(doc.product.legal_entities.all())
+        elif doc.package:
+            doc_entities.extend(doc.package.legal_entities.all())
+        elif doc.created_by:
+            doc_entities.extend(doc.created_by.legal_entities.all())
+
+        country_suffix = f" for {doc.country.name} ({doc.country.code})" if doc.country else ""
+        if doc.status == Document.Status.PUBLISHED:
+            action = "DOCUMENT_PUBLISHED"
+            actor = doc.reviewed_by or doc.updated_by or doc.created_by
+            ts = doc.published_at or doc.updated_at
+            details = f"Published '{doc.title}' ({doc.doc_type_id}){country_suffix}"
+        elif doc.status == Document.Status.UNPUBLISHED:
+            action = "DOCUMENT_UNPUBLISHED"
+            actor = doc.reviewed_by or doc.updated_by or doc.created_by
+            ts = doc.updated_at
+            details = f"Unpublished '{doc.title}' ({doc.doc_type_id}){country_suffix}"
+        else:
+            is_new = _is_initial_create(doc)
+            action = "DOCUMENT_UPLOADED" if is_new else "DOCUMENT_UPDATED"
+            actor = doc.updated_by or doc.created_by
+            ts = doc.updated_at
+            verb = "Uploaded" if is_new else "Updated"
+            details = f"{verb} '{doc.title}' ({doc.doc_type_id}){country_suffix} — Pending Review"
+
+        _append_event(
+            ts,
+            actor,
+            action,
+            _format_event_entities(doc_entities, allowed_ids_set),
+            details,
+        )
+
+    for batch in act_batches:
+        action = (
+            "BATCH_RELEASED"
+            if batch.status == Batch.Status.RELEASED
+            else "BATCH_QUARANTINED"
+        )
+        _append_event(
+            batch.updated_at,
+            batch.updated_by or batch.created_by,
+            action,
+            _format_event_entities(batch.product.legal_entities.all(), allowed_ids_set),
+            f"Batch {batch.batch_number} ({batch.product.name}) — {batch.get_status_display()}",
+        )
+
+    for item in act_queue:
+        q_entities = (
+            list(item.matched_product.legal_entities.all())
+            if item.matched_product
+            else (list(item.created_by.legal_entities.all()) if item.created_by else [])
+        )
+        action = (
+            "BATCH_QUEUE_FAILED"
+            if item.status == BatchUploadQueue.Status.FAILED
+            else "BATCH_PDF_UPLOADED"
+        )
+        _append_event(
+            item.updated_at,
+            item.updated_by or item.created_by,
+            action,
+            _format_event_entities(q_entities, allowed_ids_set),
+            f"Batch queue file '{item.filename}' — {item.get_status_display()}",
+        )
+
+    for u in act_users:
+        u_entities = list(u.legal_entities.all()) + [
+            c.legal_entity for c in u.countries.all() if c.legal_entity_id
+        ]
+        if u.status == User.Status.PENDING_APPROVAL:
+            if not u.has_usable_password():
+                action = "LP_USER_INVITED"
+                actor = u.created_by or u
+                ts = u.created_at
+                details = f"Invited {u.email} to complete registration"
+            else:
+                action = "REGISTRATION_RECEIVED"
+                actor = u.updated_by or u
+                ts = u.updated_at
+                details = f"Registration received from {u.email} awaiting review"
+        elif u.status == User.Status.REJECTED:
+            action = "LP_USER_REJECTED"
+            actor = u.rejected_by or u.updated_by or u
+            ts = u.rejected_at or u.updated_at
+            details = f"Rejected registration for {u.email}"
+        elif u.status == User.Status.INACTIVE:
+            action = "USER_DEACTIVATED"
+            actor = u.updated_by or u
+            ts = u.updated_at
+            details = f"Deactivated account {u.email}"
+        else:
+            if u.approved_by:
+                action = "LP_USER_APPROVED"
+                actor = u.approved_by
+                ts = u.approved_at or u.updated_at
+                details = f"Approved and activated {u.email}"
+            else:
+                is_new = _is_initial_create(u)
+                action = "USER_CREATED" if is_new else "USER_UPDATED"
+                actor = u.updated_by or u.created_by or u
+                ts = u.updated_at
+                details = f"Account {u.email} — {u.get_status_display()}"
+
+        _append_event(
+            ts,
+            actor,
+            action,
+            _format_event_entities(u_entities, allowed_ids_set),
+            details,
+        )
+
+    for prod in act_products:
+        if not prod.is_active:
+            action = "PRODUCT_ARCHIVED"
+            state_txt = "Archived"
+        elif _is_initial_create(prod):
+            action = "PRODUCT_CREATED"
+            state_txt = "Created"
+        else:
+            action = "PRODUCT_UPDATED"
+            state_txt = "Updated"
+        _append_event(
+            prod.updated_at,
+            prod.updated_by or prod.created_by,
+            action,
+            _format_event_entities(prod.legal_entities.all(), allowed_ids_set),
+            f"Product '{prod.name}' ({prod.product_code}) — {state_txt}",
+        )
+
+    for cat in act_categories:
+        is_new = _is_initial_create(cat)
+        _append_event(
+            cat.updated_at,
+            cat.updated_by or cat.created_by,
+            "CATEGORY_CREATED" if is_new else "CATEGORY_UPDATED",
+            _format_event_entities(cat.legal_entities.all(), allowed_ids_set),
+            f"Category '{cat.name}' ({cat.code}) — {'Created' if is_new else 'Updated'}",
+        )
+
+    for pkg in act_packaging:
+        is_new = _is_initial_create(pkg)
+        _append_event(
+            pkg.updated_at,
+            pkg.updated_by or pkg.created_by,
+            "PACKAGING_CREATED" if is_new else "PACKAGING_UPDATED",
+            _format_event_entities(pkg.legal_entities.all(), allowed_ids_set),
+            f"Packaging '{pkg.name}' ({pkg.code}) — {'Created' if is_new else 'Updated'}",
+        )
+
+    events.sort(key=lambda item: item["timestamp"], reverse=True)
+    return events
+
+
 @login_required
 def dashboard_view(request):
     """Render the operational compliance dashboard using permission-based RBAC."""
@@ -743,18 +1149,7 @@ def dashboard_view(request):
     # Recent Batch Upload Queue
     recent_batch_queue = BatchUploadQueue.objects.none()
     if can_view_batch_queue:
-        queue_qs = BatchUploadQueue.objects.select_related(
-            "matched_product", "doc_type", "matched_batch"
-        ).order_by("-created_at")
-        if is_global and selected_entity_id != "all":
-            queue_qs = queue_qs.filter(
-                matched_product__legal_entities__pk=selected_entity_id
-            ).distinct()
-        elif not is_global:
-            queue_qs = queue_qs.filter(
-                Q(matched_product__legal_entities__pk__in=user_entity_ids)
-                | Q(created_by=user)
-            ).distinct()
+        queue_qs = _scoped_batch_queue_queryset(user, is_global, selected_entity_id)
         if search_query:
             queue_qs = queue_qs.filter(
                 Q(filename__icontains=search_query)
@@ -766,62 +1161,9 @@ def dashboard_view(request):
     # Recent Activity derived from AuditModel timestamps across core tables
     recent_activity = []
     if can_view_activity:
-        act_docs = Document.objects.select_related(
-            "doc_type", "updated_by", "created_by"
-        ).order_by("-updated_at")
-        act_batches = Batch.objects.select_related(
-            "product", "updated_by", "created_by"
-        ).order_by("-updated_at")
-        act_users = User.objects.select_related("updated_by", "created_by").order_by(
-            "-updated_at"
-        )
-
-        if is_global and selected_entity_id != "all":
-            act_docs = act_docs.filter(
-                Q(country__legal_entity_id=selected_entity_id)
-                | Q(product__legal_entities__pk=selected_entity_id)
-            ).distinct()
-            act_batches = act_batches.filter(
-                product__legal_entities__pk=selected_entity_id
-            ).distinct()
-            act_users = act_users.filter(legal_entities__pk=selected_entity_id).distinct()
-        elif not is_global:
-            act_docs = act_docs.filter(
-                Q(country__code__in=user_country_codes)
-                | Q(product__legal_entities__pk__in=user_entity_ids)
-            ).distinct()
-            act_batches = act_batches.filter(
-                product__legal_entities__pk__in=user_entity_ids
-            ).distinct()
-            act_users = act_users.filter(
-                Q(legal_entities__pk__in=user_entity_ids)
-                | Q(countries__code__in=user_country_codes)
-            ).distinct()
-
-        events = []
-        for doc in act_docs[:5]:
-            actor = doc.updated_by or doc.created_by
-            events.append({
-                "details": f"Document '{doc.title}' ({doc.doc_type_id}) — {doc.get_status_display()}",
-                "user_name": actor.get_full_name() or actor.email if actor else "System",
-                "timestamp": doc.updated_at,
-            })
-        for batch in act_batches[:5]:
-            actor = batch.updated_by or batch.created_by
-            events.append({
-                "details": f"Batch {batch.batch_number} ({batch.product.name}) — {batch.get_status_display()}",
-                "user_name": actor.get_full_name() or actor.email if actor else "System",
-                "timestamp": batch.updated_at,
-            })
-        for u in act_users[:5]:
-            actor = u.updated_by or u.created_by or u
-            events.append({
-                "details": f"Account {u.email} — {u.get_status_display()}",
-                "user_name": actor.get_full_name() or actor.email,
-                "timestamp": u.updated_at,
-            })
-        events.sort(key=lambda item: item["timestamp"], reverse=True)
-        recent_activity = events[:8]
+        recent_activity = _collect_activity_events(
+            user, is_global, selected_entity_id, per_source_limit=8
+        )[:8]
 
     can_view_products = ctx["can_view_products"]
     can_view_documents = ctx["can_view_documents"]
@@ -855,6 +1197,7 @@ def dashboard_view(request):
             "customer_documents_count": customer_documents_count,
             "recent_published_docs": recent_published_docs,
             "is_uploader_only": _is_uploader_only_document_scope(user, is_global),
+            "is_queue_uploader_only": _is_uploader_only_queue_scope(user, is_global),
             "show_customer_overview": not (
                 can_review_approvals or can_view_activity or can_view_batch_queue
             )
@@ -865,6 +1208,92 @@ def dashboard_view(request):
 
 
 home_view = dashboard_view
+
+
+_ACTIVITY_PAGE_SIZE = 20
+
+
+@login_required
+@permission_required("portal.view_activity_log", raise_exception=True)
+def activity_log_view(request):
+    """Dedicated filterable, paginated Activity Log scoped by legal_entities."""
+    ctx = _shell_context(request, "activity")
+    is_global = ctx["is_global"]
+    selected_entity_id = ctx["selected_entity_id"]
+
+    available_entities = (
+        LegalEntity.objects.order_by("name")
+        if is_global
+        else request.user.legal_entities.order_by("name")
+    )
+
+    events = _collect_activity_events(
+        request.user,
+        is_global,
+        selected_entity_id,
+    )
+
+    search_query = request.GET.get("q", "").strip()
+    selected_action = request.GET.get("action", "").strip()
+    date_from_raw = request.GET.get("date_from", "").strip()
+    date_to_raw = request.GET.get("date_to", "").strip()
+    date_from = parse_date(date_from_raw) if date_from_raw else None
+    date_to = parse_date(date_to_raw) if date_to_raw else None
+
+    if selected_action:
+        events = [e for e in events if e["action"] == selected_action]
+
+    if date_from is not None:
+        events = [
+            e for e in events if timezone.localtime(e["timestamp"]).date() >= date_from
+        ]
+    if date_to is not None:
+        events = [
+            e for e in events if timezone.localtime(e["timestamp"]).date() <= date_to
+        ]
+
+    if search_query:
+        q_lower = search_query.lower()
+        events = [
+            e
+            for e in events
+            if q_lower in e["user_name"].lower()
+            or q_lower in e["actor_email"].lower()
+            or q_lower in e["action"].lower()
+            or q_lower in e["action_label"].lower()
+            or q_lower in e["entity_names"].lower()
+            or q_lower in e["details"].lower()
+        ]
+
+    paginator = Paginator(events, _ACTIVITY_PAGE_SIZE)
+    page_obj = paginator.get_page(request.GET.get("page"))
+
+    query_params = request.GET.copy()
+    query_params.pop("page", None)
+    pagination_query = query_params.urlencode()
+
+    ctx.update(
+        {
+            "page_obj": page_obj,
+            "activity_entries": page_obj.object_list,
+            "total_events": paginator.count,
+            "available_entities": available_entities,
+            "action_choices": ACTIVITY_ACTION_CHOICES,
+            "selected_action": selected_action,
+            "search_query": search_query,
+            "date_from": date_from_raw,
+            "date_to": date_to_raw,
+            "pagination_query": pagination_query,
+            "has_active_filters": bool(
+                search_query
+                or selected_action
+                or date_from_raw
+                or date_to_raw
+                or selected_entity_id != "all"
+            ),
+        }
+    )
+    return render(request, "portal/activity_log.html", ctx)
 
 
 @login_required
@@ -1801,7 +2230,7 @@ def documents_zip_view(request):
 
 @login_required
 def batches_view(request):
-    """Dedicated exact-match Batch QCC search (unrestricted by country in MVP)."""
+    """Dedicated exact-match Batch QCC search and scoped Batch Upload Queue."""
     if not _can_view_batches(request.user):
         raise PermissionDenied
 
@@ -1812,14 +2241,20 @@ def batches_view(request):
     searched = bool(batch_query)
     if searched:
         batch_qs = Batch.objects.select_related("product", "doc_type")
-        if not request.user.is_staff and not request.user.has_perm("portal.view_batchuploadqueue"):
+        if not request.user.is_staff and not _can_manage_batch_queue(request.user):
             batch_qs = batch_qs.filter(status=Batch.Status.RELEASED)
         matched_batch = batch_qs.filter(batch_number__iexact=batch_query).first()
 
-    can_view_queue = request.user.has_perm("portal.view_batchuploadqueue")
+    can_view_queue = request.user.is_superuser or request.user.has_perm(
+        "portal.view_batchuploadqueue"
+    )
+    is_queue_uploader_only = _is_uploader_only_queue_scope(
+        request.user, ctx["is_global"]
+    )
     upload_queue = (
-        BatchUploadQueue.objects.select_related("matched_product", "doc_type", "matched_batch")
-        .order_by("-created_at")[:20]
+        _scoped_batch_queue_queryset(
+            request.user, ctx["is_global"], ctx["selected_entity_id"]
+        )[:20]
         if can_view_queue
         else BatchUploadQueue.objects.none()
     )
@@ -1830,6 +2265,7 @@ def batches_view(request):
             "searched": searched,
             "matched_batch": matched_batch,
             "can_view_queue": can_view_queue,
+            "is_queue_uploader_only": is_queue_uploader_only,
             "upload_queue": upload_queue,
         }
     )
@@ -1843,7 +2279,7 @@ def batch_certificate_view(request, batch_id, download=False):
         raise PermissionDenied
 
     batch_qs = Batch.objects.all()
-    if not request.user.is_staff and not request.user.has_perm("portal.view_batchuploadqueue"):
+    if not request.user.is_staff and not _can_manage_batch_queue(request.user):
         batch_qs = batch_qs.filter(status=Batch.Status.RELEASED)
     batch = get_object_or_404(batch_qs, pk=batch_id)
     return _serve_file_response(batch.certificate, as_attachment=download)

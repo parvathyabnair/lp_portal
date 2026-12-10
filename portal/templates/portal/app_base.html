@@ -38,7 +38,7 @@
       {% if is_global %}
       <div class="px-4 pt-4 pb-3 border-b border-slate-100">
         <form method="get"
-          action="{% if active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'permissions' %}{% url 'permissions_matrix' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% else %}{% url 'dashboard' %}{% endif %}"
+          action="{% if active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'permissions' %}{% url 'permissions_matrix' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% elif active_section == 'activity' %}{% url 'activity_log' %}{% else %}{% url 'dashboard' %}{% endif %}"
           class="space-y-2">
           {% if active_section == 'users' and status_tab %}
           <input type="hidden" name="status" value="{{ status_tab }}">
@@ -185,6 +185,19 @@
         </a>
         {% endif %}
 
+        {% if perms.portal.view_activity_log %}
+        <a href="{% url 'activity_log' %}" {% if active_section == "activity" %}aria-current="page"{% endif %}
+          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'activity' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          <svg
+            class="w-4 h-4 shrink-0 {% if active_section == 'activity' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+          </svg>
+          <span class="truncate">Activity Log</span>
+        </a>
+        {% endif %}
+
         <a href="{% url 'profile' %}" {% if active_section == "profile" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'profile' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
           <svg
@@ -280,6 +293,12 @@
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'permissions' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Permissions</a>
             </li>
             {% endif %}
+            {% if perms.portal.view_activity_log %}
+            <li>
+              <a href="{% url 'activity_log' %}" {% if active_section == 'activity' %}aria-current="page"{% endif %}
+                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'activity' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Activity Log</a>
+            </li>
+            {% endif %}
             <li>
               <a href="{% url 'profile' %}" {% if active_section == 'profile' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'profile' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">My Profile</a>
@@ -293,7 +312,7 @@
           <!-- Search Bar -->
           <search class="relative flex-1 max-w-xl">
             <form method="get"
-              action="{% if active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% elif show_customer_overview %}{% url 'products' %}{% else %}{% url 'dashboard' %}{% endif %}"
+              action="{% if active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% elif active_section == 'activity' %}{% url 'activity_log' %}{% elif show_customer_overview %}{% url 'products' %}{% else %}{% url 'dashboard' %}{% endif %}"
               class="relative">
               {% if selected_entity_id != "all" %}
               <input type="hidden" name="entity" value="{{ selected_entity_id }}">
@@ -308,7 +327,7 @@
                 <path d="m21 21-4.3-4.3" />
               </svg>
               <input id="id_global_search" name="q" type="search" value="{{ request.GET.q|default:'' }}"
-                placeholder="{% if active_section == 'batches' %}Enter exact Batch / Lot Number (e.g., CA-24118)...{% elif active_section == 'documents' %}Search documents by title, filename, product, or batch...{% elif active_section == 'entities' %}Search legal entities or countries...{% elif active_section == 'products' or show_customer_overview %}Search products by name or code...{% else %}Search pending users or batch filenames...{% endif %}"
+                placeholder="{% if active_section == 'batches' %}Enter exact Batch / Lot Number (e.g., CA-24118)...{% elif active_section == 'documents' %}Search documents by title, filename, product, or batch...{% elif active_section == 'entities' %}Search legal entities or countries...{% elif active_section == 'activity' %}Filter activity log by actor, action, entity, or detail...{% elif active_section == 'products' or show_customer_overview %}Search products by name or code...{% else %}Search pending users or batch filenames...{% endif %}"
                 class="w-full pl-10 pr-10 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#0f766e]">
               <span
                 class="hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-mono text-slate-400 bg-white border border-slate-200 rounded">/</span>

@@ -1,0 +1,170 @@
+{% extends "portal/app_base.html" %}
+
+{% block title %}Activity Log — CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Activity Log</h1>
+      <p class="text-sm text-slate-500 mt-1">
+        Compliance audit trail of document publishing, uploads, catalog changes, and user approvals.
+      </p>
+    </div>
+    <div class="text-xs font-mono text-slate-500 tabular-nums shrink-0">
+      {{ total_events }} event{{ total_events|pluralize }} recorded
+    </div>
+  </div>
+
+  <!-- Filter Bar -->
+  <form method="get" action="{% url 'activity_log' %}"
+    class="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+    <div class="lg:col-span-4">
+      <label for="id_activity_search" class="sr-only">Filter by actor, action, entity, or detail</label>
+      <input id="id_activity_search" name="q" type="search" value="{{ search_query }}"
+        placeholder="Filter by actor, action, entity, or detail..."
+        class="w-full min-h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-[#0f766e]">
+    </div>
+
+    <div class="lg:col-span-2">
+      <label for="id_activity_action" class="sr-only">Filter by action</label>
+      <select id="id_activity_action" name="action"
+        class="w-full min-h-10 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-[#0f766e]">
+        <option value="">All Actions</option>
+        {% for code, label in action_choices %}
+        <option value="{{ code }}" {% if selected_action == code %}selected{% endif %}>
+          {{ label }} ({{ code }})
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="lg:col-span-2">
+      <label for="id_activity_entity" class="sr-only">Filter by legal entity</label>
+      <select id="id_activity_entity" name="entity"
+        class="w-full min-h-10 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-[#0f766e]">
+        <option value="all">{% if is_global %}All Legal Entities{% else %}All Assigned Entities{% endif %}</option>
+        {% for le in available_entities %}
+        <option value="{{ le.id }}" {% if selected_entity_id == le.id|stringformat:"s" %}selected{% endif %}>
+          {{ le.name }}
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="lg:col-span-2">
+      <label for="id_activity_date_from" class="sr-only">From date</label>
+      <input id="id_activity_date_from" name="date_from" type="date" value="{{ date_from }}"
+        aria-label="From date"
+        class="w-full min-h-10 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-[#0f766e]">
+    </div>
+
+    <div class="lg:col-span-2 flex items-center gap-2">
+      <label for="id_activity_date_to" class="sr-only">To date</label>
+      <input id="id_activity_date_to" name="date_to" type="date" value="{{ date_to }}"
+        aria-label="To date"
+        class="flex-1 min-w-0 min-h-10 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-800 focus:outline-none focus:border-[#0f766e]">
+      <button type="submit"
+        class="min-h-10 px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-xs font-semibold text-white cursor-pointer shrink-0">
+        Apply
+      </button>
+      {% if has_active_filters %}
+      <a href="{% url 'activity_log' %}"
+        class="min-h-10 inline-flex items-center px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 shrink-0">
+        Reset
+      </a>
+      {% endif %}
+    </div>
+  </form>
+
+  <!-- Activity Log Table -->
+  <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    {% if not activity_entries %}
+    <div class="px-6 py-12 text-sm text-slate-500 text-center">
+      No audit events match your filters in the current scope.
+    </div>
+    {% else %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+            <th scope="col" class="py-3 px-6">Timestamp</th>
+            <th scope="col" class="py-3 px-4">Actor</th>
+            <th scope="col" class="py-3 px-4">Action</th>
+            <th scope="col" class="py-3 px-4">Legal Entity</th>
+            <th scope="col" class="py-3 px-6">Details</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 text-sm">
+          {% for entry in activity_entries %}
+          <tr class="hover:bg-slate-50/80 transition-colors">
+            <td class="py-3.5 px-6 whitespace-nowrap font-mono text-xs tabular-nums text-slate-500">
+              {{ entry.timestamp|date:"M d, Y, h:i a" }}
+            </td>
+            <td class="py-3.5 px-4 whitespace-nowrap">
+              <div class="font-medium text-slate-900">{{ entry.user_name }}</div>
+              {% if entry.actor_email and entry.actor_email != entry.user_name %}
+              <div class="text-xs font-mono text-slate-400">{{ entry.actor_email }}</div>
+              {% endif %}
+            </td>
+            <td class="py-3.5 px-4 whitespace-nowrap">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold {% if 'PUBLISHED' in entry.action or 'APPROVED' in entry.action or 'RELEASED' in entry.action %}bg-emerald-50 text-emerald-700 border border-emerald-200{% elif 'FAILED' in entry.action or 'REJECTED' in entry.action or 'QUARANTINED' in entry.action %}bg-red-50 text-red-700 border border-red-200{% elif 'UNPUBLISHED' in entry.action or 'ARCHIVED' in entry.action or 'DEACTIVATED' in entry.action %}bg-amber-50 text-amber-800 border border-amber-200{% else %}bg-slate-100 text-slate-700 border border-slate-200{% endif %}">
+                {{ entry.action }}
+              </span>
+            </td>
+            <td class="py-3.5 px-4 text-xs text-slate-700">
+              {{ entry.entity_names }}
+            </td>
+            <td class="py-3.5 px-6 text-xs text-slate-700">
+              {{ entry.details }}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Pagination Bar -->
+    <div class="px-6 py-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/50">
+      <div class="text-xs text-slate-600 tabular-nums">
+        Showing <strong class="text-slate-900">{{ page_obj.start_index }}</strong>–<strong class="text-slate-900">{{ page_obj.end_index }}</strong>
+        of <strong class="text-slate-900">{{ total_events }}</strong> event{{ total_events|pluralize }}
+      </div>
+
+      {% if page_obj.paginator.num_pages > 1 %}
+      <nav aria-label="Activity log pagination" class="flex items-center gap-1.5">
+        {% if page_obj.has_previous %}
+        <a href="?page={{ page_obj.previous_page_number }}{% if pagination_query %}&amp;{{ pagination_query }}{% endif %}"
+          class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700">
+          Previous
+        </a>
+        {% endif %}
+
+        {% for num in page_obj.paginator.page_range %}
+          {% if num == page_obj.number %}
+          <span aria-current="page"
+            class="px-3 py-1.5 rounded-lg bg-[#0f766e] text-xs font-semibold text-white tabular-nums">
+            {{ num }}
+          </span>
+          {% elif num >= page_obj.number|add:"-2" and num <= page_obj.number|add:"2" %}
+          <a href="?page={{ num }}{% if pagination_query %}&amp;{{ pagination_query }}{% endif %}"
+            class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 tabular-nums">
+            {{ num }}
+          </a>
+          {% endif %}
+        {% endfor %}
+
+        {% if page_obj.has_next %}
+        <a href="?page={{ page_obj.next_page_number }}{% if pagination_query %}&amp;{{ pagination_query }}{% endif %}"
+          class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700">
+          Next
+        </a>
+        {% endif %}
+      </nav>
+      {% endif %}
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
