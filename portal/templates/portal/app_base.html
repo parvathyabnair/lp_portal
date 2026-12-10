@@ -96,8 +96,8 @@
         </a>
         {% endif %}
 
-        {% if can_view_documents %}
-        <a href="{% url 'documents' %}" {% if active_section == "documents" %}aria-current="page"{% endif %}
+        {% if can_view_documents or perms.portal.add_document %}
+        <a href="{% if can_view_documents %}{% url 'documents' %}{% else %}{% url 'document_upload' %}{% endif %}" {% if active_section == "documents" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'documents' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
           <svg class="w-4 h-4 shrink-0 {% if active_section == 'documents' %}text-[#0f766e]{% else %}text-slate-400{% endif %}" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -242,9 +242,9 @@
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'products' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Products</a>
             </li>
             {% endif %}
-            {% if can_view_documents %}
+            {% if can_view_documents or perms.portal.add_document %}
             <li>
-              <a href="{% url 'documents' %}" {% if active_section == 'documents' %}aria-current="page"{% endif %}
+              <a href="{% if can_view_documents %}{% url 'documents' %}{% else %}{% url 'document_upload' %}{% endif %}" {% if active_section == 'documents' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'documents' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Documents</a>
             </li>
             {% endif %}
@@ -308,7 +308,7 @@
                 <path d="m21 21-4.3-4.3" />
               </svg>
               <input id="id_global_search" name="q" type="search" value="{{ request.GET.q|default:'' }}"
-                placeholder="{% if active_section == 'batches' %}Enter exact Batch / Lot Number (e.g., CA-24118)...{% elif active_section == 'documents' %}Search published documents by title or product...{% elif active_section == 'entities' %}Search legal entities or countries...{% elif active_section == 'products' or show_customer_overview %}Search products by name or code...{% else %}Search pending users or batch filenames...{% endif %}"
+                placeholder="{% if active_section == 'batches' %}Enter exact Batch / Lot Number (e.g., CA-24118)...{% elif active_section == 'documents' %}Search documents by title, filename, product, or batch...{% elif active_section == 'entities' %}Search legal entities or countries...{% elif active_section == 'products' or show_customer_overview %}Search products by name or code...{% else %}Search pending users or batch filenames...{% endif %}"
                 class="w-full pl-10 pr-10 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#0f766e]">
               <span
                 class="hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-mono text-slate-400 bg-white border border-slate-200 rounded">/</span>

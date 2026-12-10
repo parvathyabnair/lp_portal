@@ -1,0 +1,277 @@
+{% extends "portal/app_base.html" %}
+
+{% block title %}{% if is_edit %}Edit {{ document.title }}{% else %}Upload Regulatory PDF{% endif %} — CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="space-y-6 max-w-3xl">
+  <div>
+    {% if can_view_documents %}
+    <a href="{% url 'documents' %}"
+      class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0f766e]">
+      <span aria-hidden="true">&larr;</span>
+      <span>Back to Documents</span>
+    </a>
+    {% endif %}
+    <div class="mt-2 flex flex-wrap items-center gap-3">
+      <h1 class="text-2xl font-bold text-slate-900 tracking-tight">
+        {% if is_edit %}Edit Document: {{ document.title }}{% else %}Upload Regulatory PDF{% endif %}
+      </h1>
+      {% if is_edit %}
+      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold {% if document.status == 'published' %}bg-emerald-50 text-emerald-700 border border-emerald-200{% elif document.status == 'pending_review' %}bg-amber-50 text-amber-800 border border-amber-200{% else %}bg-slate-100 text-slate-700 border border-slate-200{% endif %}">
+        {{ document.get_status_display }}
+      </span>
+      {% endif %}
+    </div>
+    <p class="text-sm text-slate-500 mt-1">
+      {% if is_edit %}
+      Update regulatory metadata tags, title, or replace the attached PDF document.
+      {% else %}
+      Upload a PDF regulatory document and map it using the selected Document Type's required tags.
+      {% endif %}
+    </p>
+  </div>
+
+  {% if not has_assigned_scope %}
+  <div role="alert" class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+    Your account currently has no assigned countries or legal entities. Contact an administrator to map your scope before uploading country- or product-scoped documents.
+  </div>
+  {% endif %}
+
+  <form method="post" enctype="multipart/form-data" class="bg-white rounded-xl border border-slate-200 p-6 space-y-5">
+    {% csrf_token %}
+
+    {% if form.non_field_errors %}
+    <div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+      {{ form.non_field_errors|join:", " }}
+    </div>
+    {% endif %}
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label for="{{ form.doc_type.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+          {{ form.doc_type.label }} <span class="text-red-600">*</span>
+        </label>
+        {{ form.doc_type }}
+        {% if form.doc_type.errors %}
+        <p id="id_doc_type_error" class="mt-1 text-xs text-red-600">{{ form.doc_type.errors|join:", " }}</p>
+        {% endif %}
+      </div>
+
+      <div>
+        <label for="{{ form.title.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+          {{ form.title.label }} <span class="text-red-600">*</span>
+        </label>
+        {{ form.title }}
+        {% if form.title.errors %}
+        <p id="id_title_error" class="mt-1 text-xs text-red-600">{{ form.title.errors|join:", " }}</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Dynamic Metadata Tags Controlled by Selected DocumentType -->
+    <fieldset class="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-4">
+      <legend class="px-1 text-xs font-semibold uppercase tracking-wider text-slate-600">
+        Document Mapping Tags
+      </legend>
+
+      <p id="dynamic-tags-hint" class="text-xs text-slate-500">
+        Select a Document Type above to display required mapping tags.
+      </p>
+
+      <div id="dynamic-tag-fields" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div data-tag-field="product" class="{% if not active_rules.has_product %}hidden{% endif %}">
+          <label for="{{ form.product.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+            {{ form.product.label }} <span class="text-red-600">*</span>
+          </label>
+          {{ form.product }}
+          {% if form.product.errors %}
+          <p id="id_product_error" class="mt-1 text-xs text-red-600">{{ form.product.errors|join:", " }}</p>
+          {% endif %}
+        </div>
+
+        <div data-tag-field="package" class="{% if not active_rules.has_packaging %}hidden{% endif %}">
+          <label for="{{ form.package.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+            {{ form.package.label }} <span class="text-red-600">*</span>
+          </label>
+          {{ form.package }}
+          {% if form.package.errors %}
+          <p id="id_package_error" class="mt-1 text-xs text-red-600">{{ form.package.errors|join:", " }}</p>
+          {% endif %}
+        </div>
+
+        <div data-tag-field="country" class="{% if not active_rules.has_country %}hidden{% endif %}">
+          <label for="{{ form.country.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+            {{ form.country.label }} <span class="text-red-600">*</span>
+          </label>
+          {{ form.country }}
+          {% if form.country.errors %}
+          <p id="id_country_error" class="mt-1 text-xs text-red-600">{{ form.country.errors|join:", " }}</p>
+          {% endif %}
+        </div>
+
+        <div data-tag-field="batch_number" class="{% if not active_rules.has_batch_no %}hidden{% endif %}">
+          <label for="{{ form.batch_number.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+            {{ form.batch_number.label }} <span class="text-red-600">*</span>
+          </label>
+          {{ form.batch_number }}
+          {% if form.batch_number.errors %}
+          <p id="id_batch_number_error" class="mt-1 text-xs text-red-600">{{ form.batch_number.errors|join:", " }}</p>
+          {% endif %}
+        </div>
+      </div>
+    </fieldset>
+
+    {% if is_edit and document.file %}
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-slate-200 bg-slate-50">
+      <div>
+        <div class="text-xs font-semibold text-slate-700">Current Attached PDF</div>
+        <div class="mt-0.5 text-xs font-mono text-slate-600">{{ document.filename }}</div>
+      </div>
+      <div class="flex items-center gap-3 text-xs font-semibold shrink-0">
+        <a href="{% url 'document_preview' document.pk %}" target="_blank" rel="noopener"
+          class="text-[#0f766e] hover:underline">Preview Inline</a>
+        <a href="{% url 'document_download' document.pk %}"
+          class="text-slate-700 hover:underline">Download PDF</a>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="space-y-1.5">
+      <label for="{{ form.file.id_for_label }}" class="block text-xs font-semibold text-slate-700">
+        {{ form.file.label }} {% if not is_edit %}<span class="text-red-600">*</span>{% endif %}
+      </label>
+      {{ form.file }}
+      <p class="text-xs text-slate-500">
+        PDF only (<span class="font-mono">.pdf</span> extension and valid <span class="font-mono">%PDF-</span> header required; ZIP archives are not permitted). Maximum 15 MB.
+      </p>
+      {% if form.file.errors %}
+      <p id="id_file_error" class="mt-1 text-xs text-red-600">{{ form.file.errors|join:", " }}</p>
+      {% endif %}
+    </div>
+
+    {% if not is_edit %}
+    <div class="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
+      Uploads default to <strong class="text-slate-900">Pending Review</strong> (unpublished) until reviewed and published by CANNA Regulatory or Business Unit teams.
+    </div>
+    {% elif can_publish_docs %}
+    <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+      <div>
+        <label for="{{ form.status.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+          {{ form.status.label }}
+        </label>
+        {{ form.status }}
+        {% if form.status.errors %}
+        <p id="id_status_error" class="mt-1 text-xs text-red-600">{{ form.status.errors|join:", " }}</p>
+        {% endif %}
+      </div>
+
+      <div id="replace-published-prompt"
+        class="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2 {% if not conflicting_published_doc %}hidden{% endif %}">
+        <p class="text-xs text-amber-900">
+          Another published version (<strong id="replace-published-title">{{ conflicting_published_doc.title|default:"" }}</strong>) already exists for this product, country, and document type.
+        </p>
+        <label for="{{ form.confirm_replace.id_for_label }}" class="inline-flex items-center gap-2 text-xs font-semibold text-amber-950 cursor-pointer">
+          {{ form.confirm_replace }}
+          <span>{{ form.confirm_replace.label }}</span>
+        </label>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="pt-4 border-t border-slate-200 flex items-center justify-end gap-2">
+      {% if can_view_documents %}
+      <a href="{% url 'documents' %}"
+        class="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">
+        Cancel
+      </a>
+      {% endif %}
+      <button type="submit"
+        class="px-5 py-2.5 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white cursor-pointer">
+        {% if is_edit %}Save Changes{% else %}Upload PDF{% endif %}
+      </button>
+    </div>
+  </form>
+</div>
+
+{{ doc_type_rules|json_script:"doc-type-rules" }}
+{{ published_conflicts|json_script:"published-conflicts-map" }}
+<script>
+  (function () {
+    const rulesEl = document.getElementById("doc-type-rules");
+    const docTypeSelect = document.getElementById("id_doc_type");
+    const hintEl = document.getElementById("dynamic-tags-hint");
+    const rules = rulesEl ? JSON.parse(rulesEl.textContent) : {};
+
+    const conflictsEl = document.getElementById("published-conflicts-map");
+    const publishedConflicts = conflictsEl ? JSON.parse(conflictsEl.textContent) : {};
+    const statusSelect = document.getElementById("id_status");
+    const productSelect = document.getElementById("id_product");
+    const countrySelect = document.getElementById("id_country");
+    const replacePrompt = document.getElementById("replace-published-prompt");
+    const replaceTitle = document.getElementById("replace-published-title");
+
+    const fieldToRule = {
+      product: "has_product",
+      package: "has_packaging",
+      country: "has_country",
+      batch_number: "has_batch_no",
+    };
+
+    function syncReplaceConflictPrompt() {
+      if (!replacePrompt || !statusSelect || !docTypeSelect || !productSelect || !countrySelect) return;
+      const isPublishing = statusSelect.value === "published";
+      const key = `${productSelect.value}|${countrySelect.value}|${docTypeSelect.value}`;
+      const conflictTitle = isPublishing && productSelect.value && countrySelect.value ? publishedConflicts[key] : "";
+      if (conflictTitle) {
+        if (replaceTitle) replaceTitle.textContent = conflictTitle;
+        replacePrompt.classList.remove("hidden");
+      } else {
+        replacePrompt.classList.add("hidden");
+      }
+    }
+
+    function syncDynamicTagFields() {
+      const code = docTypeSelect ? docTypeSelect.value : "";
+      const rule = code && rules[code] ? rules[code] : null;
+      let visibleCount = 0;
+
+      Object.entries(fieldToRule).forEach(([fieldName, ruleKey]) => {
+        const wrapper = document.querySelector(`[data-tag-field="${fieldName}"]`);
+        if (!wrapper) return;
+        const control = wrapper.querySelector("select, input, textarea");
+        const active = Boolean(rule && rule[ruleKey]);
+        wrapper.classList.toggle("hidden", !active);
+        if (control) {
+          control.disabled = !active;
+          control.required = active;
+        }
+        if (active) visibleCount += 1;
+      });
+
+      if (hintEl) {
+        if (!code) {
+          hintEl.textContent = "Select a Document Type above to display required mapping tags.";
+          hintEl.classList.remove("hidden");
+        } else if (visibleCount === 0) {
+          hintEl.textContent = "This document type requires no additional mapping tags.";
+          hintEl.classList.remove("hidden");
+        } else {
+          hintEl.classList.add("hidden");
+        }
+      }
+      syncReplaceConflictPrompt();
+    }
+
+    if (docTypeSelect) {
+      docTypeSelect.addEventListener("change", syncDynamicTagFields);
+      syncDynamicTagFields();
+    }
+    if (statusSelect) {
+      statusSelect.addEventListener("change", syncReplaceConflictPrompt);
+      productSelect?.addEventListener("change", syncReplaceConflictPrompt);
+      countrySelect?.addEventListener("change", syncReplaceConflictPrompt);
+      syncReplaceConflictPrompt();
+    }
+  })();
+</script>
+{% endblock %}

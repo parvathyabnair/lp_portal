@@ -1,0 +1,68 @@
+{% if perms.portal.publish_document %}
+<dialog id="publish-conflict-dialog" class="m-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
+  <div class="p-6 space-y-4">
+    <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+      <h2 class="text-base font-bold text-slate-900">Replace Active Published Version?</h2>
+      <button type="button" data-close-publish-dialog
+        class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer" aria-label="Close">&times;</button>
+    </div>
+    <p class="text-sm text-slate-600 leading-relaxed">
+      Only one published document is allowed per product, country, and document type
+      (<span id="publish-conflict-meta" class="font-semibold text-slate-900"></span>).
+    </p>
+    <p class="text-sm text-slate-600 leading-relaxed">
+      Publishing <strong id="publish-conflict-new" class="text-slate-900"></strong> will automatically unpublish the currently active version
+      <strong id="publish-conflict-prev" class="text-amber-800"></strong>.
+    </p>
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+      <button type="button" data-close-publish-dialog
+        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        Cancel
+      </button>
+      <button type="button" id="confirm-publish-replace-btn"
+        class="px-4 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg cursor-pointer">
+        Unpublish Previous &amp; Publish
+      </button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+  (function () {
+    const dialog = document.getElementById("publish-conflict-dialog");
+    if (!dialog) return;
+    let pendingForm = null;
+
+    document.querySelectorAll("[data-confirm-publish-form]").forEach((form) => {
+      form.addEventListener("submit", (e) => {
+        if (form.dataset.confirmed === "1") {
+          form.dataset.confirmed = "";
+          return;
+        }
+        e.preventDefault();
+        pendingForm = form;
+        document.getElementById("publish-conflict-new").textContent = form.dataset.docTitle || "";
+        document.getElementById("publish-conflict-prev").textContent = form.dataset.replaceTitle || "";
+        document.getElementById("publish-conflict-meta").textContent = form.dataset.docMeta || "";
+        dialog.showModal();
+      });
+    });
+
+    document.querySelectorAll("[data-close-publish-dialog]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        pendingForm = null;
+        dialog.close();
+      });
+    });
+
+    document.getElementById("confirm-publish-replace-btn")?.addEventListener("click", () => {
+      if (!pendingForm) return;
+      const target = pendingForm;
+      pendingForm = null;
+      dialog.close();
+      target.dataset.confirmed = "1";
+      target.submit();
+    });
+  })();
+</script>
+{% endif %}

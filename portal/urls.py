@@ -52,6 +52,10 @@ urlpatterns = [
         name="product_delete",
     ),
     path("documents/", views.documents_view, name="documents"),
+    path("documents/upload/", views.document_upload_view, name="document_upload"),
+    path("documents/<uuid:doc_id>/edit/", views.document_edit_view, name="document_edit"),
+    path("documents/<uuid:doc_id>/status/", views.document_status_view, name="document_status"),
+    path("documents/<uuid:doc_id>/delete/", views.document_delete_view, name="document_delete"),
     path("documents/types/", views.document_types_view, name="document_types"),
     path(
         "documents/types/create/",
