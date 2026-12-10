@@ -435,6 +435,7 @@ class BatchUploadQueue(AuditModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     filename = models.CharField(max_length=255)
     file = models.FileField(upload_to="queue/")
+    file_hash = models.CharField(max_length=64, blank=True, db_index=True)
     status = models.CharField(
         max_length=30,
         choices=Status.choices,

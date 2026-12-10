@@ -4,10 +4,15 @@ from email.header import decode_header
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand, CommandError
 
-from portal.models import BatchUploadQueue, IncomingMailConfig
+from portal.models import IncomingMailConfig
+from portal.qcc_processor import (
+    compute_sha256_bytes,
+    enqueue_qcc_pdf,
+    find_existing_hash_match,
+    process_pending_queue,
+)
 
 
 def _decode_mime_text(value):
@@ -39,7 +44,7 @@ def _parse_imap_config(cfg):
 
 
 class Command(BaseCommand):
-    help = "Phase 1: Fetch unread QCC emails via IMAP and queue PDF attachments."
+    help = "Fetch unread QCC emails via IMAP, track/deduplicate PDFs by SHA-256, and process the queue."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -47,9 +52,15 @@ class Command(BaseCommand):
             action="store_true",
             help="List unread emails and PDFs without saving to DB or marking messages as Seen.",
         )
+        parser.add_argument(
+            "--fetch-only",
+            action="store_true",
+            help="Queue PDF attachments only.",
+        )
 
     def handle(self, *args, **options):
         dry_run = options["dry_run"]
+        fetch_only = options["fetch_only"]
         cfg = IncomingMailConfig.objects.filter(is_active=True).order_by("-updated_at").first()
         if not cfg:
             raise CommandError("No active IncomingMailConfig found. Save settings in /mail_config/ first.")
@@ -60,6 +71,8 @@ class Command(BaseCommand):
 
         self.stdout.write(f"Connecting to {host}:{port} as {username}...")
         mail = imaplib.IMAP4_SSL(host, port, timeout=30)
+        queued_count = 0
+        duplicate_count = 0
         try:
             mail.login(username, password)
             status, _ = mail.select("INBOX")
@@ -74,7 +87,6 @@ class Command(BaseCommand):
             uids = data[0].split()
             self.stdout.write(f"Found {len(uids)} unread email(s).")
 
-            queued_count = 0
             for uid in uids:
                 # BODY.PEEK[] reads the message WITHOUT marking it \Seen yet
                 fetch_status, msg_data = mail.uid("fetch", uid, "(BODY.PEEK[])")
@@ -106,28 +118,48 @@ class Command(BaseCommand):
                 self.stdout.write(f"   PDF attachments found: {len(pdf_parts)}")
                 if dry_run:
                     for fname, payload in pdf_parts:
-                        self.stdout.write(f"   [DRY-RUN] Would queue: {fname} ({len(payload)} bytes)")
+                        file_hash = compute_sha256_bytes(payload)
+                        dup = find_existing_hash_match(file_hash)
+                        tag = "[DRY-RUN DUPLICATE -> FAILED]" if dup else "[DRY-RUN NEW -> PENDING]"
+                        self.stdout.write(f"   {tag} {fname} ({len(payload)} bytes, sha256={file_hash[:12]})")
                     continue
 
                 for fname, payload in pdf_parts:
-                    BatchUploadQueue.objects.create(
-                        filename=fname[:255],
-                        file=ContentFile(payload, name=fname),
-                        status=BatchUploadQueue.Status.PENDING,
-                    )
-                    queued_count += 1
-                    self.stdout.write(self.style.SUCCESS(f"   Queued: {fname}"))
+                    queue_item, is_dup = enqueue_qcc_pdf(fname, payload)
+                    if is_dup:
+                        duplicate_count += 1
+                        self.stdout.write(
+                            self.style.WARNING(
+                                f"   Duplicate logged as FAILED: {fname} (sha256={queue_item.file_hash[:12]})"
+                            )
+                        )
+                    else:
+                        queued_count += 1
+                        self.stdout.write(
+                            self.style.SUCCESS(
+                                f"   Queued: {fname} (sha256={queue_item.file_hash[:12]})"
+                            )
+                        )
 
                 # Mark email as \Seen only after queueing succeeded
                 mail.uid("store", uid, "+FLAGS", r"(\Seen)")
 
             if dry_run:
                 self.stdout.write(self.style.WARNING("Dry-run complete. No DB rows or IMAP flags modified."))
-            else:
-                self.stdout.write(self.style.SUCCESS(f"Done. Queued {queued_count} PDF(s)."))
+                return
+
+            self.stdout.write(
+                self.style.SUCCESS(f"Fetch done: {queued_count} queued, {duplicate_count} duplicate(s) logged as failed.")
+            )
         finally:
             try:
                 mail.close()
             except Exception:
                 pass
             mail.logout()
+
+        if not dry_run and not fetch_only:
+            processed, failed = process_pending_queue()
+            self.stdout.write(
+                self.style.SUCCESS(f"Phase 2 complete: {processed} processed, {failed} failed.")
+            )

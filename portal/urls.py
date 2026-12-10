@@ -86,6 +86,7 @@ urlpatterns = [
     ),
     path("documents/download-zip/", views.documents_zip_view, name="documents_zip"),
     path("batches/", views.batches_view, name="batches"),
+    path("batches/upload", views.batches_upload_view, name="batches_upload"),
     path(
         "batches/<uuid:batch_id>/preview/",
         views.batch_certificate_view,
