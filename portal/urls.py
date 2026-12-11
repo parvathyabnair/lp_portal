@@ -136,5 +136,6 @@ urlpatterns = [
     path("logout/", views.logout_view, name="logout"),
 
     path("mail_config/", views.mail_config_view, name="mail_config"),
+    path("healthz/", views.healthz_view, name="healthz"),
 
 ]

@@ -2154,3 +2154,7 @@ class SupplierBatchesMenuTests(TestCase):
         self.assertEqual(ga_batches.status_code, 200)
         self.assertContains(ga_batches, "QCC_CA-24118_Supplier1.pdf")
         self.assertContains(ga_batches, "QCC_CA-24119_Supplier2.pdf")
+
+        health_resp = self.client.get(reverse("healthz"))
+        self.assertEqual(health_resp.status_code, 200)
+        self.assertJSONEqual(health_resp.content, {"status": "ok"})

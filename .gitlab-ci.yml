@@ -1,0 +1,60 @@
+stages:
+  - test
+  - deploy
+
+test_django:
+  stage: test
+  image: python:3.12-slim
+  services:
+    - name: postgres:16-alpine
+      alias: postgres
+  variables:
+    POSTGRES_DB: canna_lp_portal_test
+    POSTGRES_USER: postgres
+    POSTGRES_PASSWORD: ci_test_password
+    DB_NAME: canna_lp_portal_test
+    DB_USER: postgres
+    DB_PASSWORD: ci_test_password
+    DB_HOST: postgres
+    DB_PORT: "5432"
+    DJANGO_SECRET_KEY: gitlab-ci-test-secret-key
+    DJANGO_DEBUG: "False"
+    DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1,testserver"
+  before_script:
+    - pip install --no-cache-dir -r requirements.txt
+  script:
+    - python manage.py check
+    - python manage.py makemigrations --check --dry-run
+    - python manage.py test -v 2
+
+deploy_uat:
+  stage: deploy
+  image: alpine:3.20
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "dev" || $CI_COMMIT_BRANCH == "main"'
+      when: manual
+  variables:
+    UAT_HOST: "10.10.42.12"
+    UAT_APP_DIR: "/opt/lp-portal"
+  before_script:
+    - apk add --no-cache openssh-client
+    - |
+      if [ -z "${UAT_SSH_PRIVATE_KEY:-}" ] || [ -z "${UAT_USER:-}" ]; then
+        echo "Set UAT_SSH_PRIVATE_KEY and UAT_USER in GitLab CI/CD variables first."
+        exit 1
+      fi
+    - eval "$(ssh-agent -s)"
+    - printf '%s\n' "$UAT_SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add -
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
+    - ssh-keyscan -H "$UAT_HOST" >> ~/.ssh/known_hosts
+  script:
+    - |
+      ssh "${UAT_USER}@${UAT_HOST}" "
+        set -e
+        cd '${UAT_APP_DIR}'
+        git fetch origin '${CI_COMMIT_REF_NAME}'
+        git checkout '${CI_COMMIT_REF_NAME}'
+        git pull --ff-only origin '${CI_COMMIT_REF_NAME}'
+        docker compose up -d --build
+        docker compose exec -T web python manage.py check
+      "
