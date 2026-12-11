@@ -1132,6 +1132,20 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertEqual(get_resp.status_code, 200)
         self.assertContains(get_resp, 'id="doc-type-rules"')
         self.assertContains(get_resp, 'data-tag-field="batch_number"')
+        upload_html = get_resp.content.decode()
+        self.assertIn("Choose PDF File", upload_html)
+        self.assertIn("applySelectedFile", upload_html)
+        self.assertIn("opacity: 0", upload_html)
+        self.assertNotIn("Document Mapping Tags", upload_html)
+        self.assertNotIn("dynamic-tags-hint", upload_html)
+        self.assertIn('id="dynamic-tag-fields"', upload_html)
+        self.assertLess(upload_html.index('id="pdf-dropzone"'), upload_html.index('id="id_doc_type"'))
+        self.assertLess(upload_html.index('id="pdf-dropzone"'), upload_html.index('id="id_title"'))
+        self.assertLess(upload_html.index('id="id_title"'), upload_html.index('id="dynamic-tag-fields"'))
+        self.assertEqual(str(DocumentType(code="SDS", name="Safety Data Sheet (SDS)")), "Safety Data Sheet (SDS)")
+        self.assertEqual(str(DocumentType(code="TDS", name="Technical Data Sheet / PDS (TDS)")), "Technical Data Sheet / PDS (TDS)")
+        self.assertEqual(str(DocumentType(code="DOC", name="Declaration of Conformity (DoC)")), "Declaration of Conformity (DoC)")
+        self.assertEqual(str(DocumentType(code="QCC", name="Quality Control Certificate")), "Quality Control Certificate (QCC)")
 
         # SDS requires product & country
         missing_sds = self.client.post(
