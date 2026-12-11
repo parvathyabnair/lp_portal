@@ -1,17 +1,20 @@
 import io
 import tempfile
 import zipfile
+from datetime import timedelta
 
 from django.contrib.auth.models import Group, Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
 from .models import (
     Batch,
+    BatchUploadQueue,
     Country,
     Document,
     DocumentType,
@@ -299,6 +302,14 @@ class CustomerPortalViewsTests(TestCase):
         resp = self.client.get(reverse("products"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Terra Vega")
+        self.assertContains(
+            resp,
+            f'href="{reverse("product_detail", args=[self.prod_ca.pk])}" aria-label="View Terra Vega"',
+        )
+        self.assertContains(
+            resp,
+            f'<a href="{reverse("product_detail", args=[self.prod_ca.pk])}" class="hover:text-[#0f766e] transition-colors">',
+        )
         self.assertNotContains(resp, "Germany Exclusive")
 
         detail = self.client.get(reverse("product_detail", args=[self.prod_ca.pk]))
@@ -1121,6 +1132,20 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertEqual(get_resp.status_code, 200)
         self.assertContains(get_resp, 'id="doc-type-rules"')
         self.assertContains(get_resp, 'data-tag-field="batch_number"')
+        upload_html = get_resp.content.decode()
+        self.assertIn("Choose PDF File", upload_html)
+        self.assertIn("applySelectedFile", upload_html)
+        self.assertIn("opacity: 0", upload_html)
+        self.assertNotIn("Document Mapping Tags", upload_html)
+        self.assertNotIn("dynamic-tags-hint", upload_html)
+        self.assertIn('id="dynamic-tag-fields"', upload_html)
+        self.assertLess(upload_html.index('id="pdf-dropzone"'), upload_html.index('id="id_doc_type"'))
+        self.assertLess(upload_html.index('id="pdf-dropzone"'), upload_html.index('id="id_title"'))
+        self.assertLess(upload_html.index('id="id_title"'), upload_html.index('id="dynamic-tag-fields"'))
+        self.assertEqual(str(DocumentType(code="SDS", name="Safety Data Sheet (SDS)")), "Safety Data Sheet (SDS)")
+        self.assertEqual(str(DocumentType(code="TDS", name="Technical Data Sheet / PDS (TDS)")), "Technical Data Sheet / PDS (TDS)")
+        self.assertEqual(str(DocumentType(code="DOC", name="Declaration of Conformity (DoC)")), "Declaration of Conformity (DoC)")
+        self.assertEqual(str(DocumentType(code="QCC", name="Quality Control Certificate")), "Quality Control Certificate (QCC)")
 
         # SDS requires product & country
         missing_sds = self.client.post(
@@ -1768,3 +1793,368 @@ class DocumentPublishingLifecycleTests(TestCase):
         del_resp = self.client.post(reverse("document_delete", args=[doc_v1.pk]))
         self.assertRedirects(del_resp, reverse("documents"))
         self.assertFalse(Document.objects.filter(pk=doc_v1.pk).exists())
+
+
+class ActivityLogTests(TestCase):
+    """Tests for Full Activity Log Page (/activity/): RBAC, entity scoping, filters, and pagination."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.media_override = override_settings(MEDIA_ROOT=self.temp_dir.name)
+        self.media_override.enable()
+        self.addCleanup(self.media_override.disable)
+
+        call_command("seed_portal")
+        self.entity_ca = LegalEntity.objects.get(code="CANNA-CA")
+        self.entity_de = LegalEntity.objects.get(code="CANNA-DE")
+        self.country_ca = Country.objects.get(code="CA")
+        self.country_de = Country.objects.get(code="DE")
+
+        self.cat_base = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
+        self.cat_base.legal_entities.add(self.entity_ca, self.entity_de)
+
+        self.prod_ca = Product.objects.create(
+            category=self.cat_base,
+            product_code="CN-TV-001",
+            name="Terra Vega",
+            is_active=True,
+        )
+        self.prod_ca.legal_entities.add(self.entity_ca)
+
+        self.prod_de = Product.objects.create(
+            category=self.cat_base,
+            product_code="CN-DE-002",
+            name="Terra Flores DE",
+            is_active=True,
+        )
+        self.prod_de.legal_entities.add(self.entity_de)
+
+        self.dt_sds = DocumentType.objects.get(code="SDS")
+        self.dt_qcc = DocumentType.objects.get(code="QCC")
+
+        ga_grp = Group.objects.get(name="Global Admin")
+        self.global_admin = User.objects.create_user(
+            email="ga@canna.com",
+            password="Password123!",
+            first_name="Elena",
+            last_name="Vermeer",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.global_admin.groups.add(ga_grp)
+        self.global_admin.user_permissions.set(ga_grp.permissions.all())
+
+        dm_grp = Group.objects.get(name="DM Role")
+        self.dm_ca = User.objects.create_user(
+            email="dm_ca@canna.com",
+            password="Password123!",
+            first_name="Marcus",
+            last_name="Lindqvist",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.dm_ca.groups.add(dm_grp)
+        self.dm_ca.user_permissions.set(dm_grp.permissions.all())
+        self.dm_ca.countries.set([self.country_ca])
+
+        bu_grp = Group.objects.get(name="BU User")
+        self.bu_ca = User.objects.create_user(
+            email="bu_ca@canna.com",
+            password="Password123!",
+            first_name="Claire",
+            last_name="Bouchard",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.bu_ca.groups.add(bu_grp)
+        self.bu_ca.user_permissions.set(bu_grp.permissions.all())
+        self.bu_ca.countries.set([self.country_ca])
+
+        supplier_grp = Group.objects.get(name="Supplier")
+        self.supplier_ca = User.objects.create_user(
+            email="supplier@plantresearch.com",
+            password="Password123!",
+            first_name="Hendrik",
+            last_name="Jansen",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.supplier_ca.groups.add(supplier_grp)
+        self.supplier_ca.user_permissions.set(supplier_grp.permissions.all())
+        self.supplier_ca.countries.set([self.country_ca])
+
+        cust_grp = Group.objects.get(name="Customer (LP User)")
+        self.customer_ca = User.objects.create_user(
+            email="cust_ca@northstar.ca",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.customer_ca.groups.add(cust_grp)
+        self.customer_ca.user_permissions.set(cust_grp.permissions.all())
+        self.customer_ca.countries.set([self.country_ca])
+
+        self.doc_ca = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_sds,
+            title="CA_Terra_Vega_SDS.pdf",
+            file=SimpleUploadedFile("ca_sds.pdf", b"%PDF-1.4 CA", content_type="application/pdf"),
+            status=Document.Status.PUBLISHED,
+            published_at=timezone.now(),
+            created_by=self.supplier_ca,
+            updated_by=self.dm_ca,
+            reviewed_by=self.dm_ca,
+        )
+        self.doc_de = Document.objects.create(
+            product=self.prod_de,
+            country=self.country_de,
+            doc_type=self.dt_sds,
+            title="DE_Terra_Flores_SDS.pdf",
+            file=SimpleUploadedFile("de_sds.pdf", b"%PDF-1.4 DE", content_type="application/pdf"),
+            status=Document.Status.PENDING_REVIEW,
+            created_by=self.global_admin,
+            updated_by=self.global_admin,
+        )
+        self.batch_ca = Batch.objects.create(
+            product=self.prod_ca,
+            doc_type=self.dt_qcc,
+            batch_number="CA-24118",
+            status=Batch.Status.RELEASED,
+            created_by=self.dm_ca,
+            updated_by=self.dm_ca,
+        )
+
+    def test_activity_log_permissions_and_entity_scoping(self):
+        # Supplier & Customer get 403
+        self.client.force_login(self.supplier_ca)
+        self.assertEqual(self.client.get(reverse("activity_log")).status_code, 403)
+
+        self.client.force_login(self.customer_ca)
+        self.assertEqual(self.client.get(reverse("activity_log")).status_code, 403)
+
+        # Global Admin sees both CA and DE events, and can switch entity filter
+        self.client.force_login(self.global_admin)
+        dash_ga = self.client.get(reverse("dashboard"))
+        self.assertContains(dash_ga, "Full Log")
+        ga_all = self.client.get(reverse("activity_log"))
+        self.assertEqual(ga_all.status_code, 200)
+        self.assertContains(ga_all, "CA_Terra_Vega_SDS.pdf")
+        self.assertContains(ga_all, "DE_Terra_Flores_SDS.pdf")
+        self.assertContains(ga_all, "CA-24118")
+
+        ga_de = self.client.get(reverse("activity_log"), {"entity": str(self.entity_de.pk)})
+        self.assertContains(ga_de, "DE_Terra_Flores_SDS.pdf")
+        self.assertNotContains(ga_de, "CA_Terra_Vega_SDS.pdf")
+        self.assertNotContains(ga_de, "CA-24118")
+
+        # DM Role (CA) and BU User (CA) see CA events only, never DE events
+        for user in (self.dm_ca, self.bu_ca):
+            self.client.force_login(user)
+            resp = self.client.get(reverse("activity_log"))
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, "CA_Terra_Vega_SDS.pdf")
+            self.assertContains(resp, "CA-24118")
+            self.assertNotContains(resp, "DE_Terra_Flores_SDS.pdf")
+
+            # Cannot bypass entity restriction via query param
+            blocked_entity = self.client.get(
+                reverse("activity_log"),
+                {"entity": str(self.entity_de.pk)},
+            )
+            self.assertEqual(blocked_entity.status_code, 200)
+            self.assertNotContains(blocked_entity, "DE_Terra_Flores_SDS.pdf")
+            self.assertContains(blocked_entity, "No audit events match your filters")
+
+    def test_activity_log_filters_and_pagination(self):
+        # Create 22 additional CA documents to span 2 pages (20 per page)
+        for i in range(22):
+            Document.objects.create(
+                product=self.prod_ca,
+                country=self.country_ca,
+                doc_type=self.dt_sds,
+                title=f"Bulk_Upload_Doc_{i:02d}.pdf",
+                file=SimpleUploadedFile(f"bulk_{i}.pdf", b"%PDF-1.4", content_type="application/pdf"),
+                status=Document.Status.PENDING_REVIEW,
+                created_by=self.supplier_ca,
+                updated_by=self.supplier_ca,
+            )
+
+        self.client.force_login(self.bu_ca)
+
+        # Page 1 and Page 2 pagination
+        p1 = self.client.get(reverse("activity_log"))
+        self.assertEqual(p1.status_code, 200)
+        self.assertEqual(len(p1.context["activity_entries"]), 20)
+        self.assertGreater(p1.context["total_events"], 20)
+
+        p2 = self.client.get(reverse("activity_log"), {"page": 2})
+        self.assertEqual(p2.status_code, 200)
+        self.assertGreater(len(p2.context["activity_entries"]), 0)
+
+        # Action filter
+        pub_only = self.client.get(reverse("activity_log"), {"action": "DOCUMENT_PUBLISHED"})
+        self.assertContains(pub_only, "CA_Terra_Vega_SDS.pdf")
+        self.assertNotContains(pub_only, "CA-24118")
+        self.assertNotContains(pub_only, "Bulk_Upload_Doc_00.pdf")
+
+        # Action + pagination preserved across pages
+        uploaded_p2 = self.client.get(
+            reverse("activity_log"),
+            {"action": "DOCUMENT_UPLOADED", "page": 2},
+        )
+        self.assertEqual(uploaded_p2.status_code, 200)
+        self.assertEqual(len(uploaded_p2.context["activity_entries"]), 2)
+        self.assertIn("action=DOCUMENT_UPLOADED", uploaded_p2.context["pagination_query"])
+
+        # Search query filter
+        q_resp = self.client.get(reverse("activity_log"), {"q": "CA-24118"})
+        self.assertContains(q_resp, "CA-24118")
+        self.assertNotContains(q_resp, "CA_Terra_Vega_SDS.pdf")
+
+        # Date range filter
+        today_local = timezone.localdate()
+        future_day = (today_local + timedelta(days=5)).isoformat()
+        empty_date = self.client.get(reverse("activity_log"), {"date_from": future_day})
+        self.assertContains(empty_date, "No audit events match your filters")
+
+        today_str = today_local.isoformat()
+        today_resp = self.client.get(
+            reverse("activity_log"),
+            {"date_from": today_str, "date_to": today_str},
+        )
+        self.assertGreater(today_resp.context["total_events"], 0)
+
+
+class SupplierBatchesMenuTests(TestCase):
+    """Tests for Supplier Batches menu visibility, queue scoping, and QCC release guard."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.media_override = override_settings(MEDIA_ROOT=self.temp_dir.name)
+        self.media_override.enable()
+        self.addCleanup(self.media_override.disable)
+
+        call_command("seed_portal")
+        self.entity_ca = LegalEntity.objects.get(code="CANNA-CA")
+        self.country_ca = Country.objects.get(code="CA")
+        self.cat_base = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
+        self.cat_base.legal_entities.add(self.entity_ca)
+        self.prod_ca = Product.objects.create(
+            category=self.cat_base,
+            product_code="CN-TV-001",
+            name="Terra Vega",
+            is_active=True,
+        )
+        self.prod_ca.legal_entities.add(self.entity_ca)
+        self.dt_qcc = DocumentType.objects.get(code="QCC")
+
+        ga_grp = Group.objects.get(name="Global Admin")
+        self.global_admin = User.objects.create_user(
+            email="ga@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.global_admin.groups.add(ga_grp)
+        self.global_admin.user_permissions.set(ga_grp.permissions.all())
+
+        supplier_grp = Group.objects.get(name="Supplier")
+        self.supplier1 = User.objects.create_user(
+            email="supplier1@plantresearch.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.supplier1.groups.add(supplier_grp)
+        self.supplier1.user_permissions.set(supplier_grp.permissions.all())
+        self.supplier1.countries.set([self.country_ca])
+
+        self.supplier2 = User.objects.create_user(
+            email="supplier2@distrifill.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.supplier2.groups.add(supplier_grp)
+        self.supplier2.user_permissions.set(supplier_grp.permissions.all())
+        self.supplier2.countries.set([self.country_ca])
+
+        self.batch_released = Batch.objects.create(
+            product=self.prod_ca,
+            doc_type=self.dt_qcc,
+            batch_number="CA-24118",
+            certificate=SimpleUploadedFile("qcc_ca24118.pdf", b"%PDF-1.4 REL", content_type="application/pdf"),
+            status=Batch.Status.RELEASED,
+        )
+        self.batch_quarantine = Batch.objects.create(
+            product=self.prod_ca,
+            doc_type=self.dt_qcc,
+            batch_number="CA-99999",
+            certificate=SimpleUploadedFile("qcc_ca99999.pdf", b"%PDF-1.4 QUAR", content_type="application/pdf"),
+            status=Batch.Status.QUARANTINE,
+        )
+
+        self.queue_s1 = BatchUploadQueue.objects.create(
+            filename="QCC_CA-24118_Supplier1.pdf",
+            file=SimpleUploadedFile("q1.pdf", b"%PDF-1.4", content_type="application/pdf"),
+            status=BatchUploadQueue.Status.PROCESSED,
+            extracted_batch_number="CA-24118",
+            matched_product=self.prod_ca,
+            doc_type=self.dt_qcc,
+            matched_batch=self.batch_released,
+            created_by=self.supplier1,
+        )
+        self.queue_s2 = BatchUploadQueue.objects.create(
+            filename="QCC_CA-24119_Supplier2.pdf",
+            file=SimpleUploadedFile("q2.pdf", b"%PDF-1.4", content_type="application/pdf"),
+            status=BatchUploadQueue.Status.PENDING,
+            extracted_batch_number="CA-24119",
+            matched_product=self.prod_ca,
+            doc_type=self.dt_qcc,
+            created_by=self.supplier2,
+        )
+
+    def test_supplier_sees_batches_menu_and_only_own_queue_and_released_batches(self):
+        self.client.force_login(self.supplier1)
+
+        dash = self.client.get(reverse("dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, reverse("batches"))
+        self.assertContains(dash, "My Recent Batch Uploads")
+        self.assertContains(dash, "QCC_CA-24118_Supplier1.pdf")
+        self.assertNotContains(dash, "QCC_CA-24119_Supplier2.pdf")
+
+        batches_page = self.client.get(reverse("batches"))
+        self.assertEqual(batches_page.status_code, 200)
+        self.assertContains(batches_page, "My Batch Upload Queue")
+        self.assertContains(batches_page, "QCC_CA-24118_Supplier1.pdf")
+        self.assertNotContains(batches_page, "QCC_CA-24119_Supplier2.pdf")
+
+        # Supplier can search released batch but not quarantined batch
+        rel_search = self.client.get(reverse("batches"), {"batch": "CA-24118"})
+        self.assertContains(rel_search, "Terra Vega")
+        self.assertEqual(
+            self.client.get(reverse("batch_certificate_download", args=[self.batch_released.pk])).status_code,
+            200,
+        )
+
+        quar_search = self.client.get(reverse("batches"), {"batch": "CA-99999"})
+        self.assertContains(quar_search, "No released batch certificate matched")
+        self.assertEqual(
+            self.client.get(reverse("batch_certificate_download", args=[self.batch_quarantine.pk])).status_code,
+            404,
+        )
+
+        # Global Admin sees Batches menu and all queue items across suppliers
+        self.client.force_login(self.global_admin)
+        ga_batches = self.client.get(reverse("batches"))
+        self.assertEqual(ga_batches.status_code, 200)
+        self.assertContains(ga_batches, "QCC_CA-24118_Supplier1.pdf")
+        self.assertContains(ga_batches, "QCC_CA-24119_Supplier2.pdf")
+
+        health_resp = self.client.get(reverse("healthz"))
+        self.assertEqual(health_resp.status_code, 200)
+        self.assertJSONEqual(health_resp.content, {"status": "ok"})

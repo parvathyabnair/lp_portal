@@ -49,11 +49,15 @@ ROLE_PERMISSION_MAP = {
         "view_batch",
     ],
     "Supplier": [
+        "view_productcategory",
         "view_product",
         "view_productpackaging",
         "view_documenttype",
         "view_document",
         "add_document",
+        "view_batch",
+        "view_batchuploadqueue",
+        "add_batchuploadqueue",
     ],
     "Customer (LP User)": [
         "view_productcategory",

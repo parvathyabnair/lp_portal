@@ -100,6 +100,7 @@ urlpatterns = [
         name="batch_certificate_download",
     ),
     path("profile/", views.profile_view, name="profile"),
+    path("activity/", views.activity_log_view, name="activity_log"),
     path("entities/", views.entities_view, name="entities"),
     path("entities/create/", views.entity_create_view, name="entity_create"),
     path("entities/<uuid:entity_id>/edit/", views.entity_edit_view, name="entity_edit"),
@@ -136,5 +137,6 @@ urlpatterns = [
     path("logout/", views.logout_view, name="logout"),
 
     path("mail_config/", views.mail_config_view, name="mail_config"),
+    path("healthz/", views.healthz_view, name="healthz"),
 
 ]

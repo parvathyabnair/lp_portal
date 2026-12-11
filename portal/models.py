@@ -222,6 +222,8 @@ class DocumentType(AuditModel):
         ordering = ["name"]
 
     def __str__(self):
+        if f"({self.code.upper()})" in self.name.upper():
+            return self.name
         return f"{self.name} ({self.code})"
 
 

@@ -840,11 +840,17 @@ class DocumentForm(forms.Form):
             "product": "bg-white",
             "package": "bg-white",
             "country": "bg-white",
-            "file": "bg-white",
         }
         if "status" in self.fields:
             extra_classes["status"] = "bg-white"
         _apply_input_classes(self, extra_classes=extra_classes)
+        self.fields["file"].widget.attrs["class"] = (
+            "absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+        )
+        self.fields["file"].widget.attrs["style"] = (
+            "position: absolute; inset: 0; width: 100%; height: 100%; "
+            "opacity: 0; cursor: pointer; z-index: 10;"
+        )
 
     def clean_title(self):
         title = (self.cleaned_data.get("title") or "").strip()

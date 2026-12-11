@@ -24,9 +24,9 @@
     </div>
     <p class="text-sm text-slate-500 mt-1">
       {% if is_edit %}
-      Update regulatory metadata tags, title, or replace the attached PDF document.
+      Replace the attached PDF or update regulatory metadata tags and title.
       {% else %}
-      Upload a PDF regulatory document and map it using the selected Document Type's required tags.
+      Choose a PDF file first to auto-fill the document title, then select the Document Type and required fields.
       {% endif %}
     </p>
   </div>
@@ -45,6 +45,59 @@
       {{ form.non_field_errors|join:", " }}
     </div>
     {% endif %}
+
+    {% if is_edit and document.file %}
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-slate-200 bg-slate-50">
+      <div>
+        <div class="text-xs font-semibold text-slate-700">Current Attached PDF</div>
+        <div class="mt-0.5 text-xs font-mono text-slate-600">{{ document.filename }}</div>
+      </div>
+      <div class="flex items-center gap-3 text-xs font-semibold shrink-0">
+        <a href="{% url 'document_preview' document.pk %}" target="_blank" rel="noopener"
+          class="text-[#0f766e] hover:underline">Preview Inline</a>
+        <a href="{% url 'document_download' document.pk %}"
+          class="text-slate-700 hover:underline">Download PDF</a>
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Prominent Top PDF Upload Button / Dropzone -->
+    <div class="space-y-1.5">
+      <label for="{{ form.file.id_for_label }}" class="block text-xs font-semibold text-slate-700">
+        {{ form.file.label }} {% if not is_edit %}<span class="text-red-600">*</span>{% endif %}
+      </label>
+
+      <div id="pdf-dropzone"
+        class="relative overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 hover:border-[#0f766e] hover:bg-teal-50/30 focus-within:border-[#0f766e] focus-within:ring-2 focus-within:ring-[#0f766e]/20 transition-colors p-4">
+        {{ form.file }}
+        <div class="flex items-center gap-3.5 min-w-0">
+          <div class="w-10 h-10 rounded-lg bg-teal-50 border border-teal-200 text-[#0f766e] flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" x2="12" y1="3" y2="15" />
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <div id="selected-pdf-label" class="text-sm font-semibold text-slate-900 truncate">
+              {% if is_edit %}Choose a replacement PDF file (optional){% else %}Drag &amp; drop a PDF file here, or click to browse{% endif %}
+            </div>
+            <div id="selected-pdf-meta" class="text-xs text-slate-500 mt-0.5">
+              PDF only (<span class="font-mono">.pdf</span> extension and valid <span class="font-mono">%PDF-</span> header). Maximum 15 MB.
+            </div>
+          </div>
+        </div>
+        <span id="choose-pdf-btn"
+          class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#0f766e] text-xs font-semibold text-white shrink-0 shadow-xs">
+          {% if is_edit %}Replace PDF File{% else %}Choose PDF File{% endif %}
+        </span>
+      </div>
+
+      {% if form.file.errors %}
+      <p id="id_file_error" class="mt-1 text-xs text-red-600">{{ form.file.errors|join:", " }}</p>
+      {% endif %}
+    </div>
 
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div>
@@ -68,85 +121,48 @@
       </div>
     </div>
 
-    <!-- Dynamic Metadata Tags Controlled by Selected DocumentType -->
-    <fieldset class="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-4">
-      <legend class="px-1 text-xs font-semibold uppercase tracking-wider text-slate-600">
-        Document Mapping Tags
-      </legend>
-
-      <p id="dynamic-tags-hint" class="text-xs text-slate-500">
-        Select a Document Type above to display required mapping tags.
-      </p>
-
-      <div id="dynamic-tag-fields" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div data-tag-field="product" class="{% if not active_rules.has_product %}hidden{% endif %}">
-          <label for="{{ form.product.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
-            {{ form.product.label }} <span class="text-red-600">*</span>
-          </label>
-          {{ form.product }}
-          {% if form.product.errors %}
-          <p id="id_product_error" class="mt-1 text-xs text-red-600">{{ form.product.errors|join:", " }}</p>
-          {% endif %}
-        </div>
-
-        <div data-tag-field="package" class="{% if not active_rules.has_packaging %}hidden{% endif %}">
-          <label for="{{ form.package.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
-            {{ form.package.label }} <span class="text-red-600">*</span>
-          </label>
-          {{ form.package }}
-          {% if form.package.errors %}
-          <p id="id_package_error" class="mt-1 text-xs text-red-600">{{ form.package.errors|join:", " }}</p>
-          {% endif %}
-        </div>
-
-        <div data-tag-field="country" class="{% if not active_rules.has_country %}hidden{% endif %}">
-          <label for="{{ form.country.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
-            {{ form.country.label }} <span class="text-red-600">*</span>
-          </label>
-          {{ form.country }}
-          {% if form.country.errors %}
-          <p id="id_country_error" class="mt-1 text-xs text-red-600">{{ form.country.errors|join:", " }}</p>
-          {% endif %}
-        </div>
-
-        <div data-tag-field="batch_number" class="{% if not active_rules.has_batch_no %}hidden{% endif %}">
-          <label for="{{ form.batch_number.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
-            {{ form.batch_number.label }} <span class="text-red-600">*</span>
-          </label>
-          {{ form.batch_number }}
-          {% if form.batch_number.errors %}
-          <p id="id_batch_number_error" class="mt-1 text-xs text-red-600">{{ form.batch_number.errors|join:", " }}</p>
-          {% endif %}
-        </div>
+    <!-- Dynamic Required Fields Controlled by Selected DocumentType -->
+    <div id="dynamic-tag-fields"
+      class="grid grid-cols-1 sm:grid-cols-2 gap-4{% if not active_rules.has_product and not active_rules.has_packaging and not active_rules.has_country and not active_rules.has_batch_no %} hidden{% endif %}">
+      <div data-tag-field="product" class="{% if not active_rules.has_product %}hidden{% endif %}">
+        <label for="{{ form.product.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+          {{ form.product.label }} <span class="text-red-600">*</span>
+        </label>
+        {{ form.product }}
+        {% if form.product.errors %}
+        <p id="id_product_error" class="mt-1 text-xs text-red-600">{{ form.product.errors|join:", " }}</p>
+        {% endif %}
       </div>
-    </fieldset>
 
-    {% if is_edit and document.file %}
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-slate-200 bg-slate-50">
-      <div>
-        <div class="text-xs font-semibold text-slate-700">Current Attached PDF</div>
-        <div class="mt-0.5 text-xs font-mono text-slate-600">{{ document.filename }}</div>
+      <div data-tag-field="package" class="{% if not active_rules.has_packaging %}hidden{% endif %}">
+        <label for="{{ form.package.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+          {{ form.package.label }} <span class="text-red-600">*</span>
+        </label>
+        {{ form.package }}
+        {% if form.package.errors %}
+        <p id="id_package_error" class="mt-1 text-xs text-red-600">{{ form.package.errors|join:", " }}</p>
+        {% endif %}
       </div>
-      <div class="flex items-center gap-3 text-xs font-semibold shrink-0">
-        <a href="{% url 'document_preview' document.pk %}" target="_blank" rel="noopener"
-          class="text-[#0f766e] hover:underline">Preview Inline</a>
-        <a href="{% url 'document_download' document.pk %}"
-          class="text-slate-700 hover:underline">Download PDF</a>
-      </div>
-    </div>
-    {% endif %}
 
-    <div class="space-y-1.5">
-      <label for="{{ form.file.id_for_label }}" class="block text-xs font-semibold text-slate-700">
-        {{ form.file.label }} {% if not is_edit %}<span class="text-red-600">*</span>{% endif %}
-      </label>
-      {{ form.file }}
-      <p class="text-xs text-slate-500">
-        PDF only (<span class="font-mono">.pdf</span> extension and valid <span class="font-mono">%PDF-</span> header required; ZIP archives are not permitted). Maximum 15 MB.
-      </p>
-      {% if form.file.errors %}
-      <p id="id_file_error" class="mt-1 text-xs text-red-600">{{ form.file.errors|join:", " }}</p>
-      {% endif %}
+      <div data-tag-field="country" class="{% if not active_rules.has_country %}hidden{% endif %}">
+        <label for="{{ form.country.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+          {{ form.country.label }} <span class="text-red-600">*</span>
+        </label>
+        {{ form.country }}
+        {% if form.country.errors %}
+        <p id="id_country_error" class="mt-1 text-xs text-red-600">{{ form.country.errors|join:", " }}</p>
+        {% endif %}
+      </div>
+
+      <div data-tag-field="batch_number" class="{% if not active_rules.has_batch_no %}hidden{% endif %}">
+        <label for="{{ form.batch_number.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+          {{ form.batch_number.label }} <span class="text-red-600">*</span>
+        </label>
+        {{ form.batch_number }}
+        {% if form.batch_number.errors %}
+        <p id="id_batch_number_error" class="mt-1 text-xs text-red-600">{{ form.batch_number.errors|join:", " }}</p>
+        {% endif %}
+      </div>
     </div>
 
     {% if not is_edit %}
@@ -199,7 +215,7 @@
   (function () {
     const rulesEl = document.getElementById("doc-type-rules");
     const docTypeSelect = document.getElementById("id_doc_type");
-    const hintEl = document.getElementById("dynamic-tags-hint");
+    const dynamicTagFields = document.getElementById("dynamic-tag-fields");
     const rules = rulesEl ? JSON.parse(rulesEl.textContent) : {};
 
     const conflictsEl = document.getElementById("published-conflicts-map");
@@ -209,6 +225,67 @@
     const countrySelect = document.getElementById("id_country");
     const replacePrompt = document.getElementById("replace-published-prompt");
     const replaceTitle = document.getElementById("replace-published-title");
+
+    const fileInput = document.getElementById("id_file");
+    const titleInput = document.getElementById("id_title");
+    const dropzone = document.getElementById("pdf-dropzone");
+    const selectedPdfLabel = document.getElementById("selected-pdf-label");
+    const selectedPdfMeta = document.getElementById("selected-pdf-meta");
+    const choosePdfBtn = document.getElementById("choose-pdf-btn");
+
+    if (titleInput) {
+      titleInput.dataset.autoFilled = titleInput.value.trim() === "" ? "1" : "0";
+      titleInput.addEventListener("input", () => {
+        titleInput.dataset.autoFilled = titleInput.value.trim() === "" ? "1" : "0";
+      });
+    }
+
+    function formatFileSize(bytes) {
+      if (!bytes && bytes !== 0) return "";
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function applySelectedFile(file) {
+      if (!file) return;
+      if (selectedPdfLabel) {
+        selectedPdfLabel.textContent = file.name;
+      }
+      if (selectedPdfMeta) {
+        selectedPdfMeta.textContent = `Selected PDF (${formatFileSize(file.size)})`;
+      }
+      if (choosePdfBtn) {
+        choosePdfBtn.textContent = "Change PDF File";
+      }
+      if (dropzone) {
+        dropzone.classList.add("border-[#0f766e]", "bg-teal-50/40");
+        dropzone.classList.remove("border-slate-300");
+      }
+      if (titleInput && (titleInput.value.trim() === "" || titleInput.dataset.autoFilled === "1")) {
+        titleInput.value = file.name.replace(/\.pdf$/i, "");
+        titleInput.dataset.autoFilled = "1";
+      }
+    }
+
+    if (fileInput) {
+      fileInput.addEventListener("change", () => {
+        if (fileInput.files && fileInput.files[0]) {
+          applySelectedFile(fileInput.files[0]);
+        }
+      });
+    }
+
+    if (dropzone) {
+      dropzone.addEventListener("dragover", () => {
+        dropzone.classList.add("border-[#0f766e]", "bg-teal-50/50");
+      });
+      dropzone.addEventListener("dragleave", () => {
+        if (!fileInput?.files?.length) {
+          dropzone.classList.remove("border-[#0f766e]", "bg-teal-50/50");
+        }
+      });
+    }
 
     const fieldToRule = {
       product: "has_product",
@@ -248,16 +325,8 @@
         if (active) visibleCount += 1;
       });
 
-      if (hintEl) {
-        if (!code) {
-          hintEl.textContent = "Select a Document Type above to display required mapping tags.";
-          hintEl.classList.remove("hidden");
-        } else if (visibleCount === 0) {
-          hintEl.textContent = "This document type requires no additional mapping tags.";
-          hintEl.classList.remove("hidden");
-        } else {
-          hintEl.classList.add("hidden");
-        }
+      if (dynamicTagFields) {
+        dynamicTagFields.classList.toggle("hidden", visibleCount === 0);
       }
       syncReplaceConflictPrompt();
     }
