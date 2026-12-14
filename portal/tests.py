@@ -290,13 +290,40 @@ class CustomerPortalViewsTests(TestCase):
         self.customer.user_permissions.add(*customer_perms)
         self.client.force_login(self.customer)
 
-    def test_customer_dashboard_shows_overview_and_counts(self):
-        response = self.client.get(reverse("dashboard"))
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Products Catalog")
-        self.assertContains(response, "Terra Vega SDS Canada")
-        self.assertNotContains(response, "Germany SDS")
-        self.assertNotContains(response, "Pending LP Approvals")
+    def test_customer_dashboard_redirects_and_hides_dashboard_menu(self):
+        # LP customer visiting /dashboard/ or / is redirected to Products and never sees Dashboard nav
+        dash_resp = self.client.get(reverse("dashboard"))
+        self.assertRedirects(dash_resp, reverse("products"))
+        home_resp = self.client.get(reverse("home"))
+        self.assertRedirects(home_resp, reverse("products"))
+
+        products_resp = self.client.get(reverse("products"))
+        self.assertEqual(products_resp.status_code, 200)
+        self.assertNotContains(products_resp, f'href="{reverse("dashboard")}"')
+        self.assertNotContains(products_resp, ">Dashboard<")
+
+        # LP customer POST /login/ redirects directly to Products
+        self.client.logout()
+        login_resp = self.client.post(
+            reverse("login"),
+            {"email": "lp_ca@northstar.ca", "password": "Password123!"},
+        )
+        self.assertRedirects(login_resp, reverse("products"))
+
+        # Supplier still sees Dashboard menu and lands on Dashboard
+        supplier = User.objects.create_user(
+            email="sup_dash@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        supplier.user_permissions.add(
+            Permission.objects.get(content_type__app_label="portal", codename="add_document")
+        )
+        self.client.force_login(supplier)
+        sup_dash = self.client.get(reverse("dashboard"))
+        self.assertEqual(sup_dash.status_code, 200)
+        self.assertContains(sup_dash, f'href="{reverse("dashboard")}"')
 
     def test_products_catalog_and_detail_scoped_to_customer_entity(self):
         resp = self.client.get(reverse("products"))

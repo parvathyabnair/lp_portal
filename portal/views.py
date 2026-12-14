@@ -77,6 +77,37 @@ _DEFAULT_CUSTOMER_PERM_CODENAMES = (
     "view_productcategory",
     "view_productpackaging",
 )
+_CUSTOMER_READONLY_PERMS = frozenset(_DEFAULT_CUSTOMER_PERM_CODENAMES)
+
+
+def _can_view_dashboard(user):
+    """
+    Return False for LP customers who only hold read-only catalog permissions
+    (no operational, supplier, or admin permissions).
+    """
+    if user.is_superuser or user.is_staff:
+        return True
+    if user.has_perm("auth.view_group") or user.has_perm("auth.change_group"):
+        return True
+    portal_codes = set(
+        user.user_permissions.filter(content_type__app_label="portal").values_list(
+            "codename", flat=True
+        )
+    )
+    return bool(portal_codes - _CUSTOMER_READONLY_PERMS)
+
+
+def _default_landing_url_name(user):
+    """Return default home route name for the signed-in user."""
+    if _can_view_dashboard(user):
+        return "dashboard"
+    if _can_view_products(user):
+        return "products"
+    if _can_view_documents(user):
+        return "documents"
+    if _can_view_batches(user):
+        return "batches"
+    return "profile"
 
 
 def _is_global_scope(user):
@@ -451,6 +482,7 @@ def _shell_context(request, active_section):
         "selected_entity_id": selected_entity_id,
         "user_countries": user.countries.all(),
         "user_entities": user.legal_entities.all(),
+        "can_view_dashboard": _can_view_dashboard(user),
         "can_view_products": _can_view_products(user),
         "can_view_documents": _can_view_documents(user),
         "can_view_batches": _can_view_batches(user),
@@ -625,18 +657,19 @@ def _users_redirect(status_tab="pending_approval", entity="all"):
 def login_view(request):
     """Render and process email/password login."""
     if request.user.is_authenticated:
-        return redirect(settings.LOGIN_REDIRECT_URL)
+        return redirect(_default_landing_url_name(request.user))
 
     next_url = request.POST.get("next") or request.GET.get("next") or ""
     form = LoginForm(request, data=request.POST or None)
 
     if request.method == "POST" and form.is_valid():
-        auth_login(request, form.get_user())
+        user = form.get_user()
+        auth_login(request, user)
         if next_url and url_has_allowed_host_and_scheme(
             next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
         ):
             return redirect(next_url)
-        return redirect(settings.LOGIN_REDIRECT_URL)
+        return redirect(_default_landing_url_name(user))
 
     return render(
         request,
@@ -666,7 +699,7 @@ def _resolve_invited_user(uidb64, token):
 def _render_customer_registration(request, invited_user=None, invalid_link=False):
     """Shared handler for invited customer onboarding and LP sign-up requests."""
     if request.user.is_authenticated:
-        return redirect(settings.LOGIN_REDIRECT_URL)
+        return redirect(_default_landing_url_name(request.user))
 
     if invalid_link:
         return render(
@@ -1104,6 +1137,8 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
 def dashboard_view(request):
     """Render the operational compliance dashboard using permission-based RBAC."""
     user = request.user
+    if not _can_view_dashboard(user):
+        return redirect(_default_landing_url_name(user))
     ctx = _shell_context(request, "dashboard")
     is_global = ctx["is_global"]
     selected_entity_id = ctx["selected_entity_id"]
