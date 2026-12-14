@@ -25,6 +25,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.encoding import force_bytes, force_str
+from django.utils.text import slugify
 from django.utils.http import (
     url_has_allowed_host_and_scheme,
     urlsafe_base64_decode,
@@ -1072,7 +1073,7 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
             prod.updated_by or prod.created_by,
             action,
             _format_event_entities(prod.legal_entities.all(), allowed_ids_set),
-            f"Product '{prod.name}' ({prod.product_code}) — {state_txt}",
+            f"Product '{prod}' — {state_txt}",
         )
 
     for cat in act_categories:
@@ -2198,7 +2199,8 @@ def documents_zip_view(request):
                 Q(product=product) | Q(product__isnull=True, package_id__in=packaging_ids)
             ).distinct()
         )
-        zip_name = f"{product.product_code}_documents.zip"
+        zip_base = product.product_code or slugify(product.name) or "product"
+        zip_name = f"{zip_base}_documents.zip"
     else:
         messages.error(request, "Please select at least one document to download.")
         return redirect("documents")
@@ -2693,7 +2695,7 @@ def permissions_matrix_view(request):
 @login_required
 @require_POST
 def permissions_matrix_save_view(request, group_id):
-    """Map module permissions onto a Django Group (superuser or Global Admin with change_group)."""
+    """Map module permissions onto a Django Group and sync existing non-superuser members."""
     if not (request.user.is_superuser or request.user.has_perm("auth.change_group")):
         raise PermissionDenied
 
@@ -2703,20 +2705,23 @@ def permissions_matrix_save_view(request, group_id):
     selected_perm_ids = request.POST.getlist("permissions")
     allowed_perms = list(assignable_perms.filter(pk__in=selected_perm_ids))
 
-    if request.user.is_superuser:
-        target_group.permissions.set(allowed_perms)
-    else:
-        non_manageable = target_group.permissions.exclude(pk__in=assignable_perm_ids)
-        target_group.permissions.set(allowed_perms + list(non_manageable))
+    with transaction.atomic():
+        if request.user.is_superuser:
+            target_group.permissions.set(allowed_perms)
+        else:
+            non_manageable = target_group.permissions.exclude(pk__in=assignable_perm_ids)
+            target_group.permissions.set(allowed_perms + list(non_manageable))
 
-    if request.POST.get("sync_members") == "1":
         for member in target_group.user_set.filter(is_superuser=False):
             non_manageable_member = member.user_permissions.exclude(
                 pk__in=assignable_perm_ids
             )
             member.user_permissions.set(allowed_perms + list(non_manageable_member))
 
-    messages.success(request, f"Saved module permissions for group '{target_group.name}'.")
+    messages.success(
+        request,
+        f"Saved module permissions for group '{target_group.name}' and applied them to existing group members.",
+    )
     return _permissions_redirect(target_group.pk)
 
 
@@ -3035,7 +3040,7 @@ def product_create_view(request):
         )
         product.legal_entities.set(form.cleaned_data["legal_entities"])
         product.packaging.set(form.cleaned_data.get("packaging") or [])
-        messages.success(request, f"Created product {product.name} ({product.product_code}).")
+        messages.success(request, f"Created product {product}.")
         return redirect("product_detail", product_id=product.pk)
 
     ctx.update({"form": form, "product": None, "is_edit": False})
@@ -3092,7 +3097,7 @@ def product_edit_view(request, product_id):
 
         product.legal_entities.set(form.cleaned_data["legal_entities"])
         product.packaging.set(form.cleaned_data.get("packaging") or [])
-        messages.success(request, f"Updated product {product.name} ({product.product_code}).")
+        messages.success(request, f"Updated product {product}.")
         return redirect("product_detail", product_id=product.pk)
 
     ctx.update({"form": form, "product": product, "is_edit": True})
@@ -3113,7 +3118,7 @@ def product_toggle_active_view(request, product_id):
     product.updated_by = request.user
     product.save()
     state_label = "Published" if product.is_active else "Archived"
-    messages.success(request, f"{state_label} {product.name} ({product.product_code}).")
+    messages.success(request, f"{state_label} {product}.")
 
     next_url = request.POST.get("next", "")
     if next_url and url_has_allowed_host_and_scheme(
@@ -3133,7 +3138,7 @@ def product_delete_view(request, product_id):
         request.user, is_global, "all", active_only=False
     )
     product = get_object_or_404(scoped_products, pk=product_id)
-    label = f"{product.name} ({product.product_code})"
+    label = str(product)
     try:
         product.delete()
         messages.success(request, f"Deleted product {label}.")

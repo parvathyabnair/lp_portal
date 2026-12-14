@@ -63,8 +63,10 @@
         <div>
           <div class="flex flex-wrap items-center gap-2 text-xs">
             <span class="font-semibold text-[#0f766e]">{{ product.category.name }}</span>
+            {% if product.product_code %}
             <span aria-hidden="true" class="text-slate-300">·</span>
             <span class="font-mono text-slate-500">{{ product.product_code }}</span>
+            {% endif %}
             {% if can_manage_catalog %}
             <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold {% if product.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-amber-50 text-amber-800{% endif %}">
               {% if product.is_active %}Published{% else %}Archived{% endif %}

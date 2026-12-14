@@ -638,8 +638,14 @@ class SeedPortalAndPermissionsTests(TestCase):
             403,
         )
 
-        # Superuser can create a new group and map module permissions + sync members
+        # Superuser can create a new group and map module permissions (automatically applied to members)
         self.client.force_login(self.superuser)
+        super_view = self.client.get(reverse("permissions_matrix"))
+        self.assertNotContains(super_view, 'name="sync_members"')
+        self.assertNotContains(
+            super_view,
+            "Also apply these permissions to existing non-superuser users assigned to this group",
+        )
         create_resp = self.client.post(
             reverse("group_create"),
             {"name": "Regional Auditor", "copy_from": str(customer_grp.pk)},
@@ -658,13 +664,14 @@ class SeedPortalAndPermissionsTests(TestCase):
             is_active=True,
         )
         member.groups.add(auditor_grp)
+        member.user_permissions.set(auditor_grp.permissions.all())
 
         perm_activity = Permission.objects.get(
             content_type__app_label="portal", codename="view_activity_log"
         )
         save_resp = self.client.post(
             reverse("permissions_matrix_save", args=[auditor_grp.pk]),
-            {"permissions": [str(perm_activity.pk)], "sync_members": "1"},
+            {"permissions": [str(perm_activity.pk)]},
         )
         self.assertRedirects(
             save_resp,
@@ -705,8 +712,16 @@ class SeedPortalAndPermissionsTests(TestCase):
             403,
         )
 
-        # Global Admin can edit permissions on an existing group
+        # Global Admin can edit permissions on an existing group and syncs non-superuser members
         supplier_grp = Group.objects.get(name="Supplier")
+        supplier_member = User.objects.create_user(
+            email="supplier_member@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        supplier_member.groups.add(supplier_grp)
+        supplier_member.user_permissions.set(supplier_grp.permissions.all())
         perm_view_prod = Permission.objects.get(
             content_type__app_label="portal", codename="view_product"
         )
@@ -722,6 +737,9 @@ class SeedPortalAndPermissionsTests(TestCase):
             list(supplier_grp.permissions.values_list("codename", flat=True)),
             ["view_product"],
         )
+        supplier_member = User.objects.get(pk=supplier_member.pk)
+        self.assertTrue(supplier_member.has_perm("portal.view_product"))
+        self.assertFalse(supplier_member.has_perm("portal.add_document"))
 
 
 class MasterDataAndCatalogManagementTests(TestCase):
@@ -834,7 +852,11 @@ class MasterDataAndCatalogManagementTests(TestCase):
 
         # DM Role can create, edit, and archive product
         self.client.force_login(self.dm_user)
-        self.assertEqual(self.client.get(reverse("product_create")).status_code, 200)
+        create_page = self.client.get(reverse("product_create"))
+        self.assertEqual(create_page.status_code, 200)
+        self.assertNotContains(
+            create_page, 'Product Code <span class="text-red-600">*</span>', html=True
+        )
         create_resp = self.client.post(
             reverse("product_create"),
             {
@@ -882,6 +904,49 @@ class MasterDataAndCatalogManagementTests(TestCase):
         self.assertEqual(
             self.client.get(reverse("product_detail", args=[prod.pk])).status_code, 200
         )
+
+        # Multiple products can be created without a product_code while duplicate non-empty codes stay blocked
+        no_code_1 = self.client.post(
+            reverse("product_create"),
+            {
+                "product_code": "",
+                "name": "Coco A",
+                "category": str(cat.pk),
+                "legal_entities": [str(self.entity_ca.pk)],
+                "is_active": "on",
+            },
+        )
+        no_code_prod1 = Product.objects.get(name="Coco A")
+        self.assertRedirects(no_code_1, reverse("product_detail", args=[no_code_prod1.pk]))
+        self.assertEqual(no_code_prod1.product_code, "")
+        self.assertEqual(str(no_code_prod1), "Coco A")
+
+        no_code_2 = self.client.post(
+            reverse("product_create"),
+            {
+                "product_code": "   ",
+                "name": "Coco B",
+                "category": str(cat.pk),
+                "legal_entities": [str(self.entity_ca.pk)],
+                "is_active": "on",
+            },
+        )
+        no_code_prod2 = Product.objects.get(name="Coco B")
+        self.assertRedirects(no_code_2, reverse("product_detail", args=[no_code_prod2.pk]))
+        self.assertEqual(no_code_prod2.product_code, "")
+
+        dup_code = self.client.post(
+            reverse("product_create"),
+            {
+                "product_code": "cn-tv-001",
+                "name": "Duplicate Code Product",
+                "category": str(cat.pk),
+                "legal_entities": [str(self.entity_ca.pk)],
+            },
+        )
+        self.assertEqual(dup_code.status_code, 200)
+        self.assertContains(dup_code, "already exists")
+
         self.client.force_login(self.customer)
         self.assertEqual(
             self.client.get(reverse("product_detail", args=[prod.pk])).status_code, 404
