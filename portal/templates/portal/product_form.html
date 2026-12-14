@@ -99,6 +99,9 @@
         <p class="text-xs text-slate-500 col-span-2">No packaging variants configured yet.</p>
         {% endfor %}
       </div>
+      {% if form.packaging.errors %}
+      <p id="id_packaging_error" class="mt-1 text-xs text-red-600">{{ form.packaging.errors|join:", " }}</p>
+      {% endif %}
     </fieldset>
 
     <div>
@@ -156,4 +159,53 @@
     </div>
   </form>
 </div>
+
+{{ category_entity_map|json_script:"category-entity-map" }}
+{{ packaging_entity_map|json_script:"packaging-entity-map" }}
+
+<script>
+  (() => {
+    const catMapEl = document.getElementById("category-entity-map");
+    const pkgMapEl = document.getElementById("packaging-entity-map");
+    if (!catMapEl || !pkgMapEl) return;
+
+    const categoryEntityMap = JSON.parse(catMapEl.textContent || "{}");
+    const packagingEntityMap = JSON.parse(pkgMapEl.textContent || "{}");
+    const entityCheckboxes = Array.from(document.querySelectorAll('input[name="legal_entities"]'));
+    const categorySelect = document.querySelector('select[name="category"]');
+    const packagingCheckboxes = Array.from(document.querySelectorAll('input[name="packaging"]'));
+
+    function syncEntityConstraints() {
+      const selected = entityCheckboxes.filter((cb) => cb.checked).map((cb) => cb.value);
+
+      if (categorySelect) {
+        Array.from(categorySelect.options).forEach((opt) => {
+          if (!opt.value) return;
+          const allowed = categoryEntityMap[opt.value] || [];
+          const valid = selected.length === 0 || selected.every((id) => allowed.includes(id));
+          opt.disabled = !valid;
+          if (!valid && opt.selected) {
+            categorySelect.value = "";
+          }
+        });
+      }
+
+      packagingCheckboxes.forEach((cb) => {
+        const allowed = packagingEntityMap[cb.value] || [];
+        const valid = selected.length === 0 || selected.some((id) => allowed.includes(id));
+        cb.disabled = !valid;
+        if (!valid) cb.checked = false;
+        const label = cb.closest("label");
+        if (label) {
+          label.classList.toggle("opacity-45", !valid);
+          label.classList.toggle("cursor-not-allowed", !valid);
+          label.classList.toggle("cursor-pointer", valid);
+        }
+      });
+    }
+
+    entityCheckboxes.forEach((cb) => cb.addEventListener("change", syncEntityConstraints));
+    syncEntityConstraints();
+  })();
+</script>
 {% endblock %}

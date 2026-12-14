@@ -175,6 +175,11 @@ def _assignable_legal_entities_queryset(user):
     return user.legal_entities.order_by("name")
 
 
+def _has_multiple_legal_entities(user):
+    """Return True when the user has access to more than one LegalEntity."""
+    return _assignable_legal_entities_queryset(user).count() > 1
+
+
 def _scoped_master_queryset(model_cls, user, is_global, selected_entity_id):
     """Return entity-scoped ProductCategory or ProductPackaging queryset."""
     qs = model_cls.objects.prefetch_related("legal_entities").order_by("name")
@@ -1623,6 +1628,7 @@ def products_view(request):
             "search_query": search_query,
             "can_manage_catalog": can_manage_catalog,
             "visibility": visibility,
+            "show_legal_entities": _has_multiple_legal_entities(request.user),
         }
     )
     return render(request, "portal/products.html", ctx)
@@ -1654,26 +1660,52 @@ def product_detail_view(request, product_id):
     can_publish_docs = request.user.is_superuser or request.user.has_perm(
         "portal.publish_document"
     )
+    if not ctx["is_global"]:
+        user_entity_ids = list(request.user.legal_entities.values_list("pk", flat=True))
+        packaging_variants = (
+            product.packaging.filter(legal_entities__pk__in=user_entity_ids)
+            .distinct()
+            .order_by("name")
+        )
+    elif ctx["selected_entity_id"] != "all":
+        packaging_variants = (
+            product.packaging.filter(legal_entities__pk=ctx["selected_entity_id"])
+            .distinct()
+            .order_by("name")
+        )
+    else:
+        packaging_variants = product.packaging.all().order_by("name")
+
     linked_docs = Document.objects.none()
     if ctx["can_view_documents"]:
         scoped_docs = _scoped_documents_queryset(
             request.user, ctx["is_global"], ctx["selected_entity_id"]
         )
-        packaging_ids = list(product.packaging.values_list("pk", flat=True))
+        packaging_ids = list(packaging_variants.values_list("pk", flat=True))
         linked_docs = scoped_docs.filter(
             Q(product=product) | Q(product__isnull=True, package_id__in=packaging_ids)
         ).distinct()
         if can_publish_docs:
             linked_docs = _attach_publish_conflicts(linked_docs)
 
+    show_legal_entities = _has_multiple_legal_entities(request.user)
     ctx.update(
         {
             "product": product,
-            "packaging_variants": product.packaging.all().order_by("name"),
-            "product_entities": product.legal_entities.all().order_by("name"),
+            "packaging_variants": packaging_variants,
+            "product_entities": (
+                product.legal_entities.all().order_by("name")
+                if show_legal_entities
+                else LegalEntity.objects.none()
+            ),
+            "show_legal_entities": show_legal_entities,
             "linked_documents": linked_docs,
             "can_manage_catalog": can_manage_catalog,
             "can_see_non_published": can_see_non_published,
+            "can_view_packaging_detail": (
+                request.user.is_superuser
+                or request.user.has_perm("portal.view_productpackaging")
+            ),
         }
     )
     return render(request, "portal/product_detail.html", ctx)
@@ -1797,8 +1829,25 @@ def documents_view(request):
         request.user, ctx["is_global"], ctx["selected_entity_id"]
     )
 
+    if ctx["is_global"]:
+        available_countries = Country.objects.order_by("name")
+        if ctx["selected_entity_id"] != "all":
+            available_countries = available_countries.filter(
+                legal_entity_id=ctx["selected_entity_id"]
+            )
+        show_country = (
+            ctx["legal_entities"].count() > 1
+            or available_countries.count() > 1
+        )
+    else:
+        available_countries = request.user.countries.order_by("name")
+        show_country = (
+            request.user.legal_entities.count() > 1
+            or available_countries.count() > 1
+        )
+
     search_query = request.GET.get("q", "").strip()
-    selected_country = request.GET.get("country", "").strip()
+    selected_country = request.GET.get("country", "").strip() if show_country else ""
     selected_doc_type = request.GET.get("doc_type", "").strip()
     selected_category = request.GET.get("category", "").strip()
     selected_status = request.GET.get("status", "").strip() if can_see_non_published else ""
@@ -1833,15 +1882,6 @@ def documents_view(request):
             | Q(created_by__email__icontains=search_query)
         )
 
-    if ctx["is_global"]:
-        available_countries = Country.objects.order_by("name")
-        if ctx["selected_entity_id"] != "all":
-            available_countries = available_countries.filter(
-                legal_entity_id=ctx["selected_entity_id"]
-            )
-    else:
-        available_countries = request.user.countries.order_by("name")
-
     available_doc_types = DocumentType.objects.order_by("name")
     available_categories = ProductCategory.objects.filter(
         products__in=_scoped_products_queryset(
@@ -1863,6 +1903,7 @@ def documents_view(request):
         {
             "documents": documents_list,
             "available_countries": available_countries,
+            "show_country": show_country,
             "available_doc_types": available_doc_types,
             "available_categories": available_categories,
             "selected_country": selected_country,
@@ -2184,6 +2225,7 @@ def documents_zip_view(request):
     scoped_docs = _scoped_documents_queryset(request.user, is_global, "all")
 
     doc_ids = request.POST.getlist("doc_ids") if request.method == "POST" else []
+    packaging_id = request.POST.get("packaging_id") or request.GET.get("packaging_id")
     product_id = request.POST.get("product_id") or request.GET.get("product_id")
 
     if doc_ids:
@@ -2199,6 +2241,24 @@ def documents_zip_view(request):
             ).distinct()
         )
         zip_name = f"{product.product_code}_documents.zip"
+    elif packaging_id:
+        scoped_packaging = _scoped_master_queryset(
+            ProductPackaging, request.user, is_global, "all"
+        )
+        packaging = scoped_packaging.filter(pk=packaging_id).first()
+        if packaging is None and _can_view_products(request.user):
+            visible_products = _scoped_products_queryset(
+                request.user, is_global, "all", active_only=False
+            )
+            packaging = (
+                ProductPackaging.objects.filter(pk=packaging_id, products__in=visible_products)
+                .distinct()
+                .first()
+            )
+        if packaging is None:
+            raise Http404("Packaging variant not found.")
+        docs = list(scoped_docs.filter(package=packaging).distinct())
+        zip_name = f"{packaging.code}_documents.zip"
     else:
         messages.error(request, "Please select at least one document to download.")
         return redirect("documents")
@@ -2222,7 +2282,11 @@ def documents_zip_view(request):
 
     if added == 0:
         messages.error(request, "No downloadable PDF files were found for the selection.")
-        return redirect("product_detail", product_id=product_id) if product_id else redirect("documents")
+        if product_id:
+            return redirect("product_detail", product_id=product_id)
+        if packaging_id:
+            return redirect("product_packaging_detail", packaging_id=packaging_id)
+        return redirect("documents")
 
     buffer.seek(0)
     response = HttpResponse(buffer.getvalue(), content_type="application/zip")
@@ -2776,11 +2840,13 @@ def _build_catalog_master_context(
         )
 
     assignable_entities = _assignable_legal_entities_queryset(request.user)
+    show_legal_entities = assignable_entities.count() > 1
     ctx.update(
         {
             "catalog_tab": active_tab,
             "items_list": items_qs,
             "assignable_entities": assignable_entities,
+            "show_legal_entities": show_legal_entities,
             "master_form": form or form_cls(entity_queryset=assignable_entities),
             "open_modal": open_modal,
             "edit_action": edit_action,
@@ -2808,6 +2874,36 @@ def _handle_catalog_master_save(
         instance=instance,
         entity_queryset=assignable_entities,
     )
+    if instance is not None and form.is_valid():
+        new_entity_ids = {le.pk for le in form.cleaned_data["legal_entities"]}
+        blocking_products = []
+        for prod in instance.products.prefetch_related("legal_entities"):
+            prod_entity_ids = set(prod.legal_entities.values_list("pk", flat=True))
+            if not prod_entity_ids:
+                continue
+            if model_cls is ProductCategory:
+                if not prod_entity_ids.issubset(new_entity_ids):
+                    blocking_products.append(prod.product_code)
+            elif not (prod_entity_ids & new_entity_ids):
+                blocking_products.append(prod.product_code)
+        if blocking_products:
+            form.add_error(
+                "legal_entities",
+                f"Cannot remove legal entity access while product(s) {', '.join(sorted(blocking_products)[:5])} depend on this {label}.",
+            )
+
+        if model_cls is ProductPackaging:
+            blocking_docs = [
+                f"{doc.title} ({doc.country.code})"
+                for doc in instance.documents.filter(country__isnull=False).select_related("country")
+                if doc.country.legal_entity_id not in new_entity_ids
+            ]
+            if blocking_docs:
+                form.add_error(
+                    "legal_entities",
+                    f"Cannot remove legal entity access while document(s) {', '.join(blocking_docs[:3])} reference it.",
+                )
+
     if not form.is_valid():
         return render(
             request,
@@ -2948,6 +3044,87 @@ def product_packaging_view(request):
 
 
 @login_required
+@permission_required("portal.view_productpackaging", raise_exception=True)
+def product_packaging_detail_view(request, packaging_id):
+    """Read-only packaging detail page listing all scoped documents linked to this packaging."""
+    ctx = _shell_context(request, "products")
+
+    scoped_packaging = _scoped_master_queryset(
+        ProductPackaging, request.user, ctx["is_global"], "all"
+    )
+    packaging = scoped_packaging.filter(pk=packaging_id).first()
+    if packaging is None and _can_view_products(request.user):
+        visible_products = _scoped_products_queryset(
+            request.user,
+            ctx["is_global"],
+            "all",
+            active_only=not (
+                request.user.is_superuser
+                or request.user.has_perm("portal.change_product")
+                or request.user.has_perm("portal.add_product")
+            ),
+        )
+        packaging = (
+            ProductPackaging.objects.prefetch_related("legal_entities")
+            .filter(pk=packaging_id, products__in=visible_products)
+            .distinct()
+            .first()
+        )
+    if packaging is None:
+        raise Http404("Packaging variant not found.")
+
+    back_product = None
+    back_product_id = request.GET.get("product", "").strip()
+    if back_product_id and _can_view_products(request.user):
+        scoped_products = _scoped_products_queryset(
+            request.user, ctx["is_global"], "all", active_only=False
+        )
+        back_product = scoped_products.filter(pk=back_product_id).first()
+
+    can_see_non_published = (
+        ctx["is_global"]
+        or _can_review_documents(request.user)
+        or _is_uploader_only_document_scope(request.user, ctx["is_global"])
+    )
+
+    linked_docs = Document.objects.none()
+    if ctx["can_view_documents"]:
+        scoped_docs = _scoped_documents_queryset(
+            request.user, ctx["is_global"], ctx["selected_entity_id"]
+        )
+        linked_docs = scoped_docs.filter(package=packaging).distinct()
+
+    if ctx["is_global"]:
+        available_countries = Country.objects.order_by("name")
+        if ctx["selected_entity_id"] != "all":
+            available_countries = available_countries.filter(
+                legal_entity_id=ctx["selected_entity_id"]
+            )
+        show_country = (
+            ctx["legal_entities"].count() > 1
+            or available_countries.count() > 1
+        )
+    else:
+        available_countries = request.user.countries.order_by("name")
+        show_country = (
+            request.user.legal_entities.count() > 1
+            or available_countries.count() > 1
+        )
+
+    ctx.update(
+        {
+            "packaging": packaging,
+            "packaging_entities": packaging.legal_entities.all().order_by("name"),
+            "linked_documents": linked_docs,
+            "back_product": back_product,
+            "can_see_non_published": can_see_non_published,
+            "show_country": show_country,
+        }
+    )
+    return render(request, "portal/product_packaging_detail.html", ctx)
+
+
+@login_required
 @require_POST
 @permission_required("portal.add_productpackaging", raise_exception=True)
 def product_packaging_create_view(request):
@@ -3005,6 +3182,19 @@ def _product_form_querysets(user):
     )
 
 
+def _product_form_entity_maps(categories_qs, packaging_qs):
+    """Map category and packaging UUID strings to allowed LegalEntity UUID lists for UI filtering."""
+    category_entity_map = {
+        str(cat.pk): [str(le.pk) for le in cat.legal_entities.all()]
+        for cat in categories_qs
+    }
+    packaging_entity_map = {
+        str(pkg.pk): [str(le.pk) for le in pkg.legal_entities.all()]
+        for pkg in packaging_qs
+    }
+    return category_entity_map, packaging_entity_map
+
+
 @login_required
 @permission_required("portal.add_product", raise_exception=True)
 def product_create_view(request):
@@ -3038,7 +3228,16 @@ def product_create_view(request):
         messages.success(request, f"Created product {product.name} ({product.product_code}).")
         return redirect("product_detail", product_id=product.pk)
 
-    ctx.update({"form": form, "product": None, "is_edit": False})
+    cat_map, pkg_map = _product_form_entity_maps(categories_qs, packaging_qs)
+    ctx.update(
+        {
+            "form": form,
+            "product": None,
+            "is_edit": False,
+            "category_entity_map": cat_map,
+            "packaging_entity_map": pkg_map,
+        }
+    )
     return render(request, "portal/product_form.html", ctx)
 
 
@@ -3095,7 +3294,16 @@ def product_edit_view(request, product_id):
         messages.success(request, f"Updated product {product.name} ({product.product_code}).")
         return redirect("product_detail", product_id=product.pk)
 
-    ctx.update({"form": form, "product": product, "is_edit": True})
+    cat_map, pkg_map = _product_form_entity_maps(categories_qs, packaging_qs)
+    ctx.update(
+        {
+            "form": form,
+            "product": product,
+            "is_edit": True,
+            "category_entity_map": cat_map,
+            "packaging_entity_map": pkg_map,
+        }
+    )
     return render(request, "portal/product_form.html", ctx)
 
 
@@ -3272,9 +3480,13 @@ def _split_imap_url(raw_url):
         return "", ""
     if "://" in raw_url:
         parsed = urlsplit(raw_url)
-        clean_host = parsed.hostname or ""
-        if parsed.port:
-            clean_host = f"{clean_host}:{parsed.port}"
+        host_port = parsed.netloc.rsplit("@", 1)[-1]
+        try:
+            clean_host = parsed.hostname or ""
+            if parsed.port:
+                clean_host = f"{clean_host}:{parsed.port}"
+        except ValueError:
+            clean_host = host_port
         if parsed.path and parsed.path != "/":
             clean_host = f"{clean_host}{parsed.path}"
         return clean_host or raw_url, unquote(parsed.password or "")
@@ -3322,6 +3534,18 @@ def mail_config_view(request):
     )
 
     clean_imap_url, existing_imap_pw = _split_imap_url(in_cfg.url if in_cfg else "")
+    if request.method == "GET" and clean_imap_url:
+        try:
+            parsed_check = urlsplit(
+                clean_imap_url if "://" in clean_imap_url else f"imap+ssl://{clean_imap_url}"
+            )
+            _ = parsed_check.port
+        except ValueError as exc:
+            messages.warning(
+                request,
+                f"Saved IMAP URL '{clean_imap_url}' has an invalid port ({exc}). "
+                "Please update it to a valid host:port (e.g. imap.canna-compliance.eu:993).",
+            )
     has_smtp_pw = bool(out_cfg and out_cfg.password)
     has_imap_pw = bool(existing_imap_pw)
 

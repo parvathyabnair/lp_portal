@@ -39,6 +39,11 @@ urlpatterns = [
         views.product_packaging_delete_view,
         name="product_packaging_delete",
     ),
+    path(
+        "products/packaging/<uuid:packaging_id>/",
+        views.product_packaging_detail_view,
+        name="product_packaging_detail",
+    ),
     path("products/<uuid:product_id>/", views.product_detail_view, name="product_detail"),
     path("products/<uuid:product_id>/edit/", views.product_edit_view, name="product_edit"),
     path(

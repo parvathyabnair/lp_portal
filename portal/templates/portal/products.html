@@ -162,10 +162,12 @@
           {{ product.short_description|default:product.description|default:"No summary provided." }}
         </p>
 
-        <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-500">
+        <div class="mt-4 pt-3 border-t border-slate-100 flex items-center {% if show_legal_entities %}justify-between{% else %}justify-end{% endif %} gap-2 text-xs text-slate-500">
+          {% if show_legal_entities %}
           <span class="truncate">
             {% for le in product.legal_entities.all %}{{ le.code }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}
           </span>
+          {% endif %}
           <span class="shrink-0 tabular-nums">{{ product.packaging.count }} size{{ product.packaging.count|pluralize }}</span>
         </div>
 
