@@ -43,7 +43,7 @@
 
   <!-- Filter Bar -->
   <form method="get" action="{% url 'documents' %}"
-    class="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 {% if can_see_non_published %}lg:grid-cols-6{% else %}lg:grid-cols-5{% endif %} gap-3">
+    class="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 {% if can_see_non_published and show_country %}lg:grid-cols-6{% elif can_see_non_published or show_country %}lg:grid-cols-5{% else %}lg:grid-cols-4{% endif %} gap-3">
     {% if selected_entity_id != "all" %}
     <input type="hidden" name="entity" value="{{ selected_entity_id }}">
     {% endif %}
@@ -54,6 +54,7 @@
         class="w-full min-h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-[#0f766e]">
     </div>
 
+    {% if show_country %}
     <div>
       <label for="id_country_filter" class="sr-only">Filter by country</label>
       <select id="id_country_filter" name="country"
@@ -66,6 +67,7 @@
         {% endfor %}
       </select>
     </div>
+    {% endif %}
 
     <div>
       <label for="id_doc_type_filter" class="sr-only">Filter by document type</label>
@@ -160,7 +162,9 @@
             <th scope="col" class="py-3 px-4">Document</th>
             <th scope="col" class="py-3 px-4">Document Type</th>
             <th scope="col" class="py-3 px-4">Product / Packaging</th>
+            {% if show_country %}
             <th scope="col" class="py-3 px-4">Country</th>
+            {% endif %}
             {% if can_see_non_published %}
             <th scope="col" class="py-3 px-4">Uploaded By</th>
             <th scope="col" class="py-3 px-4">{% if perms.portal.publish_document %}Published{% else %}Status{% endif %}</th>
@@ -198,9 +202,11 @@
               {% endif %}
               {% if not doc.product and not doc.package %}General{% endif %}
             </td>
+            {% if show_country %}
             <td class="py-3 px-4 text-xs text-slate-600">
               {% if doc.country %}{{ doc.country.name }} ({{ doc.country.code }}){% else %}All entity countries{% endif %}
             </td>
+            {% endif %}
             {% if can_see_non_published %}
             <td class="py-3 px-4 text-xs text-slate-600">
               {% if doc.created_by %}{{ doc.created_by.get_full_name|default:doc.created_by.email }}{% else %}System{% endif %}

@@ -1,3 +1,5 @@
+from urllib.parse import urlsplit
+
 from django import forms
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import Group, Permission
@@ -678,6 +680,54 @@ class ProductForm(forms.Form):
     def clean_name(self):
         return self.cleaned_data["name"].strip()
 
+    def clean(self):
+        cleaned = super().clean()
+        selected_entities = cleaned.get("legal_entities")
+        category = cleaned.get("category")
+        packaging_list = cleaned.get("packaging")
+
+        if not selected_entities:
+            return cleaned
+
+        selected_entity_ids = set(selected_entities.values_list("pk", flat=True))
+        selected_names = {le.pk: le.name for le in selected_entities}
+
+        if category is not None:
+            cat_entity_ids = set(category.legal_entities.values_list("pk", flat=True))
+            missing_ids = selected_entity_ids - cat_entity_ids
+            if missing_ids:
+                missing_labels = ", ".join(
+                    sorted(selected_names[pk] for pk in missing_ids if pk in selected_names)
+                )
+                self.add_error(
+                    "category",
+                    forms.ValidationError(
+                        _(
+                            "Category '%(category)s' is not enabled for: %(entities)s."
+                        ),
+                        params={"category": category.name, "entities": missing_labels},
+                    ),
+                )
+
+        if packaging_list:
+            invalid_pkgs = [
+                pkg.name
+                for pkg in packaging_list
+                if not (set(pkg.legal_entities.values_list("pk", flat=True)) & selected_entity_ids)
+            ]
+            if invalid_pkgs:
+                self.add_error(
+                    "packaging",
+                    forms.ValidationError(
+                        _(
+                            "Packaging variant(s) %(pkgs)s do not share any Legal Entity selected for this product."
+                        ),
+                        params={"pkgs": ", ".join(invalid_pkgs)},
+                    ),
+                )
+
+        return cleaned
+
 
 class DocumentTypeForm(forms.Form):
     """Create or update a DocumentType and its 4 dynamic metadata tag booleans."""
@@ -926,6 +976,60 @@ class DocumentForm(forms.Form):
         else:
             cleaned["batch_number"] = ""
 
+        product = cleaned.get("product")
+        package = cleaned.get("package")
+        country = cleaned.get("country")
+
+        if country is not None:
+            country_le = country.legal_entity
+            if (
+                product is not None
+                and not product.legal_entities.filter(pk=country_le.pk).exists()
+            ):
+                self.add_error(
+                    "country",
+                    forms.ValidationError(
+                        _(
+                            "Country %(country)s (%(entity)s) does not match any Legal Entity assigned to product '%(product)s'."
+                        ),
+                        params={
+                            "country": country.name,
+                            "entity": country_le.name,
+                            "product": product.name,
+                        },
+                    ),
+                )
+            if (
+                package is not None
+                and not package.legal_entities.filter(pk=country_le.pk).exists()
+            ):
+                self.add_error(
+                    "country",
+                    forms.ValidationError(
+                        _(
+                            "Country %(country)s (%(entity)s) does not match any Legal Entity assigned to packaging '%(package)s'."
+                        ),
+                        params={
+                            "country": country.name,
+                            "entity": country_le.name,
+                            "package": package.name,
+                        },
+                    ),
+                )
+        elif product is not None and package is not None:
+            prod_entities = set(product.legal_entities.values_list("pk", flat=True))
+            pkg_entities = set(package.legal_entities.values_list("pk", flat=True))
+            if not (prod_entities & pkg_entities):
+                self.add_error(
+                    "package",
+                    forms.ValidationError(
+                        _(
+                            "Packaging '%(package)s' does not share any Legal Entity with product '%(product)s'."
+                        ),
+                        params={"package": package.name, "product": product.name},
+                    ),
+                )
+
         if self.instance is not None:
             if self.allow_status_edit:
                 target_status = cleaned.get("status") or self.instance.status
@@ -1119,4 +1223,46 @@ class IncomingMailConfigForm(forms.Form):
         )
         if has_imap_pw:
             self.fields["doc_fetching_password"].widget.attrs["placeholder"] = "••••••••••••"
+
+    def clean_imap_url(self):
+        value = (self.cleaned_data.get("imap_url") or "").strip()
+        if not value:
+            return value
+        if any(ch.isspace() for ch in value):
+            raise forms.ValidationError(_("IMAP URL cannot contain spaces."))
+
+        candidate = value if "://" in value else f"imap+ssl://{value}"
+        try:
+            parsed = urlsplit(candidate)
+            host = parsed.hostname
+            port = parsed.port
+        except ValueError as exc:
+            raise forms.ValidationError(
+                _(
+                    "Invalid IMAP URL or port (%(error)s). Use host or host:port, "
+                    "e.g. imap.canna-compliance.eu:993."
+                ),
+                params={"error": str(exc)},
+            ) from exc
+
+        if "@" in parsed.netloc:
+            raise forms.ValidationError(
+                _("Enter only the IMAP host and port (put credentials in the fields below).")
+            )
+
+        host_port = parsed.netloc.rsplit("@", 1)[-1]
+        if not host or (
+            ":" in host_port
+            and not host_port.endswith("]")
+            and not host_port.rsplit(":", 1)[1]
+        ):
+            raise forms.ValidationError(
+                _(
+                    "Enter a valid IMAP hostname and optional numeric port "
+                    "(e.g. imap.canna-compliance.eu:993)."
+                )
+            )
+        if port is not None and not (1 <= port <= 65535):
+            raise forms.ValidationError(_("IMAP port must be between 1 and 65535."))
+        return value
 

@@ -31,13 +31,22 @@ def _parse_imap_config(cfg):
     raw_url = (cfg.url or "").strip()
     if "://" in raw_url:
         parsed = urlsplit(raw_url)
-        host = parsed.hostname
-        port = parsed.port or 993
+        try:
+            host = parsed.hostname
+            port = parsed.port or 993
+        except ValueError as exc:
+            raise CommandError(
+                f"Invalid IMAP URL port in IncomingMailConfig ({cfg.name}): {exc}"
+            ) from exc
         username = unquote(parsed.username or cfg.username or "")
         password = unquote(parsed.password or "")
     else:
         host, _, port_str = raw_url.partition(":")
-        port = int(port_str) if port_str.isdigit() else 993
+        if port_str and not port_str.isdigit():
+            raise CommandError(
+                f"Invalid IMAP URL port '{port_str}' in IncomingMailConfig ({cfg.name})."
+            )
+        port = int(port_str) if port_str else 993
         username = (cfg.username or "").strip()
         password = ""
     return host, port, username, password

@@ -49,8 +49,10 @@
           {% if product.image %}
           <img src="{{ product.image.url }}" alt="{{ product.name }}" class="w-full h-full object-cover">
           {% else %}
-          <div class="w-full h-full flex items-center justify-center bg-gradient-to-br from-teal-50 to-slate-100 text-[#0f766e]">
-            <svg class="w-16 h-16 opacity-60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <div
+            class="w-full h-full flex items-center justify-center bg-gradient-to-br from-teal-50 to-slate-100 text-[#0f766e]">
+            <svg class="w-16 h-16 opacity-60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+              aria-hidden="true">
               <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
               <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
             </svg>
@@ -68,15 +70,18 @@
             <span class="font-mono text-slate-500">{{ product.product_code }}</span>
             {% endif %}
             {% if can_manage_catalog %}
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold {% if product.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-amber-50 text-amber-800{% endif %}">
+            <span
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold {% if product.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-amber-50 text-amber-800{% endif %}">
               {% if product.is_active %}Published{% else %}Archived{% endif %}
             </span>
             {% endif %}
           </div>
+          {% if show_legal_entities %}
           <div class="mt-1 text-xs text-slate-500">
             Legal Entities:
             {% for le in product_entities %}{{ le.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}
           </div>
+          {% endif %}
           <h1 class="mt-2 text-2xl font-bold text-slate-900 tracking-tight">{{ product.name }}</h1>
         </div>
 
@@ -89,7 +94,8 @@
         {% if product.usage_instructions %}
         <div class="rounded-lg border border-slate-200 bg-slate-50 p-4">
           <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-500">Usage Instructions</h2>
-          <p class="mt-1.5 text-sm text-slate-800 leading-relaxed whitespace-pre-line">{{ product.usage_instructions }}</p>
+          <p class="mt-1.5 text-sm text-slate-800 leading-relaxed whitespace-pre-line">{{ product.usage_instructions }}
+          </p>
         </div>
         {% endif %}
 
@@ -97,10 +103,19 @@
           <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-500">Assigned Packaging Variants</h2>
           <div class="mt-2 flex flex-wrap gap-2">
             {% for pkg in packaging_variants %}
-            <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800">
+            {% if can_view_packaging_detail %}
+            <a href="{% url 'product_packaging_detail' pkg.pk %}?product={{ product.pk }}"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-[#0f766e] hover:bg-teal-50/50 text-xs font-semibold text-slate-800 transition-colors">
+              <span>{{ pkg.name }}</span>
+              <span class="font-mono text-slate-400">({{ pkg.code }})</span>
+            </a>
+            {% else %}
+            <span
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800">
               <span>{{ pkg.name }}</span>
               <span class="font-mono text-slate-400">({{ pkg.code }})</span>
             </span>
+            {% endif %}
             {% empty %}
             <span class="text-xs text-slate-500">No packaging variants assigned.</span>
             {% endfor %}
@@ -119,7 +134,8 @@
           {% if can_see_non_published %}
           Includes mapped SDS, TDS/PDS, Registration Certificates, and packaging-matched DoCs in your scope.
           {% else %}
-          Includes published product-mapped SDS, TDS/PDS, Registration Certificates, and packaging-matched DoCs for your assigned countries.
+          Includes published product-mapped SDS, TDS/PDS, Registration Certificates, and packaging-matched DoCs for your
+          assigned countries.
           {% endif %}
         </p>
       </div>
@@ -189,8 +205,7 @@
             <td class="py-3 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
               <a href="{% url 'document_preview' doc.pk %}" target="_blank" rel="noopener"
                 class="text-[#0f766e] hover:underline">Preview Inline</a>
-              <a href="{% url 'document_download' doc.pk %}"
-                class="text-slate-700 hover:underline">Download PDF</a>
+              <a href="{% url 'document_download' doc.pk %}" class="text-slate-700 hover:underline">Download PDF</a>
               {% if perms.portal.change_document %}
               <a href="{% url 'document_edit' doc.pk %}"
                 class="text-slate-700 hover:text-slate-950 hover:underline">Edit</a>
