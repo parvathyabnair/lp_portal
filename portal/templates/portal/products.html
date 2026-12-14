@@ -155,7 +155,9 @@
               {{ product.name }}
             </a>
           </h2>
+          {% if product.product_code %}
           <span class="text-[11px] font-mono text-slate-500 shrink-0 mt-0.5">{{ product.product_code }}</span>
+          {% endif %}
         </div>
 
         <p class="mt-2 text-xs text-slate-600 line-clamp-3 flex-1">

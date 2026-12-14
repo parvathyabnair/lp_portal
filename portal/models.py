@@ -287,7 +287,7 @@ class Product(AuditModel):
         blank=True,
         related_name="products",
     )
-    product_code = models.CharField(max_length=50, unique=True, db_index=True)
+    product_code = models.CharField(max_length=50, blank=True, default="", db_index=True)
     name = models.CharField(max_length=255)
     short_description = models.CharField(max_length=300, blank=True)
     description = models.TextField(blank=True)
@@ -298,9 +298,16 @@ class Product(AuditModel):
     class Meta:
         db_table = "products"
         ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["product_code"],
+                condition=~models.Q(product_code=""),
+                name="uniq_non_empty_product_code",
+            )
+        ]
 
     def __str__(self):
-        return f"{self.name} ({self.product_code})"
+        return f"{self.name} ({self.product_code})" if self.product_code else self.name
 
 
 class Document(AuditModel):

@@ -1,0 +1,141 @@
+<script>
+  (function () {
+    const editForm = document.getElementById("edit-master-form");
+    const editCodeInput = document.getElementById("id_edit_code");
+    const editNameInput = document.getElementById("id_edit_name");
+    const editConfirmBox = document.getElementById("edit-linked-confirm-box");
+    const editWarningText = document.getElementById("edit-linked-warning-text");
+    const editConfirmCb = document.getElementById("id_edit_confirm_linked");
+    const editConfirmErr = document.getElementById("edit-linked-confirm-error");
+    const editSubmitBtn = document.getElementById("edit-master-submit-btn");
+    const defaultSubmitLabel = editSubmitBtn ? editSubmitBtn.dataset.defaultLabel || editSubmitBtn.textContent.trim() : "";
+
+    function syncLinkedEditConfirmation() {
+      if (!editForm || !editConfirmBox || !editCodeInput || !editNameInput) return false;
+      const linkedWarning = editForm.dataset.linkedWarning || "";
+      if (!linkedWarning) {
+        editConfirmBox.classList.add("hidden");
+        if (editConfirmErr) editConfirmErr.classList.add("hidden");
+        if (editConfirmCb) editConfirmCb.checked = false;
+        if (editSubmitBtn && defaultSubmitLabel) editSubmitBtn.textContent = defaultSubmitLabel;
+        return false;
+      }
+
+      const origCode = (editForm.dataset.origCode || "").trim().toUpperCase();
+      const origName = (editForm.dataset.origName || "").trim();
+      const curCode = editCodeInput.value.trim().toUpperCase();
+      const curName = editNameInput.value.trim();
+
+      const usedEntities = new Set(
+        (editForm.dataset.usedEntities || "").split(",").filter(Boolean)
+      );
+      let removedUsedEntity = false;
+      document.querySelectorAll("#edit-master-entities input[type='checkbox']").forEach((cb) => {
+        if (usedEntities.has(cb.value) && !cb.checked) {
+          removedUsedEntity = true;
+        }
+      });
+
+      const needsConfirm = (curCode !== origCode) || (curName !== origName) || removedUsedEntity;
+      if (needsConfirm) {
+        if (editWarningText && (!editWarningText.textContent.trim() || editWarningText.dataset.fromServer !== "1")) {
+          editWarningText.textContent = linkedWarning;
+        }
+        editConfirmBox.classList.remove("hidden");
+        if (editSubmitBtn) editSubmitBtn.textContent = "Confirm & Update";
+        return true;
+      }
+
+      editConfirmBox.classList.add("hidden");
+      if (editConfirmErr) editConfirmErr.classList.add("hidden");
+      if (editConfirmCb) editConfirmCb.checked = false;
+      if (editSubmitBtn && defaultSubmitLabel) editSubmitBtn.textContent = defaultSubmitLabel;
+      return false;
+    }
+
+    document.querySelectorAll("[data-open-dialog]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById(btn.getAttribute("data-open-dialog"))?.showModal();
+      });
+    });
+
+    document.querySelectorAll("[data-close-dialog]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById(btn.getAttribute("data-close-dialog"))?.close();
+      });
+    });
+
+    document.querySelectorAll("[data-edit-master]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!editForm) return;
+        editForm.action = btn.getAttribute("data-action");
+        const codeVal = btn.getAttribute("data-code") || "";
+        const nameVal = btn.getAttribute("data-name") || "";
+        editCodeInput.value = codeVal;
+        editNameInput.value = nameVal;
+        document.getElementById("id_edit_description").value = btn.getAttribute("data-description") || "";
+
+        editForm.dataset.origCode = codeVal.trim().toUpperCase();
+        editForm.dataset.origName = nameVal.trim();
+        editForm.dataset.linkedWarning = btn.getAttribute("data-linked-warning") || "";
+        editForm.dataset.usedEntities = btn.getAttribute("data-used-entities") || "";
+        if (editWarningText) {
+          editWarningText.dataset.fromServer = "0";
+          editWarningText.textContent = editForm.dataset.linkedWarning;
+        }
+        if (editConfirmCb) editConfirmCb.checked = false;
+        if (editConfirmErr) editConfirmErr.classList.add("hidden");
+
+        const selected = new Set((btn.getAttribute("data-entities") || "").split(",").filter(Boolean));
+        document.querySelectorAll("#edit-master-entities input[type='checkbox']").forEach((cb) => {
+          cb.checked = selected.has(cb.value);
+        });
+        syncLinkedEditConfirmation();
+        document.getElementById("edit-master-dialog")?.showModal();
+      });
+    });
+
+    if (editCodeInput) editCodeInput.addEventListener("input", syncLinkedEditConfirmation);
+    if (editNameInput) editNameInput.addEventListener("input", syncLinkedEditConfirmation);
+    document.querySelectorAll("#edit-master-entities input[type='checkbox']").forEach((cb) => {
+      cb.addEventListener("change", syncLinkedEditConfirmation);
+    });
+    if (editConfirmCb) {
+      editConfirmCb.addEventListener("change", () => {
+        if (editConfirmCb.checked && editConfirmErr) {
+          editConfirmErr.classList.add("hidden");
+        }
+      });
+    }
+
+    if (editForm) {
+      editForm.addEventListener("submit", (event) => {
+        const needsConfirm = syncLinkedEditConfirmation();
+        if (needsConfirm && editConfirmCb && !editConfirmCb.checked) {
+          event.preventDefault();
+          if (editConfirmErr) editConfirmErr.classList.remove("hidden");
+          editConfirmCb.focus();
+        }
+      });
+    }
+
+    document.querySelectorAll("[data-delete-master]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const form = document.getElementById("delete-master-form");
+        form.action = btn.getAttribute("data-action");
+        document.getElementById("delete-master-label").textContent = btn.getAttribute("data-label") || "";
+        document.getElementById("delete-master-dialog")?.showModal();
+      });
+    });
+
+    const reopenModal = "{{ open_modal }}";
+    if (reopenModal === "create") document.getElementById("create-master-dialog")?.showModal();
+    if (reopenModal === "edit") {
+      if (editWarningText && editWarningText.textContent.trim()) {
+        editWarningText.dataset.fromServer = "1";
+      }
+      syncLinkedEditConfirmation();
+      document.getElementById("edit-master-dialog")?.showModal();
+    }
+  })();
+</script>

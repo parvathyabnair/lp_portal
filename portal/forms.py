@@ -589,7 +589,7 @@ class ProductForm(forms.Form):
     product_code = forms.CharField(
         label=_("Product Code"),
         max_length=50,
-        required=True,
+        required=False,
         widget=forms.TextInput(attrs={"placeholder": "e.g., CN-TV-001"}),
     )
     name = forms.CharField(
@@ -666,10 +666,13 @@ class ProductForm(forms.Form):
         )
 
     def clean_product_code(self):
+        raw_code = (self.cleaned_data.get("product_code") or "").strip()
+        if not raw_code:
+            return ""
         return _validate_unique_upper_code(
             Product,
             "product_code",
-            self.cleaned_data["product_code"],
+            raw_code,
             self.instance,
             _("Product"),
         )
