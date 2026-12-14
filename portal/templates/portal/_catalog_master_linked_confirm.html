@@ -1,0 +1,16 @@
+<div id="edit-linked-confirm-box" role="alert"
+  class="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2 {% if open_modal != 'edit' or not confirm_linked_warning %}hidden{% endif %}">
+  <p class="text-xs font-semibold text-amber-950">Confirmation Required for Linked Item</p>
+  <p id="edit-linked-warning-text" class="text-xs text-amber-900">
+    {{ confirm_linked_warning|default:"" }}
+  </p>
+  <label for="id_edit_confirm_linked" class="inline-flex items-start gap-2 text-xs font-semibold text-amber-950 cursor-pointer">
+    <input id="id_edit_confirm_linked" type="checkbox" name="confirm_linked_edit" value="1"
+      class="mt-0.5 h-4 w-4 rounded border-amber-400">
+    <span>I confirm updating this linked record across all associated items.</span>
+  </label>
+  <p id="edit-linked-confirm-error"
+    class="text-xs font-medium text-red-700 {% if open_modal != 'edit' or not confirm_linked_warning %}hidden{% endif %}">
+    Tick the confirmation checkbox above to apply these changes.
+  </p>
+</div>

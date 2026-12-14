@@ -96,6 +96,8 @@
                 data-name="{{ item.name }}"
                 data-description="{{ item.description }}"
                 data-entities="{% for le in item.legal_entities.all %}{{ le.pk }}{% if not forloop.last %},{% endif %}{% endfor %}"
+                data-linked-warning="{{ item.linked_warning }}"
+                data-used-entities="{{ item.used_entity_ids_csv }}"
                 class="text-slate-700 hover:text-slate-950 hover:underline cursor-pointer">
                 Edit
               </button>
@@ -199,7 +201,12 @@
 <!-- Edit Category Dialog -->
 {% if perms.portal.change_productcategory %}
 <dialog id="edit-master-dialog" class="m-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
-  <form id="edit-master-form" method="post" action="{{ edit_action }}" class="p-6 space-y-4">
+  <form id="edit-master-form" method="post" action="{{ edit_action }}"
+    data-orig-code="{% if open_modal == 'edit' and edit_target %}{{ edit_target.code }}{% endif %}"
+    data-orig-name="{% if open_modal == 'edit' and edit_target %}{{ edit_target.name }}{% endif %}"
+    data-linked-warning="{% if open_modal == 'edit' %}{{ confirm_linked_warning|default:edit_target_linked_warning }}{% endif %}"
+    data-used-entities="{% if open_modal == 'edit' %}{{ edit_target_used_entities }}{% endif %}"
+    class="p-6 space-y-4">
     {% csrf_token %}
     <input type="hidden" name="entity" value="{{ selected_entity_id }}">
     <div class="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -245,7 +252,9 @@
       <div id="edit-master-entities" class="p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-40 overflow-y-auto space-y-2">
         {% for le in assignable_entities %}
         <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-          <input type="checkbox" name="legal_entities" value="{{ le.pk }}" class="h-4 w-4 rounded border-slate-300">
+          <input type="checkbox" name="legal_entities" value="{{ le.pk }}"
+            {% if open_modal == 'edit' and master_form.legal_entities.value and le.pk|stringformat:"s" in master_form.legal_entities.value %}checked{% endif %}
+            class="h-4 w-4 rounded border-slate-300">
           <span>{{ le.name }} ({{ le.code }})</span>
         </label>
         {% endfor %}
@@ -255,12 +264,14 @@
       {% endif %}
     </fieldset>
 
+    {% include "portal/_catalog_master_linked_confirm.html" %}
+
     <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
       <button type="button" data-close-dialog="edit-master-dialog"
         class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
         Cancel
       </button>
-      <button type="submit"
+      <button id="edit-master-submit-btn" type="submit" data-default-label="Update Category"
         class="px-4 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg cursor-pointer">
         Update Category
       </button>
@@ -297,45 +308,5 @@
 </dialog>
 {% endif %}
 
-<script>
-  document.querySelectorAll("[data-open-dialog]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.getElementById(btn.getAttribute("data-open-dialog"))?.showModal();
-    });
-  });
-
-  document.querySelectorAll("[data-close-dialog]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.getElementById(btn.getAttribute("data-close-dialog"))?.close();
-    });
-  });
-
-  document.querySelectorAll("[data-edit-master]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const form = document.getElementById("edit-master-form");
-      form.action = btn.getAttribute("data-action");
-      document.getElementById("id_edit_code").value = btn.getAttribute("data-code") || "";
-      document.getElementById("id_edit_name").value = btn.getAttribute("data-name") || "";
-      document.getElementById("id_edit_description").value = btn.getAttribute("data-description") || "";
-      const selected = new Set((btn.getAttribute("data-entities") || "").split(",").filter(Boolean));
-      document.querySelectorAll("#edit-master-entities input[type='checkbox']").forEach((cb) => {
-        cb.checked = selected.has(cb.value);
-      });
-      document.getElementById("edit-master-dialog")?.showModal();
-    });
-  });
-
-  document.querySelectorAll("[data-delete-master]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const form = document.getElementById("delete-master-form");
-      form.action = btn.getAttribute("data-action");
-      document.getElementById("delete-master-label").textContent = btn.getAttribute("data-label") || "";
-      document.getElementById("delete-master-dialog")?.showModal();
-    });
-  });
-
-  const reopenModal = "{{ open_modal }}";
-  if (reopenModal === "create") document.getElementById("create-master-dialog")?.showModal();
-  if (reopenModal === "edit") document.getElementById("edit-master-dialog")?.showModal();
-</script>
+{% include "portal/_catalog_master_script.html" %}
 {% endblock %}

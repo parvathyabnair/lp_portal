@@ -290,13 +290,40 @@ class CustomerPortalViewsTests(TestCase):
         self.customer.user_permissions.add(*customer_perms)
         self.client.force_login(self.customer)
 
-    def test_customer_dashboard_shows_overview_and_counts(self):
-        response = self.client.get(reverse("dashboard"))
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Products Catalog")
-        self.assertContains(response, "Terra Vega SDS Canada")
-        self.assertNotContains(response, "Germany SDS")
-        self.assertNotContains(response, "Pending LP Approvals")
+    def test_customer_dashboard_redirects_and_hides_dashboard_menu(self):
+        # LP customer visiting /dashboard/ or / is redirected to Products and never sees Dashboard nav
+        dash_resp = self.client.get(reverse("dashboard"))
+        self.assertRedirects(dash_resp, reverse("products"))
+        home_resp = self.client.get(reverse("home"))
+        self.assertRedirects(home_resp, reverse("products"))
+
+        products_resp = self.client.get(reverse("products"))
+        self.assertEqual(products_resp.status_code, 200)
+        self.assertNotContains(products_resp, f'href="{reverse("dashboard")}"')
+        self.assertNotContains(products_resp, ">Dashboard<")
+
+        # LP customer POST /login/ redirects directly to Products
+        self.client.logout()
+        login_resp = self.client.post(
+            reverse("login"),
+            {"email": "lp_ca@northstar.ca", "password": "Password123!"},
+        )
+        self.assertRedirects(login_resp, reverse("products"))
+
+        # Supplier still sees Dashboard menu and lands on Dashboard
+        supplier = User.objects.create_user(
+            email="sup_dash@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        supplier.user_permissions.add(
+            Permission.objects.get(content_type__app_label="portal", codename="add_document")
+        )
+        self.client.force_login(supplier)
+        sup_dash = self.client.get(reverse("dashboard"))
+        self.assertEqual(sup_dash.status_code, 200)
+        self.assertContains(sup_dash, f'href="{reverse("dashboard")}"')
 
     def test_products_catalog_and_detail_scoped_to_customer_entity(self):
         resp = self.client.get(reverse("products"))
@@ -638,8 +665,14 @@ class SeedPortalAndPermissionsTests(TestCase):
             403,
         )
 
-        # Superuser can create a new group and map module permissions + sync members
+        # Superuser can create a new group and map module permissions (automatically applied to members)
         self.client.force_login(self.superuser)
+        super_view = self.client.get(reverse("permissions_matrix"))
+        self.assertNotContains(super_view, 'name="sync_members"')
+        self.assertNotContains(
+            super_view,
+            "Also apply these permissions to existing non-superuser users assigned to this group",
+        )
         create_resp = self.client.post(
             reverse("group_create"),
             {"name": "Regional Auditor", "copy_from": str(customer_grp.pk)},
@@ -658,13 +691,14 @@ class SeedPortalAndPermissionsTests(TestCase):
             is_active=True,
         )
         member.groups.add(auditor_grp)
+        member.user_permissions.set(auditor_grp.permissions.all())
 
         perm_activity = Permission.objects.get(
             content_type__app_label="portal", codename="view_activity_log"
         )
         save_resp = self.client.post(
             reverse("permissions_matrix_save", args=[auditor_grp.pk]),
-            {"permissions": [str(perm_activity.pk)], "sync_members": "1"},
+            {"permissions": [str(perm_activity.pk)]},
         )
         self.assertRedirects(
             save_resp,
@@ -705,8 +739,16 @@ class SeedPortalAndPermissionsTests(TestCase):
             403,
         )
 
-        # Global Admin can edit permissions on an existing group
+        # Global Admin can edit permissions on an existing group and syncs non-superuser members
         supplier_grp = Group.objects.get(name="Supplier")
+        supplier_member = User.objects.create_user(
+            email="supplier_member@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        supplier_member.groups.add(supplier_grp)
+        supplier_member.user_permissions.set(supplier_grp.permissions.all())
         perm_view_prod = Permission.objects.get(
             content_type__app_label="portal", codename="view_product"
         )
@@ -722,6 +764,9 @@ class SeedPortalAndPermissionsTests(TestCase):
             list(supplier_grp.permissions.values_list("codename", flat=True)),
             ["view_product"],
         )
+        supplier_member = User.objects.get(pk=supplier_member.pk)
+        self.assertTrue(supplier_member.has_perm("portal.view_product"))
+        self.assertFalse(supplier_member.has_perm("portal.add_document"))
 
 
 class MasterDataAndCatalogManagementTests(TestCase):
@@ -822,6 +867,146 @@ class MasterDataAndCatalogManagementTests(TestCase):
             self.client.post(reverse("product_packaging_create"), {}).status_code, 403
         )
 
+    def test_editing_linked_packaging_or_category_requires_confirmation_on_key_changes(self):
+        cat = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
+        cat.legal_entities.add(self.entity_ca)
+        pkg = ProductPackaging.objects.create(code="1L", name="1 L Bottle")
+        pkg.legal_entities.add(self.entity_ca)
+
+        prod = Product.objects.create(
+            product_code="CN-TV-100",
+            name="Terra Vega",
+            category=cat,
+            is_active=True,
+        )
+        prod.legal_entities.add(self.entity_ca)
+        prod.packaging.add(pkg)
+
+        doc_type_doc = DocumentType.objects.get(code="DOC")
+        Document.objects.create(
+            package=pkg,
+            country=self.country_ca,
+            doc_type=doc_type_doc,
+            title="1L Bottle DoC",
+            file="documents/doc_1l.pdf",
+            status=Document.Status.PUBLISHED,
+        )
+
+        self.client.force_login(self.dm_user)
+
+        # Extra entity on linked product that isn't assigned to the variant shouldn't trigger false warnings
+        prod.legal_entities.add(self.entity_de)
+        pkg_get_after = self.client.get(reverse("product_packaging"))
+        self.assertContains(
+            pkg_get_after,
+            f'data-used-entities="{self.entity_ca.pk}"',
+        )
+
+        # GET packaging page carries linked warning data attributes for Edit dialog
+        pkg_get = self.client.get(reverse("product_packaging"))
+        self.assertEqual(pkg_get.status_code, 200)
+        self.assertContains(pkg_get, "Terra Vega")
+        self.assertContains(pkg_get, "1 document(s)")
+
+        # Description-only edit on linked variant saves directly without confirmation
+        desc_resp = self.client.post(
+            reverse("product_packaging_edit", args=[pkg.pk]),
+            {
+                "code": "1L",
+                "name": "1 L Bottle",
+                "description": "Updated description only",
+                "legal_entities": [str(self.entity_ca.pk)],
+            },
+        )
+        self.assertRedirects(desc_resp, reverse("product_packaging"))
+        pkg.refresh_from_db()
+        self.assertEqual(pkg.description, "Updated description only")
+
+        # Changing code or name on linked variant without confirm_linked_edit prompts confirmation
+        warn_resp = self.client.post(
+            reverse("product_packaging_edit", args=[pkg.pk]),
+            {
+                "code": "1000ML",
+                "name": "1000 mL Bottle",
+                "description": "Updated description only",
+                "legal_entities": [str(self.entity_ca.pk)],
+            },
+        )
+        self.assertEqual(warn_resp.status_code, 200)
+        self.assertContains(warn_resp, 'id="edit-linked-confirm-box"')
+        self.assertContains(warn_resp, "Terra Vega")
+        self.assertContains(warn_resp, "1 document(s)")
+        self.assertContains(warn_resp, "requires confirmation")
+        pkg.refresh_from_db()
+        self.assertEqual(pkg.code, "1L")
+        self.assertEqual(pkg.name, "1 L Bottle")
+
+        # Submitting with confirm_linked_edit=1 applies the change
+        confirm_resp = self.client.post(
+            reverse("product_packaging_edit", args=[pkg.pk]),
+            {
+                "code": "1000ML",
+                "name": "1000 mL Bottle",
+                "description": "Updated description only",
+                "legal_entities": [str(self.entity_ca.pk)],
+                "confirm_linked_edit": "1",
+            },
+        )
+        self.assertRedirects(confirm_resp, reverse("product_packaging"))
+        pkg.refresh_from_db()
+        self.assertEqual(pkg.code, "1000ML")
+        self.assertEqual(pkg.name, "1000 mL Bottle")
+
+        # Changing name on linked Category also requires confirmation before saving
+        cat_warn = self.client.post(
+            reverse("product_category_edit", args=[cat.pk]),
+            {
+                "code": "BASE",
+                "name": "Base Formulations",
+                "description": "",
+                "legal_entities": [str(self.entity_ca.pk)],
+            },
+        )
+        self.assertEqual(cat_warn.status_code, 200)
+        self.assertContains(cat_warn, "Terra Vega")
+        cat.refresh_from_db()
+        self.assertEqual(cat.name, "Base Nutrients")
+
+        cat_ok = self.client.post(
+            reverse("product_category_edit", args=[cat.pk]),
+            {
+                "code": "BASE",
+                "name": "Base Formulations",
+                "description": "",
+                "legal_entities": [str(self.entity_ca.pk)],
+                "confirm_linked_edit": "1",
+            },
+        )
+        self.assertRedirects(cat_ok, reverse("product_categories"))
+        cat.refresh_from_db()
+        self.assertEqual(cat.name, "Base Formulations")
+
+        # Removing an active legal entity from a linked variant also triggers confirmation
+        pkg.legal_entities.add(self.entity_de)
+        admin_user = User.objects.create_superuser(
+            email="super_pkg@canna.com",
+            password="Password123!",
+        )
+        self.client.force_login(admin_user)
+        entity_warn = self.client.post(
+            reverse("product_packaging_edit", args=[pkg.pk]),
+            {
+                "code": "1000ML",
+                "name": "1000 mL Bottle",
+                "description": "Updated description only",
+                "legal_entities": [str(self.entity_de.pk)],
+            },
+        )
+        self.assertEqual(entity_warn.status_code, 200)
+        self.assertContains(entity_warn, "CANNA-CA")
+        self.assertContains(entity_warn, "requires confirmation")
+        self.assertEqual(set(pkg.legal_entities.values_list("code", flat=True)), {"CANNA-CA", "CANNA-DE"})
+
     def test_products_crud_permissions_and_archive_visibility(self):
         cat = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
         cat.legal_entities.add(self.entity_ca)
@@ -834,7 +1019,11 @@ class MasterDataAndCatalogManagementTests(TestCase):
 
         # DM Role can create, edit, and archive product
         self.client.force_login(self.dm_user)
-        self.assertEqual(self.client.get(reverse("product_create")).status_code, 200)
+        create_page = self.client.get(reverse("product_create"))
+        self.assertEqual(create_page.status_code, 200)
+        self.assertNotContains(
+            create_page, 'Product Code <span class="text-red-600">*</span>', html=True
+        )
         create_resp = self.client.post(
             reverse("product_create"),
             {
@@ -882,6 +1071,49 @@ class MasterDataAndCatalogManagementTests(TestCase):
         self.assertEqual(
             self.client.get(reverse("product_detail", args=[prod.pk])).status_code, 200
         )
+
+        # Multiple products can be created without a product_code while duplicate non-empty codes stay blocked
+        no_code_1 = self.client.post(
+            reverse("product_create"),
+            {
+                "product_code": "",
+                "name": "Coco A",
+                "category": str(cat.pk),
+                "legal_entities": [str(self.entity_ca.pk)],
+                "is_active": "on",
+            },
+        )
+        no_code_prod1 = Product.objects.get(name="Coco A")
+        self.assertRedirects(no_code_1, reverse("product_detail", args=[no_code_prod1.pk]))
+        self.assertEqual(no_code_prod1.product_code, "")
+        self.assertEqual(str(no_code_prod1), "Coco A")
+
+        no_code_2 = self.client.post(
+            reverse("product_create"),
+            {
+                "product_code": "   ",
+                "name": "Coco B",
+                "category": str(cat.pk),
+                "legal_entities": [str(self.entity_ca.pk)],
+                "is_active": "on",
+            },
+        )
+        no_code_prod2 = Product.objects.get(name="Coco B")
+        self.assertRedirects(no_code_2, reverse("product_detail", args=[no_code_prod2.pk]))
+        self.assertEqual(no_code_prod2.product_code, "")
+
+        dup_code = self.client.post(
+            reverse("product_create"),
+            {
+                "product_code": "cn-tv-001",
+                "name": "Duplicate Code Product",
+                "category": str(cat.pk),
+                "legal_entities": [str(self.entity_ca.pk)],
+            },
+        )
+        self.assertEqual(dup_code.status_code, 200)
+        self.assertContains(dup_code, "already exists")
+
         self.client.force_login(self.customer)
         self.assertEqual(
             self.client.get(reverse("product_detail", args=[prod.pk])).status_code, 404

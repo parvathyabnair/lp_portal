@@ -339,7 +339,7 @@ def process_queue_item(queue_item: BatchUploadQueue) -> Batch:
             queue_item.matched_batch = existing_batch
             raise QccValidationError(
                 f"Duplicate batch number '{batch_number}': already exists for product "
-                f"'{existing_batch.product.name}' ({existing_batch.product.product_code})."
+                f"'{existing_batch.product}'."
             )
 
         with transaction.atomic():

@@ -25,6 +25,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.encoding import force_bytes, force_str
+from django.utils.text import slugify
 from django.utils.http import (
     url_has_allowed_host_and_scheme,
     urlsafe_base64_decode,
@@ -76,6 +77,37 @@ _DEFAULT_CUSTOMER_PERM_CODENAMES = (
     "view_productcategory",
     "view_productpackaging",
 )
+_CUSTOMER_READONLY_PERMS = frozenset(_DEFAULT_CUSTOMER_PERM_CODENAMES)
+
+
+def _can_view_dashboard(user):
+    """
+    Return False for LP customers who only hold read-only catalog permissions
+    (no operational, supplier, or admin permissions).
+    """
+    if user.is_superuser or user.is_staff:
+        return True
+    if user.has_perm("auth.view_group") or user.has_perm("auth.change_group"):
+        return True
+    portal_codes = set(
+        user.user_permissions.filter(content_type__app_label="portal").values_list(
+            "codename", flat=True
+        )
+    )
+    return bool(portal_codes - _CUSTOMER_READONLY_PERMS)
+
+
+def _default_landing_url_name(user):
+    """Return default home route name for the signed-in user."""
+    if _can_view_dashboard(user):
+        return "dashboard"
+    if _can_view_products(user):
+        return "products"
+    if _can_view_documents(user):
+        return "documents"
+    if _can_view_batches(user):
+        return "batches"
+    return "profile"
 
 
 def _is_global_scope(user):
@@ -450,6 +482,7 @@ def _shell_context(request, active_section):
         "selected_entity_id": selected_entity_id,
         "user_countries": user.countries.all(),
         "user_entities": user.legal_entities.all(),
+        "can_view_dashboard": _can_view_dashboard(user),
         "can_view_products": _can_view_products(user),
         "can_view_documents": _can_view_documents(user),
         "can_view_batches": _can_view_batches(user),
@@ -624,18 +657,19 @@ def _users_redirect(status_tab="pending_approval", entity="all"):
 def login_view(request):
     """Render and process email/password login."""
     if request.user.is_authenticated:
-        return redirect(settings.LOGIN_REDIRECT_URL)
+        return redirect(_default_landing_url_name(request.user))
 
     next_url = request.POST.get("next") or request.GET.get("next") or ""
     form = LoginForm(request, data=request.POST or None)
 
     if request.method == "POST" and form.is_valid():
-        auth_login(request, form.get_user())
+        user = form.get_user()
+        auth_login(request, user)
         if next_url and url_has_allowed_host_and_scheme(
             next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
         ):
             return redirect(next_url)
-        return redirect(settings.LOGIN_REDIRECT_URL)
+        return redirect(_default_landing_url_name(user))
 
     return render(
         request,
@@ -665,7 +699,7 @@ def _resolve_invited_user(uidb64, token):
 def _render_customer_registration(request, invited_user=None, invalid_link=False):
     """Shared handler for invited customer onboarding and LP sign-up requests."""
     if request.user.is_authenticated:
-        return redirect(settings.LOGIN_REDIRECT_URL)
+        return redirect(_default_landing_url_name(request.user))
 
     if invalid_link:
         return render(
@@ -1072,7 +1106,7 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
             prod.updated_by or prod.created_by,
             action,
             _format_event_entities(prod.legal_entities.all(), allowed_ids_set),
-            f"Product '{prod.name}' ({prod.product_code}) — {state_txt}",
+            f"Product '{prod}' — {state_txt}",
         )
 
     for cat in act_categories:
@@ -1103,6 +1137,8 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
 def dashboard_view(request):
     """Render the operational compliance dashboard using permission-based RBAC."""
     user = request.user
+    if not _can_view_dashboard(user):
+        return redirect(_default_landing_url_name(user))
     ctx = _shell_context(request, "dashboard")
     is_global = ctx["is_global"]
     selected_entity_id = ctx["selected_entity_id"]
@@ -2198,7 +2234,8 @@ def documents_zip_view(request):
                 Q(product=product) | Q(product__isnull=True, package_id__in=packaging_ids)
             ).distinct()
         )
-        zip_name = f"{product.product_code}_documents.zip"
+        zip_base = product.product_code or slugify(product.name) or "product"
+        zip_name = f"{zip_base}_documents.zip"
     else:
         messages.error(request, "Please select at least one document to download.")
         return redirect("documents")
@@ -2693,7 +2730,7 @@ def permissions_matrix_view(request):
 @login_required
 @require_POST
 def permissions_matrix_save_view(request, group_id):
-    """Map module permissions onto a Django Group (superuser or Global Admin with change_group)."""
+    """Map module permissions onto a Django Group and sync existing non-superuser members."""
     if not (request.user.is_superuser or request.user.has_perm("auth.change_group")):
         raise PermissionDenied
 
@@ -2703,20 +2740,23 @@ def permissions_matrix_save_view(request, group_id):
     selected_perm_ids = request.POST.getlist("permissions")
     allowed_perms = list(assignable_perms.filter(pk__in=selected_perm_ids))
 
-    if request.user.is_superuser:
-        target_group.permissions.set(allowed_perms)
-    else:
-        non_manageable = target_group.permissions.exclude(pk__in=assignable_perm_ids)
-        target_group.permissions.set(allowed_perms + list(non_manageable))
+    with transaction.atomic():
+        if request.user.is_superuser:
+            target_group.permissions.set(allowed_perms)
+        else:
+            non_manageable = target_group.permissions.exclude(pk__in=assignable_perm_ids)
+            target_group.permissions.set(allowed_perms + list(non_manageable))
 
-    if request.POST.get("sync_members") == "1":
         for member in target_group.user_set.filter(is_superuser=False):
             non_manageable_member = member.user_permissions.exclude(
                 pk__in=assignable_perm_ids
             )
             member.user_permissions.set(allowed_perms + list(non_manageable_member))
 
-    messages.success(request, f"Saved module permissions for group '{target_group.name}'.")
+    messages.success(
+        request,
+        f"Saved module permissions for group '{target_group.name}' and applied them to existing group members.",
+    )
     return _permissions_redirect(target_group.pk)
 
 
@@ -2753,6 +2793,95 @@ def _catalog_master_redirect(url_name, entity="all"):
     return redirect(url_name)
 
 
+def _catalog_master_link_info(obj, is_global, user_entity_ids):
+    """Collect linked products/documents and entity IDs using a Category or Packaging Variant."""
+    all_products = list(obj.products.all())
+    total_products = len(all_products)
+    if is_global:
+        visible_products = all_products
+    else:
+        visible_products = [
+            p
+            for p in all_products
+            if any(le.pk in user_entity_ids for le in p.legal_entities.all())
+        ]
+
+    preview_names = [str(p) for p in visible_products[:5]]
+    hidden_count = total_products - len(preview_names)
+
+    all_docs = list(obj.documents.all()) if hasattr(obj, "documents") else []
+    total_docs = len(all_docs)
+
+    used_entity_ids = set()
+    for prod in all_products:
+        for le in prod.legal_entities.all():
+            used_entity_ids.add(le.pk)
+    for doc in all_docs:
+        if doc.country_id and doc.country.legal_entity_id:
+            used_entity_ids.add(doc.country.legal_entity_id)
+    existing_entity_ids = {le.pk for le in obj.legal_entities.all()}
+    used_entity_ids &= existing_entity_ids
+
+    total_links = total_products + total_docs
+    warning_text = ""
+    if total_links > 0:
+        parts = []
+        if total_products:
+            if preview_names:
+                names_text = ", ".join(preview_names)
+                if hidden_count > 0:
+                    names_text = f"{names_text}, and {hidden_count} more"
+                parts.append(f"{total_products} product(s) ({names_text})")
+            else:
+                parts.append(f"{total_products} product(s)")
+        if total_docs:
+            parts.append(f"{total_docs} document(s)")
+        target_summary = " and ".join(parts)
+        warning_text = (
+            f"Currently linked to {target_summary}. Changing the code, name, or removing an "
+            f"active legal entity will affect those linked items."
+        )
+
+    return {
+        "total_links": total_links,
+        "used_entity_ids": used_entity_ids,
+        "warning_text": warning_text,
+    }
+
+
+def _catalog_master_edit_warning(obj, cleaned_data, is_global, user_entity_ids):
+    """Return a confirmation warning string if editing a linked record changes key identifiers."""
+    info = _catalog_master_link_info(obj, is_global, user_entity_ids)
+    if info["total_links"] == 0:
+        return None
+
+    code_changed = cleaned_data["code"].strip().upper() != (obj.code or "").strip().upper()
+    name_changed = cleaned_data["name"].strip() != (obj.name or "").strip()
+    submitted_entity_ids = {le.pk for le in cleaned_data["legal_entities"]}
+    existing_entity_ids = set(obj.legal_entities.values_list("pk", flat=True))
+    removed_used_ids = (existing_entity_ids - submitted_entity_ids) & info["used_entity_ids"]
+
+    if not (code_changed or name_changed or removed_used_ids):
+        return None
+
+    changed_parts = []
+    if code_changed:
+        changed_parts.append("code")
+    if name_changed:
+        changed_parts.append("name")
+    if removed_used_ids:
+        removed_codes = ", ".join(
+            LegalEntity.objects.filter(pk__in=removed_used_ids)
+            .order_by("code")
+            .values_list("code", flat=True)
+        )
+        changed_parts.append(f"legal entity access ({removed_codes})")
+
+    return (
+        f"{info['warning_text']} Requested change to {', '.join(changed_parts)} requires confirmation."
+    )
+
+
 def _build_catalog_master_context(
     request,
     model_cls,
@@ -2761,12 +2890,20 @@ def _build_catalog_master_context(
     form=None,
     open_modal="",
     edit_action="",
+    edit_target=None,
+    confirm_linked_warning="",
 ):
     """Shared context builder for Product Categories and Packaging Variants."""
     ctx = _shell_context(request, "products")
+    is_global = ctx["is_global"]
     items_qs = _scoped_master_queryset(
-        model_cls, request.user, ctx["is_global"], ctx["selected_entity_id"]
+        model_cls, request.user, is_global, ctx["selected_entity_id"]
     )
+    prefetch_fields = ["legal_entities", "products__legal_entities"]
+    if model_cls is ProductPackaging:
+        prefetch_fields.append("documents__country")
+    items_qs = items_qs.prefetch_related(*prefetch_fields)
+
     search_query = request.GET.get("q", "").strip()
     if search_query:
         items_qs = items_qs.filter(
@@ -2776,14 +2913,37 @@ def _build_catalog_master_context(
         )
 
     assignable_entities = _assignable_legal_entities_queryset(request.user)
+    user_entity_ids = set(assignable_entities.values_list("pk", flat=True))
+    items_list = list(items_qs)
+    for item in items_list:
+        info = _catalog_master_link_info(item, is_global, user_entity_ids)
+        item.linked_count = info["total_links"]
+        item.linked_warning = info["warning_text"]
+        item.used_entity_ids_csv = ",".join(
+            str(pk) for pk in sorted(info["used_entity_ids"], key=str)
+        )
+
+    edit_target_used_entities = ""
+    edit_target_linked_warning = ""
+    if edit_target is not None:
+        target_info = _catalog_master_link_info(edit_target, is_global, user_entity_ids)
+        edit_target_linked_warning = target_info["warning_text"]
+        edit_target_used_entities = ",".join(
+            str(pk) for pk in sorted(target_info["used_entity_ids"], key=str)
+        )
+
     ctx.update(
         {
             "catalog_tab": active_tab,
-            "items_list": items_qs,
+            "items_list": items_list,
             "assignable_entities": assignable_entities,
             "master_form": form or form_cls(entity_queryset=assignable_entities),
             "open_modal": open_modal,
             "edit_action": edit_action,
+            "edit_target": edit_target,
+            "edit_target_used_entities": edit_target_used_entities,
+            "edit_target_linked_warning": edit_target_linked_warning,
+            "confirm_linked_warning": confirm_linked_warning,
             "search_query": search_query,
         }
     )
@@ -2803,6 +2963,8 @@ def _handle_catalog_master_save(
 ):
     """Shared create/update handler for ProductCategory and ProductPackaging."""
     assignable_entities = _assignable_legal_entities_queryset(request.user)
+    is_global = _is_global_scope(request.user)
+    user_entity_ids = set(assignable_entities.values_list("pk", flat=True))
     form = form_cls(
         request.POST,
         instance=instance,
@@ -2820,8 +2982,30 @@ def _handle_catalog_master_save(
                 form=form,
                 open_modal="edit" if instance else "create",
                 edit_action=reverse(edit_url_name, args=[instance.pk]) if instance else "",
+                edit_target=instance,
             ),
         )
+
+    if instance is not None:
+        linked_warning = _catalog_master_edit_warning(
+            instance, form.cleaned_data, is_global, user_entity_ids
+        )
+        if linked_warning and request.POST.get("confirm_linked_edit") != "1":
+            return render(
+                request,
+                template_name,
+                _build_catalog_master_context(
+                    request,
+                    model_cls,
+                    form_cls,
+                    active_tab,
+                    form=form,
+                    open_modal="edit",
+                    edit_action=reverse(edit_url_name, args=[instance.pk]),
+                    edit_target=instance,
+                    confirm_linked_warning=linked_warning,
+                ),
+            )
 
     if instance is None:
         obj = model_cls.objects.create(
@@ -3035,7 +3219,7 @@ def product_create_view(request):
         )
         product.legal_entities.set(form.cleaned_data["legal_entities"])
         product.packaging.set(form.cleaned_data.get("packaging") or [])
-        messages.success(request, f"Created product {product.name} ({product.product_code}).")
+        messages.success(request, f"Created product {product}.")
         return redirect("product_detail", product_id=product.pk)
 
     ctx.update({"form": form, "product": None, "is_edit": False})
@@ -3092,7 +3276,7 @@ def product_edit_view(request, product_id):
 
         product.legal_entities.set(form.cleaned_data["legal_entities"])
         product.packaging.set(form.cleaned_data.get("packaging") or [])
-        messages.success(request, f"Updated product {product.name} ({product.product_code}).")
+        messages.success(request, f"Updated product {product}.")
         return redirect("product_detail", product_id=product.pk)
 
     ctx.update({"form": form, "product": product, "is_edit": True})
@@ -3113,7 +3297,7 @@ def product_toggle_active_view(request, product_id):
     product.updated_by = request.user
     product.save()
     state_label = "Published" if product.is_active else "Archived"
-    messages.success(request, f"{state_label} {product.name} ({product.product_code}).")
+    messages.success(request, f"{state_label} {product}.")
 
     next_url = request.POST.get("next", "")
     if next_url and url_has_allowed_host_and_scheme(
@@ -3133,7 +3317,7 @@ def product_delete_view(request, product_id):
         request.user, is_global, "all", active_only=False
     )
     product = get_object_or_404(scoped_products, pk=product_id)
-    label = f"{product.name} ({product.product_code})"
+    label = str(product)
     try:
         product.delete()
         messages.success(request, f"Deleted product {label}.")
