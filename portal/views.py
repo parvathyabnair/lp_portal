@@ -2758,6 +2758,95 @@ def _catalog_master_redirect(url_name, entity="all"):
     return redirect(url_name)
 
 
+def _catalog_master_link_info(obj, is_global, user_entity_ids):
+    """Collect linked products/documents and entity IDs using a Category or Packaging Variant."""
+    all_products = list(obj.products.all())
+    total_products = len(all_products)
+    if is_global:
+        visible_products = all_products
+    else:
+        visible_products = [
+            p
+            for p in all_products
+            if any(le.pk in user_entity_ids for le in p.legal_entities.all())
+        ]
+
+    preview_names = [str(p) for p in visible_products[:5]]
+    hidden_count = total_products - len(preview_names)
+
+    all_docs = list(obj.documents.all()) if hasattr(obj, "documents") else []
+    total_docs = len(all_docs)
+
+    used_entity_ids = set()
+    for prod in all_products:
+        for le in prod.legal_entities.all():
+            used_entity_ids.add(le.pk)
+    for doc in all_docs:
+        if doc.country_id and doc.country.legal_entity_id:
+            used_entity_ids.add(doc.country.legal_entity_id)
+    existing_entity_ids = {le.pk for le in obj.legal_entities.all()}
+    used_entity_ids &= existing_entity_ids
+
+    total_links = total_products + total_docs
+    warning_text = ""
+    if total_links > 0:
+        parts = []
+        if total_products:
+            if preview_names:
+                names_text = ", ".join(preview_names)
+                if hidden_count > 0:
+                    names_text = f"{names_text}, and {hidden_count} more"
+                parts.append(f"{total_products} product(s) ({names_text})")
+            else:
+                parts.append(f"{total_products} product(s)")
+        if total_docs:
+            parts.append(f"{total_docs} document(s)")
+        target_summary = " and ".join(parts)
+        warning_text = (
+            f"Currently linked to {target_summary}. Changing the code, name, or removing an "
+            f"active legal entity will affect those linked items."
+        )
+
+    return {
+        "total_links": total_links,
+        "used_entity_ids": used_entity_ids,
+        "warning_text": warning_text,
+    }
+
+
+def _catalog_master_edit_warning(obj, cleaned_data, is_global, user_entity_ids):
+    """Return a confirmation warning string if editing a linked record changes key identifiers."""
+    info = _catalog_master_link_info(obj, is_global, user_entity_ids)
+    if info["total_links"] == 0:
+        return None
+
+    code_changed = cleaned_data["code"].strip().upper() != (obj.code or "").strip().upper()
+    name_changed = cleaned_data["name"].strip() != (obj.name or "").strip()
+    submitted_entity_ids = {le.pk for le in cleaned_data["legal_entities"]}
+    existing_entity_ids = set(obj.legal_entities.values_list("pk", flat=True))
+    removed_used_ids = (existing_entity_ids - submitted_entity_ids) & info["used_entity_ids"]
+
+    if not (code_changed or name_changed or removed_used_ids):
+        return None
+
+    changed_parts = []
+    if code_changed:
+        changed_parts.append("code")
+    if name_changed:
+        changed_parts.append("name")
+    if removed_used_ids:
+        removed_codes = ", ".join(
+            LegalEntity.objects.filter(pk__in=removed_used_ids)
+            .order_by("code")
+            .values_list("code", flat=True)
+        )
+        changed_parts.append(f"legal entity access ({removed_codes})")
+
+    return (
+        f"{info['warning_text']} Requested change to {', '.join(changed_parts)} requires confirmation."
+    )
+
+
 def _build_catalog_master_context(
     request,
     model_cls,
@@ -2766,12 +2855,20 @@ def _build_catalog_master_context(
     form=None,
     open_modal="",
     edit_action="",
+    edit_target=None,
+    confirm_linked_warning="",
 ):
     """Shared context builder for Product Categories and Packaging Variants."""
     ctx = _shell_context(request, "products")
+    is_global = ctx["is_global"]
     items_qs = _scoped_master_queryset(
-        model_cls, request.user, ctx["is_global"], ctx["selected_entity_id"]
+        model_cls, request.user, is_global, ctx["selected_entity_id"]
     )
+    prefetch_fields = ["legal_entities", "products__legal_entities"]
+    if model_cls is ProductPackaging:
+        prefetch_fields.append("documents__country")
+    items_qs = items_qs.prefetch_related(*prefetch_fields)
+
     search_query = request.GET.get("q", "").strip()
     if search_query:
         items_qs = items_qs.filter(
@@ -2781,14 +2878,37 @@ def _build_catalog_master_context(
         )
 
     assignable_entities = _assignable_legal_entities_queryset(request.user)
+    user_entity_ids = set(assignable_entities.values_list("pk", flat=True))
+    items_list = list(items_qs)
+    for item in items_list:
+        info = _catalog_master_link_info(item, is_global, user_entity_ids)
+        item.linked_count = info["total_links"]
+        item.linked_warning = info["warning_text"]
+        item.used_entity_ids_csv = ",".join(
+            str(pk) for pk in sorted(info["used_entity_ids"], key=str)
+        )
+
+    edit_target_used_entities = ""
+    edit_target_linked_warning = ""
+    if edit_target is not None:
+        target_info = _catalog_master_link_info(edit_target, is_global, user_entity_ids)
+        edit_target_linked_warning = target_info["warning_text"]
+        edit_target_used_entities = ",".join(
+            str(pk) for pk in sorted(target_info["used_entity_ids"], key=str)
+        )
+
     ctx.update(
         {
             "catalog_tab": active_tab,
-            "items_list": items_qs,
+            "items_list": items_list,
             "assignable_entities": assignable_entities,
             "master_form": form or form_cls(entity_queryset=assignable_entities),
             "open_modal": open_modal,
             "edit_action": edit_action,
+            "edit_target": edit_target,
+            "edit_target_used_entities": edit_target_used_entities,
+            "edit_target_linked_warning": edit_target_linked_warning,
+            "confirm_linked_warning": confirm_linked_warning,
             "search_query": search_query,
         }
     )
@@ -2808,6 +2928,8 @@ def _handle_catalog_master_save(
 ):
     """Shared create/update handler for ProductCategory and ProductPackaging."""
     assignable_entities = _assignable_legal_entities_queryset(request.user)
+    is_global = _is_global_scope(request.user)
+    user_entity_ids = set(assignable_entities.values_list("pk", flat=True))
     form = form_cls(
         request.POST,
         instance=instance,
@@ -2825,8 +2947,30 @@ def _handle_catalog_master_save(
                 form=form,
                 open_modal="edit" if instance else "create",
                 edit_action=reverse(edit_url_name, args=[instance.pk]) if instance else "",
+                edit_target=instance,
             ),
         )
+
+    if instance is not None:
+        linked_warning = _catalog_master_edit_warning(
+            instance, form.cleaned_data, is_global, user_entity_ids
+        )
+        if linked_warning and request.POST.get("confirm_linked_edit") != "1":
+            return render(
+                request,
+                template_name,
+                _build_catalog_master_context(
+                    request,
+                    model_cls,
+                    form_cls,
+                    active_tab,
+                    form=form,
+                    open_modal="edit",
+                    edit_action=reverse(edit_url_name, args=[instance.pk]),
+                    edit_target=instance,
+                    confirm_linked_warning=linked_warning,
+                ),
+            )
 
     if instance is None:
         obj = model_cls.objects.create(

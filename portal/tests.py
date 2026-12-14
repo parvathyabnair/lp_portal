@@ -840,6 +840,146 @@ class MasterDataAndCatalogManagementTests(TestCase):
             self.client.post(reverse("product_packaging_create"), {}).status_code, 403
         )
 
+    def test_editing_linked_packaging_or_category_requires_confirmation_on_key_changes(self):
+        cat = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
+        cat.legal_entities.add(self.entity_ca)
+        pkg = ProductPackaging.objects.create(code="1L", name="1 L Bottle")
+        pkg.legal_entities.add(self.entity_ca)
+
+        prod = Product.objects.create(
+            product_code="CN-TV-100",
+            name="Terra Vega",
+            category=cat,
+            is_active=True,
+        )
+        prod.legal_entities.add(self.entity_ca)
+        prod.packaging.add(pkg)
+
+        doc_type_doc = DocumentType.objects.get(code="DOC")
+        Document.objects.create(
+            package=pkg,
+            country=self.country_ca,
+            doc_type=doc_type_doc,
+            title="1L Bottle DoC",
+            file="documents/doc_1l.pdf",
+            status=Document.Status.PUBLISHED,
+        )
+
+        self.client.force_login(self.dm_user)
+
+        # Extra entity on linked product that isn't assigned to the variant shouldn't trigger false warnings
+        prod.legal_entities.add(self.entity_de)
+        pkg_get_after = self.client.get(reverse("product_packaging"))
+        self.assertContains(
+            pkg_get_after,
+            f'data-used-entities="{self.entity_ca.pk}"',
+        )
+
+        # GET packaging page carries linked warning data attributes for Edit dialog
+        pkg_get = self.client.get(reverse("product_packaging"))
+        self.assertEqual(pkg_get.status_code, 200)
+        self.assertContains(pkg_get, "Terra Vega")
+        self.assertContains(pkg_get, "1 document(s)")
+
+        # Description-only edit on linked variant saves directly without confirmation
+        desc_resp = self.client.post(
+            reverse("product_packaging_edit", args=[pkg.pk]),
+            {
+                "code": "1L",
+                "name": "1 L Bottle",
+                "description": "Updated description only",
+                "legal_entities": [str(self.entity_ca.pk)],
+            },
+        )
+        self.assertRedirects(desc_resp, reverse("product_packaging"))
+        pkg.refresh_from_db()
+        self.assertEqual(pkg.description, "Updated description only")
+
+        # Changing code or name on linked variant without confirm_linked_edit prompts confirmation
+        warn_resp = self.client.post(
+            reverse("product_packaging_edit", args=[pkg.pk]),
+            {
+                "code": "1000ML",
+                "name": "1000 mL Bottle",
+                "description": "Updated description only",
+                "legal_entities": [str(self.entity_ca.pk)],
+            },
+        )
+        self.assertEqual(warn_resp.status_code, 200)
+        self.assertContains(warn_resp, 'id="edit-linked-confirm-box"')
+        self.assertContains(warn_resp, "Terra Vega")
+        self.assertContains(warn_resp, "1 document(s)")
+        self.assertContains(warn_resp, "requires confirmation")
+        pkg.refresh_from_db()
+        self.assertEqual(pkg.code, "1L")
+        self.assertEqual(pkg.name, "1 L Bottle")
+
+        # Submitting with confirm_linked_edit=1 applies the change
+        confirm_resp = self.client.post(
+            reverse("product_packaging_edit", args=[pkg.pk]),
+            {
+                "code": "1000ML",
+                "name": "1000 mL Bottle",
+                "description": "Updated description only",
+                "legal_entities": [str(self.entity_ca.pk)],
+                "confirm_linked_edit": "1",
+            },
+        )
+        self.assertRedirects(confirm_resp, reverse("product_packaging"))
+        pkg.refresh_from_db()
+        self.assertEqual(pkg.code, "1000ML")
+        self.assertEqual(pkg.name, "1000 mL Bottle")
+
+        # Changing name on linked Category also requires confirmation before saving
+        cat_warn = self.client.post(
+            reverse("product_category_edit", args=[cat.pk]),
+            {
+                "code": "BASE",
+                "name": "Base Formulations",
+                "description": "",
+                "legal_entities": [str(self.entity_ca.pk)],
+            },
+        )
+        self.assertEqual(cat_warn.status_code, 200)
+        self.assertContains(cat_warn, "Terra Vega")
+        cat.refresh_from_db()
+        self.assertEqual(cat.name, "Base Nutrients")
+
+        cat_ok = self.client.post(
+            reverse("product_category_edit", args=[cat.pk]),
+            {
+                "code": "BASE",
+                "name": "Base Formulations",
+                "description": "",
+                "legal_entities": [str(self.entity_ca.pk)],
+                "confirm_linked_edit": "1",
+            },
+        )
+        self.assertRedirects(cat_ok, reverse("product_categories"))
+        cat.refresh_from_db()
+        self.assertEqual(cat.name, "Base Formulations")
+
+        # Removing an active legal entity from a linked variant also triggers confirmation
+        pkg.legal_entities.add(self.entity_de)
+        admin_user = User.objects.create_superuser(
+            email="super_pkg@canna.com",
+            password="Password123!",
+        )
+        self.client.force_login(admin_user)
+        entity_warn = self.client.post(
+            reverse("product_packaging_edit", args=[pkg.pk]),
+            {
+                "code": "1000ML",
+                "name": "1000 mL Bottle",
+                "description": "Updated description only",
+                "legal_entities": [str(self.entity_de.pk)],
+            },
+        )
+        self.assertEqual(entity_warn.status_code, 200)
+        self.assertContains(entity_warn, "CANNA-CA")
+        self.assertContains(entity_warn, "requires confirmation")
+        self.assertEqual(set(pkg.legal_entities.values_list("code", flat=True)), {"CANNA-CA", "CANNA-DE"})
+
     def test_products_crud_permissions_and_archive_visibility(self):
         cat = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
         cat.legal_entities.add(self.entity_ca)
