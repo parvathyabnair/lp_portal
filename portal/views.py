@@ -3036,34 +3036,20 @@ def _handle_catalog_master_save(
         instance=instance,
         entity_queryset=assignable_entities,
     )
-    if instance is not None and form.is_valid():
+    if instance is not None and model_cls is ProductCategory and form.is_valid():
+        old_entity_ids = set(instance.legal_entities.values_list("pk", flat=True))
         new_entity_ids = {le.pk for le in form.cleaned_data["legal_entities"]}
-        blocking_products = []
-        for prod in instance.products.prefetch_related("legal_entities"):
-            prod_entity_ids = set(prod.legal_entities.values_list("pk", flat=True))
-            if not prod_entity_ids:
-                continue
-            if model_cls is ProductCategory:
-                if not prod_entity_ids.issubset(new_entity_ids):
-                    blocking_products.append(prod.product_code)
-            elif not (prod_entity_ids & new_entity_ids):
-                blocking_products.append(prod.product_code)
-        if blocking_products:
-            form.add_error(
-                "legal_entities",
-                f"Cannot remove legal entity access while product(s) {', '.join(sorted(blocking_products)[:5])} depend on this {label}.",
-            )
-
-        if model_cls is ProductPackaging:
-            blocking_docs = [
-                f"{doc.title} ({doc.country.code})"
-                for doc in instance.documents.filter(country__isnull=False).select_related("country")
-                if doc.country.legal_entity_id not in new_entity_ids
+        removed_entity_ids = old_entity_ids - new_entity_ids
+        if removed_entity_ids:
+            blocking_products = [
+                prod.product_code
+                for prod in instance.products.prefetch_related("legal_entities")
+                if set(prod.legal_entities.values_list("pk", flat=True)) & removed_entity_ids
             ]
-            if blocking_docs:
+            if blocking_products:
                 form.add_error(
                     "legal_entities",
-                    f"Cannot remove legal entity access while document(s) {', '.join(blocking_docs[:3])} reference it.",
+                    f"Cannot remove legal entity access while product(s) {', '.join(sorted(blocking_products)[:5])} depend on this {label}.",
                 )
 
     if not form.is_valid():
