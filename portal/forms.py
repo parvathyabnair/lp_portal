@@ -842,7 +842,7 @@ class DocumentForm(forms.Form):
         label=_("Batch / Lot Number"),
         max_length=100,
         required=False,
-        widget=forms.TextInput(attrs={"placeholder": "e.g., CA-24118"}),
+        widget=forms.TextInput(attrs={"placeholder": "Batch / Lot Number"}),
     )
     file = forms.FileField(
         label=_("PDF File"),

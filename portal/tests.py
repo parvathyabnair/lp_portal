@@ -2128,7 +2128,7 @@ class SupplierBatchesMenuTests(TestCase):
 
         batches_page = self.client.get(reverse("batches"))
         self.assertEqual(batches_page.status_code, 200)
-        self.assertContains(batches_page, "My Batch Upload Queue")
+        self.assertContains(batches_page, "Batch Upload Queue")
         self.assertContains(batches_page, "QCC_CA-24118_Supplier1.pdf")
         self.assertNotContains(batches_page, "QCC_CA-24119_Supplier2.pdf")
 

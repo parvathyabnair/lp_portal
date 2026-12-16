@@ -7,9 +7,6 @@
   <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
     <div>
       <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Batches</h1>
-      <p class="text-sm text-slate-500 mt-1">
-        Dedicated exact-match Quality Control Certificate (QCC) batch lookup.
-      </p>
     </div>
 
     {% if can_upload_qcc %}
@@ -38,7 +35,7 @@
           <path d="m21 21-4.3-4.3" />
         </svg>
         <input id="id_batch_search" name="batch" type="text" value="{{ batch_query }}" required
-          placeholder="Enter Batch / Lot Number (e.g., CA-24118)"
+          placeholder="Enter Batch / Lot Number"
           class="w-full min-h-11 pl-10 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:border-[#0f766e]">
       </div>
       <div class="flex items-center gap-2">
@@ -109,7 +106,7 @@
     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
       <div>
         <h2 class="text-base font-semibold text-slate-900">
-          {% if is_queue_uploader_only %}My Batch Upload Queue{% else %}Batch Upload Queue{% endif %}
+          {% if is_queue_uploader_only %}Batch Upload Queue{% else %}Batch Upload Queue{% endif %}
         </h2>
         <p class="text-xs text-slate-500 mt-0.5">
           {% if is_queue_uploader_only %}
@@ -188,9 +185,6 @@
     <div class="flex items-start justify-between gap-4">
       <div>
         <h2 id="upload-qcc-title" class="text-lg font-bold text-slate-900">Upload QCC PDF</h2>
-        <p class="text-xs text-slate-500 mt-0.5">
-          Document Type defaults to QCC. Product, Batch No., and Production Date are extracted and validated via XML rules.
-        </p>
       </div>
       <button type="button" data-close-dialog="upload-qcc-dialog" aria-label="Close"
         class="text-slate-400 hover:text-slate-600 text-lg leading-none cursor-pointer">&times;</button>
@@ -201,7 +195,7 @@
         {{ upload_form.file.label }}
       </label>
       {{ upload_form.file }}
-      <p class="text-[11px] text-slate-500 mt-1">Selectable-text PDF only (QCC), max 25 MB.</p>
+      <p class="text-[11px] text-slate-500 mt-1">PDF only, max 25 MB.</p>
     </div>
 
     <div class="pt-2 border-t border-slate-100 flex items-center justify-end gap-2.5">

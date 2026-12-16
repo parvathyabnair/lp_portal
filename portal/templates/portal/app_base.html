@@ -219,11 +219,7 @@
           {{ request.user.get_full_name|default:request.user.email }}
         </div>
         <div class="text-[11px] text-slate-500 mt-0.5 truncate">
-          {% if is_global %}
-          Global Access · All Entities
-          {% else %}
-          Countries: {% for c in user_countries %}{{ c.code }}{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}
-          {% endif %}
+          © 2026 CANNA AGRI SOLUTIONS
         </div>
       </div>
     </aside>
@@ -331,7 +327,7 @@
                 <path d="m21 21-4.3-4.3" />
               </svg>
               <input id="id_global_search" name="q" type="search" value="{{ request.GET.q|default:'' }}"
-                placeholder="{% if active_section == 'batches' %}Enter exact Batch / Lot Number (e.g., CA-24118)...{% elif active_section == 'documents' %}Search documents by title, filename, product, or batch...{% elif active_section == 'entities' %}Search legal entities or countries...{% elif active_section == 'activity' %}Filter activity log by actor, action, entity, or detail...{% elif active_section == 'products' or show_customer_overview or not can_view_dashboard %}Search products by name or code...{% else %}Search pending users or batch filenames...{% endif %}"
+                placeholder="{% if active_section == 'batches' %}Enter exact Batch / Lot Number ...{% elif active_section == 'documents' %}Search documents by title, filename, product, or batch...{% elif active_section == 'entities' %}Search legal entities or countries...{% elif active_section == 'activity' %}Filter activity log by actor, action, entity, or detail...{% elif active_section == 'products' or show_customer_overview or not can_view_dashboard %}Search products by name or code...{% else %}Search pending users or batch filenames...{% endif %}"
                 class="w-full pl-10 pr-10 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#0f766e]">
               <span
                 class="hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-mono text-slate-400 bg-white border border-slate-200 rounded">/</span>
@@ -341,11 +337,11 @@
 
         <!-- Right Header Controls -->
         <div class="flex items-center gap-3 shrink-0">
-          <div
-            class="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-200 rounded-lg">
-            <span class="text-[#0f766e] font-semibold" aria-hidden="true">●</span>
-            <span class="font-semibold text-slate-900">{{ role_label }}</span>
-          </div>
+<!--          <div-->
+<!--            class="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-200 rounded-lg">-->
+<!--            <span class="text-[#0f766e] font-semibold" aria-hidden="true">●</span>-->
+<!--            <span class="font-semibold text-slate-900">{{ role_label }}</span>-->
+<!--          </div>-->
 
           <!-- Account Popover -->
           <button type="button" popovertarget="account-menu" popovertargetaction="toggle" aria-controls="account-menu"
