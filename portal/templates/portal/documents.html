@@ -193,7 +193,7 @@
             </td>
             <td class="py-3 px-4 text-xs text-slate-700">
               {% if doc.product %}
-                <a href="{% url 'product_detail' doc.product.pk %}" class="font-medium text-[#0f766e] hover:underline">
+                <a href="{% url 'product_detail' doc.product.slug %}" class="font-medium text-[#0f766e] hover:underline">
                   {{ doc.product.name }}
                 </a>
               {% endif %}
@@ -219,12 +219,12 @@
               {{ doc.published_at|default:doc.created_at|date:"M d, Y" }}
             </td>
             <td class="py-3 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
-              <a href="{% url 'document_preview' doc.pk %}" target="_blank" rel="noopener"
+              <a href="{% url 'document_preview' doc.slug %}" target="_blank" rel="noopener"
                 class="text-[#0f766e] hover:underline">Preview</a>
-              <a href="{% url 'document_download' doc.pk %}"
+              <a href="{% url 'document_download' doc.slug %}"
                 class="text-slate-700 hover:underline">Download</a>
               {% if perms.portal.change_document %}
-              <a href="{% url 'document_edit' doc.pk %}"
+              <a href="{% url 'document_edit' doc.slug %}"
                 class="text-slate-700 hover:text-slate-950 hover:underline">Edit</a>
               {% endif %}
               {% if perms.portal.delete_document %}

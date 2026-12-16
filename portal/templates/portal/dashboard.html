@@ -169,9 +169,9 @@
               </td>
               {% endif %}
               <td class="py-3 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
-                <a href="{% url 'document_preview' doc.pk %}" target="_blank" rel="noopener"
+                <a href="{% url 'document_preview' doc.slug %}" target="_blank" rel="noopener"
                   class="text-[#0f766e] hover:underline">Preview</a>
-                <a href="{% url 'document_download' doc.pk %}"
+                <a href="{% url 'document_download' doc.slug %}"
                   class="text-slate-700 hover:underline">Download</a>
               </td>
             </tr>

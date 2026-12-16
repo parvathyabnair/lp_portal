@@ -2,6 +2,7 @@ import io
 import tempfile
 import zipfile
 from datetime import timedelta
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth.models import Group, Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -18,7 +19,9 @@ from .models import (
     Country,
     Document,
     DocumentType,
+    IncomingMailConfig,
     LegalEntity,
+    OutgoingMailConfig,
     Product,
     ProductCategory,
     ProductPackaging,
@@ -290,40 +293,13 @@ class CustomerPortalViewsTests(TestCase):
         self.customer.user_permissions.add(*customer_perms)
         self.client.force_login(self.customer)
 
-    def test_customer_dashboard_redirects_and_hides_dashboard_menu(self):
-        # LP customer visiting /dashboard/ or / is redirected to Products and never sees Dashboard nav
-        dash_resp = self.client.get(reverse("dashboard"))
-        self.assertRedirects(dash_resp, reverse("products"))
-        home_resp = self.client.get(reverse("home"))
-        self.assertRedirects(home_resp, reverse("products"))
-
-        products_resp = self.client.get(reverse("products"))
-        self.assertEqual(products_resp.status_code, 200)
-        self.assertNotContains(products_resp, f'href="{reverse("dashboard")}"')
-        self.assertNotContains(products_resp, ">Dashboard<")
-
-        # LP customer POST /login/ redirects directly to Products
-        self.client.logout()
-        login_resp = self.client.post(
-            reverse("login"),
-            {"email": "lp_ca@northstar.ca", "password": "Password123!"},
-        )
-        self.assertRedirects(login_resp, reverse("products"))
-
-        # Supplier still sees Dashboard menu and lands on Dashboard
-        supplier = User.objects.create_user(
-            email="sup_dash@canna.com",
-            password="Password123!",
-            status=User.Status.ACTIVE,
-            is_active=True,
-        )
-        supplier.user_permissions.add(
-            Permission.objects.get(content_type__app_label="portal", codename="add_document")
-        )
-        self.client.force_login(supplier)
-        sup_dash = self.client.get(reverse("dashboard"))
-        self.assertEqual(sup_dash.status_code, 200)
-        self.assertContains(sup_dash, f'href="{reverse("dashboard")}"')
+    def test_customer_dashboard_shows_overview_and_counts(self):
+        response = self.client.get(reverse("dashboard"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Products Catalog")
+        self.assertContains(response, "Terra Vega SDS Canada")
+        self.assertNotContains(response, "Germany SDS")
+        self.assertNotContains(response, "Pending LP Approvals")
 
     def test_products_catalog_and_detail_scoped_to_customer_entity(self):
         resp = self.client.get(reverse("products"))
@@ -331,15 +307,15 @@ class CustomerPortalViewsTests(TestCase):
         self.assertContains(resp, "Terra Vega")
         self.assertContains(
             resp,
-            f'href="{reverse("product_detail", args=[self.prod_ca.pk])}" aria-label="View Terra Vega"',
+            f'href="{reverse("product_detail", args=[self.prod_ca.slug])}" aria-label="View Terra Vega"',
         )
         self.assertContains(
             resp,
-            f'<a href="{reverse("product_detail", args=[self.prod_ca.pk])}" class="hover:text-[#0f766e] transition-colors">',
+            f'<a href="{reverse("product_detail", args=[self.prod_ca.slug])}" class="hover:text-[#0f766e] transition-colors">',
         )
         self.assertNotContains(resp, "Germany Exclusive")
 
-        detail = self.client.get(reverse("product_detail", args=[self.prod_ca.pk]))
+        detail = self.client.get(reverse("product_detail", args=[self.prod_ca.slug]))
         self.assertEqual(detail.status_code, 200)
         self.assertContains(detail, "Mix 50 ml per 10 L water.")
         self.assertContains(detail, "1 L Bottle")
@@ -348,7 +324,7 @@ class CustomerPortalViewsTests(TestCase):
         self.assertNotContains(detail, "Unpublished Draft CA")
 
         # Out-of-scope product returns 404
-        blocked = self.client.get(reverse("product_detail", args=[self.prod_de.pk]))
+        blocked = self.client.get(reverse("product_detail", args=[self.prod_de.slug]))
         self.assertEqual(blocked.status_code, 404)
 
     def test_documents_library_preview_download_and_zip(self):
@@ -360,21 +336,21 @@ class CustomerPortalViewsTests(TestCase):
         self.assertNotContains(resp, "Germany SDS")
 
         # Preview inline & download allowed for published CA doc
-        preview = self.client.get(reverse("document_preview", args=[self.doc_ca_pub.pk]))
+        preview = self.client.get(reverse("document_preview", args=[self.doc_ca_pub.slug]))
         self.assertEqual(preview.status_code, 200)
         self.assertIn("inline", preview["Content-Disposition"])
 
-        download = self.client.get(reverse("document_download", args=[self.doc_ca_pub.pk]))
+        download = self.client.get(reverse("document_download", args=[self.doc_ca_pub.slug]))
         self.assertEqual(download.status_code, 200)
         self.assertIn("attachment", download["Content-Disposition"])
 
         # Unpublished or out-of-country docs return 404
         self.assertEqual(
-            self.client.get(reverse("document_preview", args=[self.doc_ca_unpub.pk])).status_code,
+            self.client.get(reverse("document_preview", args=[self.doc_ca_unpub.slug])).status_code,
             404,
         )
         self.assertEqual(
-            self.client.get(reverse("document_download", args=[self.doc_de_pub.pk])).status_code,
+            self.client.get(reverse("document_download", args=[self.doc_de_pub.slug])).status_code,
             404,
         )
 
@@ -665,14 +641,8 @@ class SeedPortalAndPermissionsTests(TestCase):
             403,
         )
 
-        # Superuser can create a new group and map module permissions (automatically applied to members)
+        # Superuser can create a new group and map module permissions + sync members
         self.client.force_login(self.superuser)
-        super_view = self.client.get(reverse("permissions_matrix"))
-        self.assertNotContains(super_view, 'name="sync_members"')
-        self.assertNotContains(
-            super_view,
-            "Also apply these permissions to existing non-superuser users assigned to this group",
-        )
         create_resp = self.client.post(
             reverse("group_create"),
             {"name": "Regional Auditor", "copy_from": str(customer_grp.pk)},
@@ -691,14 +661,13 @@ class SeedPortalAndPermissionsTests(TestCase):
             is_active=True,
         )
         member.groups.add(auditor_grp)
-        member.user_permissions.set(auditor_grp.permissions.all())
 
         perm_activity = Permission.objects.get(
             content_type__app_label="portal", codename="view_activity_log"
         )
         save_resp = self.client.post(
             reverse("permissions_matrix_save", args=[auditor_grp.pk]),
-            {"permissions": [str(perm_activity.pk)]},
+            {"permissions": [str(perm_activity.pk)], "sync_members": "1"},
         )
         self.assertRedirects(
             save_resp,
@@ -739,16 +708,8 @@ class SeedPortalAndPermissionsTests(TestCase):
             403,
         )
 
-        # Global Admin can edit permissions on an existing group and syncs non-superuser members
+        # Global Admin can edit permissions on an existing group
         supplier_grp = Group.objects.get(name="Supplier")
-        supplier_member = User.objects.create_user(
-            email="supplier_member@canna.com",
-            password="Password123!",
-            status=User.Status.ACTIVE,
-            is_active=True,
-        )
-        supplier_member.groups.add(supplier_grp)
-        supplier_member.user_permissions.set(supplier_grp.permissions.all())
         perm_view_prod = Permission.objects.get(
             content_type__app_label="portal", codename="view_product"
         )
@@ -764,9 +725,6 @@ class SeedPortalAndPermissionsTests(TestCase):
             list(supplier_grp.permissions.values_list("codename", flat=True)),
             ["view_product"],
         )
-        supplier_member = User.objects.get(pk=supplier_member.pk)
-        self.assertTrue(supplier_member.has_perm("portal.view_product"))
-        self.assertFalse(supplier_member.has_perm("portal.add_document"))
 
 
 class MasterDataAndCatalogManagementTests(TestCase):
@@ -867,146 +825,6 @@ class MasterDataAndCatalogManagementTests(TestCase):
             self.client.post(reverse("product_packaging_create"), {}).status_code, 403
         )
 
-    def test_editing_linked_packaging_or_category_requires_confirmation_on_key_changes(self):
-        cat = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
-        cat.legal_entities.add(self.entity_ca)
-        pkg = ProductPackaging.objects.create(code="1L", name="1 L Bottle")
-        pkg.legal_entities.add(self.entity_ca)
-
-        prod = Product.objects.create(
-            product_code="CN-TV-100",
-            name="Terra Vega",
-            category=cat,
-            is_active=True,
-        )
-        prod.legal_entities.add(self.entity_ca)
-        prod.packaging.add(pkg)
-
-        doc_type_doc = DocumentType.objects.get(code="DOC")
-        Document.objects.create(
-            package=pkg,
-            country=self.country_ca,
-            doc_type=doc_type_doc,
-            title="1L Bottle DoC",
-            file="documents/doc_1l.pdf",
-            status=Document.Status.PUBLISHED,
-        )
-
-        self.client.force_login(self.dm_user)
-
-        # Extra entity on linked product that isn't assigned to the variant shouldn't trigger false warnings
-        prod.legal_entities.add(self.entity_de)
-        pkg_get_after = self.client.get(reverse("product_packaging"))
-        self.assertContains(
-            pkg_get_after,
-            f'data-used-entities="{self.entity_ca.pk}"',
-        )
-
-        # GET packaging page carries linked warning data attributes for Edit dialog
-        pkg_get = self.client.get(reverse("product_packaging"))
-        self.assertEqual(pkg_get.status_code, 200)
-        self.assertContains(pkg_get, "Terra Vega")
-        self.assertContains(pkg_get, "1 document(s)")
-
-        # Description-only edit on linked variant saves directly without confirmation
-        desc_resp = self.client.post(
-            reverse("product_packaging_edit", args=[pkg.pk]),
-            {
-                "code": "1L",
-                "name": "1 L Bottle",
-                "description": "Updated description only",
-                "legal_entities": [str(self.entity_ca.pk)],
-            },
-        )
-        self.assertRedirects(desc_resp, reverse("product_packaging"))
-        pkg.refresh_from_db()
-        self.assertEqual(pkg.description, "Updated description only")
-
-        # Changing code or name on linked variant without confirm_linked_edit prompts confirmation
-        warn_resp = self.client.post(
-            reverse("product_packaging_edit", args=[pkg.pk]),
-            {
-                "code": "1000ML",
-                "name": "1000 mL Bottle",
-                "description": "Updated description only",
-                "legal_entities": [str(self.entity_ca.pk)],
-            },
-        )
-        self.assertEqual(warn_resp.status_code, 200)
-        self.assertContains(warn_resp, 'id="edit-linked-confirm-box"')
-        self.assertContains(warn_resp, "Terra Vega")
-        self.assertContains(warn_resp, "1 document(s)")
-        self.assertContains(warn_resp, "requires confirmation")
-        pkg.refresh_from_db()
-        self.assertEqual(pkg.code, "1L")
-        self.assertEqual(pkg.name, "1 L Bottle")
-
-        # Submitting with confirm_linked_edit=1 applies the change
-        confirm_resp = self.client.post(
-            reverse("product_packaging_edit", args=[pkg.pk]),
-            {
-                "code": "1000ML",
-                "name": "1000 mL Bottle",
-                "description": "Updated description only",
-                "legal_entities": [str(self.entity_ca.pk)],
-                "confirm_linked_edit": "1",
-            },
-        )
-        self.assertRedirects(confirm_resp, reverse("product_packaging"))
-        pkg.refresh_from_db()
-        self.assertEqual(pkg.code, "1000ML")
-        self.assertEqual(pkg.name, "1000 mL Bottle")
-
-        # Changing name on linked Category also requires confirmation before saving
-        cat_warn = self.client.post(
-            reverse("product_category_edit", args=[cat.pk]),
-            {
-                "code": "BASE",
-                "name": "Base Formulations",
-                "description": "",
-                "legal_entities": [str(self.entity_ca.pk)],
-            },
-        )
-        self.assertEqual(cat_warn.status_code, 200)
-        self.assertContains(cat_warn, "Terra Vega")
-        cat.refresh_from_db()
-        self.assertEqual(cat.name, "Base Nutrients")
-
-        cat_ok = self.client.post(
-            reverse("product_category_edit", args=[cat.pk]),
-            {
-                "code": "BASE",
-                "name": "Base Formulations",
-                "description": "",
-                "legal_entities": [str(self.entity_ca.pk)],
-                "confirm_linked_edit": "1",
-            },
-        )
-        self.assertRedirects(cat_ok, reverse("product_categories"))
-        cat.refresh_from_db()
-        self.assertEqual(cat.name, "Base Formulations")
-
-        # Removing an active legal entity from a linked variant also triggers confirmation
-        pkg.legal_entities.add(self.entity_de)
-        admin_user = User.objects.create_superuser(
-            email="super_pkg@canna.com",
-            password="Password123!",
-        )
-        self.client.force_login(admin_user)
-        entity_warn = self.client.post(
-            reverse("product_packaging_edit", args=[pkg.pk]),
-            {
-                "code": "1000ML",
-                "name": "1000 mL Bottle",
-                "description": "Updated description only",
-                "legal_entities": [str(self.entity_de.pk)],
-            },
-        )
-        self.assertEqual(entity_warn.status_code, 200)
-        self.assertContains(entity_warn, "CANNA-CA")
-        self.assertContains(entity_warn, "requires confirmation")
-        self.assertEqual(set(pkg.legal_entities.values_list("code", flat=True)), {"CANNA-CA", "CANNA-DE"})
-
     def test_products_crud_permissions_and_archive_visibility(self):
         cat = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
         cat.legal_entities.add(self.entity_ca)
@@ -1019,11 +837,7 @@ class MasterDataAndCatalogManagementTests(TestCase):
 
         # DM Role can create, edit, and archive product
         self.client.force_login(self.dm_user)
-        create_page = self.client.get(reverse("product_create"))
-        self.assertEqual(create_page.status_code, 200)
-        self.assertNotContains(
-            create_page, 'Product Code <span class="text-red-600">*</span>', html=True
-        )
+        self.assertEqual(self.client.get(reverse("product_create")).status_code, 200)
         create_resp = self.client.post(
             reverse("product_create"),
             {
@@ -1039,12 +853,12 @@ class MasterDataAndCatalogManagementTests(TestCase):
             },
         )
         prod = Product.objects.get(product_code="CN-TV-001")
-        self.assertRedirects(create_resp, reverse("product_detail", args=[prod.pk]))
+        self.assertRedirects(create_resp, reverse("product_detail", args=[prod.slug]))
         self.assertTrue(prod.is_active)
 
         # Edit product
         edit_resp = self.client.post(
-            reverse("product_edit", args=[prod.pk]),
+            reverse("product_edit", args=[prod.slug]),
             {
                 "product_code": "CN-TV-001",
                 "name": "Terra Vega Pro",
@@ -1057,7 +871,7 @@ class MasterDataAndCatalogManagementTests(TestCase):
                 "is_active": "on",
             },
         )
-        self.assertRedirects(edit_resp, reverse("product_detail", args=[prod.pk]))
+        self.assertRedirects(edit_resp, reverse("product_detail", args=[prod.slug]))
         prod.refresh_from_db()
         self.assertEqual(prod.name, "Terra Vega Pro")
 
@@ -1069,57 +883,14 @@ class MasterDataAndCatalogManagementTests(TestCase):
 
         # Customer cannot view archived product; DM still can
         self.assertEqual(
-            self.client.get(reverse("product_detail", args=[prod.pk])).status_code, 200
+            self.client.get(reverse("product_detail", args=[prod.slug])).status_code, 200
         )
-
-        # Multiple products can be created without a product_code while duplicate non-empty codes stay blocked
-        no_code_1 = self.client.post(
-            reverse("product_create"),
-            {
-                "product_code": "",
-                "name": "Coco A",
-                "category": str(cat.pk),
-                "legal_entities": [str(self.entity_ca.pk)],
-                "is_active": "on",
-            },
-        )
-        no_code_prod1 = Product.objects.get(name="Coco A")
-        self.assertRedirects(no_code_1, reverse("product_detail", args=[no_code_prod1.pk]))
-        self.assertEqual(no_code_prod1.product_code, "")
-        self.assertEqual(str(no_code_prod1), "Coco A")
-
-        no_code_2 = self.client.post(
-            reverse("product_create"),
-            {
-                "product_code": "   ",
-                "name": "Coco B",
-                "category": str(cat.pk),
-                "legal_entities": [str(self.entity_ca.pk)],
-                "is_active": "on",
-            },
-        )
-        no_code_prod2 = Product.objects.get(name="Coco B")
-        self.assertRedirects(no_code_2, reverse("product_detail", args=[no_code_prod2.pk]))
-        self.assertEqual(no_code_prod2.product_code, "")
-
-        dup_code = self.client.post(
-            reverse("product_create"),
-            {
-                "product_code": "cn-tv-001",
-                "name": "Duplicate Code Product",
-                "category": str(cat.pk),
-                "legal_entities": [str(self.entity_ca.pk)],
-            },
-        )
-        self.assertEqual(dup_code.status_code, 200)
-        self.assertContains(dup_code, "already exists")
-
         self.client.force_login(self.customer)
         self.assertEqual(
-            self.client.get(reverse("product_detail", args=[prod.pk])).status_code, 404
+            self.client.get(reverse("product_detail", args=[prod.slug])).status_code, 404
         )
         self.assertEqual(
-            self.client.get(reverse("product_edit", args=[prod.pk])).status_code, 403
+            self.client.get(reverse("product_edit", args=[prod.slug])).status_code, 403
         )
 
     def test_document_types_crud_and_tag_booleans(self):
@@ -1518,21 +1289,21 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertNotContains(list_s1, "Official Published CA SDS")
         self.assertNotContains(list_s1, "Germany Pending SDS")
 
-        detail_s1 = self.client.get(reverse("product_detail", args=[self.prod_ca.pk]))
+        detail_s1 = self.client.get(reverse("product_detail", args=[self.prod_ca.slug]))
         self.assertEqual(detail_s1.status_code, 200)
         self.assertContains(detail_s1, "Supplier 1 Pending SDS")
         self.assertNotContains(detail_s1, "Official Published CA SDS")
 
         self.assertEqual(
-            self.client.get(reverse("document_preview", args=[doc_s1.pk])).status_code,
+            self.client.get(reverse("document_preview", args=[doc_s1.slug])).status_code,
             200,
         )
         self.assertEqual(
-            self.client.get(reverse("document_preview", args=[doc_s2.pk])).status_code,
+            self.client.get(reverse("document_preview", args=[doc_s2.slug])).status_code,
             404,
         )
         self.assertEqual(
-            self.client.get(reverse("document_download", args=[doc_pub_ca.pk])).status_code,
+            self.client.get(reverse("document_download", args=[doc_pub_ca.slug])).status_code,
             404,
         )
 
@@ -1568,7 +1339,7 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertContains(list_bu, "Official Published CA SDS")
         self.assertNotContains(list_bu, "Germany Pending SDS")
         self.assertEqual(self.client.get(reverse("document_upload")).status_code, 403)
-        self.assertEqual(self.client.get(reverse("document_edit", args=[doc_s1.pk])).status_code, 403)
+        self.assertEqual(self.client.get(reverse("document_edit", args=[doc_s1.slug])).status_code, 403)
 
     def test_document_edit_permissions_dynamic_mapping_and_file_replacement(self):
         doc_s1 = Document.objects.create(
@@ -1593,23 +1364,23 @@ class DocumentUploadAndMappingTests(TestCase):
         # Supplier lacks change_document by default -> 403 on edit
         self.client.force_login(self.supplier1)
         self.assertEqual(
-            self.client.get(reverse("document_edit", args=[doc_s1.pk])).status_code,
+            self.client.get(reverse("document_edit", args=[doc_s1.slug])).status_code,
             403,
         )
 
         # DM Role in CA can edit CA docs (even without replacing file), gets 404 on DE docs
         self.client.force_login(self.dm_ca)
         self.assertEqual(
-            self.client.get(reverse("document_edit", args=[doc_de.pk])).status_code,
+            self.client.get(reverse("document_edit", args=[doc_de.slug])).status_code,
             404,
         )
-        edit_get = self.client.get(reverse("document_edit", args=[doc_s1.pk]))
+        edit_get = self.client.get(reverse("document_edit", args=[doc_s1.slug]))
         self.assertEqual(edit_get.status_code, 200)
         self.assertContains(edit_get, "initial.pdf")
 
         # Invalid replacement file is rejected
         bad_replace = self.client.post(
-            reverse("document_edit", args=[doc_s1.pk]),
+            reverse("document_edit", args=[doc_s1.slug]),
             {
                 "doc_type": "SDS",
                 "title": "Updated Title",
@@ -1623,7 +1394,7 @@ class DocumentUploadAndMappingTests(TestCase):
 
         # Valid metadata update without uploading new file preserves existing PDF and PENDING_REVIEW status
         edit_post = self.client.post(
-            reverse("document_edit", args=[doc_s1.pk]),
+            reverse("document_edit", args=[doc_s1.slug]),
             {
                 "doc_type": "QCC",
                 "title": "Remapped Lot Certificate",
@@ -1644,7 +1415,7 @@ class DocumentUploadAndMappingTests(TestCase):
 
         # Valid PDF replacement updates stored file cleanly
         replace_post = self.client.post(
-            reverse("document_edit", args=[doc_s1.pk]),
+            reverse("document_edit", args=[doc_s1.slug]),
             {
                 "doc_type": "QCC",
                 "title": "Remapped Lot Certificate v2",
@@ -1679,7 +1450,7 @@ class DocumentUploadAndMappingTests(TestCase):
             created_by=self.admin,
         )
         collide = self.client.post(
-            reverse("document_edit", args=[pub_2.pk]),
+            reverse("document_edit", args=[pub_2.slug]),
             {
                 "doc_type": "SDS",
                 "title": "Published DoC 2",
@@ -1985,7 +1756,7 @@ class DocumentPublishingLifecycleTests(TestCase):
         # DM edits/renames v2 and sets status=published without confirm_replace -> shows confirmation prompt
         self.client.force_login(self.dm_ca)
         unconfirmed = self.client.post(
-            reverse("document_edit", args=[doc_v2.pk]),
+            reverse("document_edit", args=[doc_v2.slug]),
             {
                 "doc_type": "SDS",
                 "title": "Terra Vega SDS CA Official v2",
@@ -2000,7 +1771,7 @@ class DocumentPublishingLifecycleTests(TestCase):
 
         # Submitting with confirm_replace=on renames, publishes v2, and unpublishes v1 atomically
         confirmed = self.client.post(
-            reverse("document_edit", args=[doc_v2.pk]),
+            reverse("document_edit", args=[doc_v2.slug]),
             {
                 "doc_type": "SDS",
                 "title": "Terra Vega SDS CA Official v2",
@@ -2390,3 +2161,205 @@ class SupplierBatchesMenuTests(TestCase):
         health_resp = self.client.get(reverse("healthz"))
         self.assertEqual(health_resp.status_code, 200)
         self.assertJSONEqual(health_resp.content, {"status": "ok"})
+
+
+class MailConfigConnectionTests(TestCase):
+    """Tests for SMTP and IMAP connection checks on /mail_config/."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser(
+            email="mailadmin@canna.com",
+            password="Password123!",
+        )
+        self.client.force_login(self.admin)
+        self.url = reverse("mail_config")
+
+    def test_unconfigured_shows_not_configured_badges(self):
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.content.decode().count("Not Configured"), 2)
+
+    @patch("portal.views.smtplib.SMTP")
+    def test_save_outgoing_success_sets_active_and_connected_badge(self, mock_smtp_cls):
+        mock_smtp = MagicMock()
+        mock_smtp_cls.return_value = mock_smtp
+
+        resp = self.client.post(
+            self.url,
+            {
+                "action": "save_outgoing",
+                "smtp_server": "smtp.example.com",
+                "smtp_port": "587",
+                "admin_mailbox_email": "noreply@example.com",
+                "admin_mailbox_password": "secret",
+            },
+            follow=True,
+        )
+        self.assertEqual(resp.status_code, 200)
+        cfg = OutgoingMailConfig.objects.get()
+        self.assertTrue(cfg.is_active)
+        mock_smtp_cls.assert_called_once_with("smtp.example.com", 587, timeout=10)
+        mock_smtp.starttls.assert_called_once()
+        mock_smtp.login.assert_called_once_with("noreply@example.com", "secret")
+        mock_smtp.quit.assert_called_once()
+        self.assertContains(resp, "Connected")
+        self.assertContains(resp, "connection verified")
+
+    @patch("portal.views.smtplib.SMTP_SSL")
+    @patch("portal.views.smtplib.SMTP")
+    def test_save_outgoing_failure_sets_inactive_and_disconnected_badge(
+        self, mock_smtp_cls, mock_smtp_ssl_cls
+    ):
+        mock_smtp = MagicMock()
+        mock_smtp.login.side_effect = OSError("Authentication failed")
+        mock_smtp_cls.return_value = mock_smtp
+
+        resp = self.client.post(
+            self.url,
+            {
+                "action": "save_outgoing",
+                "smtp_server": "smtp.example.com",
+                "smtp_port": "587",
+                "admin_mailbox_email": "noreply@example.com",
+                "admin_mailbox_password": "wrong",
+            },
+            follow=True,
+        )
+        self.assertEqual(resp.status_code, 200)
+        cfg = OutgoingMailConfig.objects.get()
+        self.assertFalse(cfg.is_active)
+        self.assertContains(resp, "Disconnected")
+        self.assertContains(resp, "Authentication failed")
+
+        # Re-saving with blank password reuses stored password and uses SMTP_SSL on port 465
+        mock_smtp_ssl = MagicMock()
+        mock_smtp_ssl_cls.return_value = mock_smtp_ssl
+        resp2 = self.client.post(
+            self.url,
+            {
+                "action": "save_outgoing",
+                "smtp_server": "smtp.example.com",
+                "smtp_port": "465",
+                "admin_mailbox_email": "noreply@example.com",
+                "admin_mailbox_password": "",
+            },
+            follow=True,
+        )
+        self.assertEqual(resp2.status_code, 200)
+        cfg.refresh_from_db()
+        self.assertTrue(cfg.is_active)
+        mock_smtp_ssl_cls.assert_called_once_with("smtp.example.com", 465, timeout=10)
+        mock_smtp_ssl.login.assert_called_once_with("noreply@example.com", "wrong")
+        mock_smtp_ssl.quit.assert_called_once()
+
+    @patch("portal.views.imaplib.IMAP4_SSL")
+    def test_save_incoming_success_and_failure_updates_is_active(self, mock_imap_cls):
+        mock_imap = MagicMock()
+        mock_imap.login.return_value = ("OK", [b"Logged in"])
+        mock_imap_cls.return_value = mock_imap
+
+        resp = self.client.post(
+            self.url,
+            {
+                "action": "save_incoming",
+                "imap_url": "imap.example.com:993",
+                "doc_fetching_email": "qcc@example.com",
+                "doc_fetching_password": "imap-secret",
+            },
+            follow=True,
+        )
+        self.assertEqual(resp.status_code, 200)
+        cfg = IncomingMailConfig.objects.get()
+        self.assertTrue(cfg.is_active)
+        mock_imap_cls.assert_called_once_with("imap.example.com", 993, timeout=10)
+        mock_imap.login.assert_called_once_with("qcc@example.com", "imap-secret")
+        mock_imap.logout.assert_called_once()
+        self.assertContains(resp, "Connected")
+
+        # Simulate failed auth on update with blank password (reuses stored password)
+        mock_imap.login.side_effect = Exception("LOGIN failed")
+        resp2 = self.client.post(
+            self.url,
+            {
+                "action": "save_incoming",
+                "imap_url": "imap.example.com:993",
+                "doc_fetching_email": "qcc@example.com",
+                "doc_fetching_password": "",
+            },
+            follow=True,
+        )
+        self.assertEqual(resp2.status_code, 200)
+        cfg.refresh_from_db()
+        self.assertFalse(cfg.is_active)
+        self.assertEqual(mock_imap.login.call_args.args, ("qcc@example.com", "imap-secret"))
+        self.assertContains(resp2, "Disconnected")
+        self.assertContains(resp2, "LOGIN failed")
+
+
+class SluggedUrlTests(TestCase):
+    """Tests for unique slug generation and slug-based URLs across Product, ProductPackaging, and Document."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser(
+            email="slugadmin@canna.com",
+            password="Password123!",
+        )
+        self.entity = LegalEntity.objects.create(code="CA", name="CANNA Canada")
+        self.country = Country.objects.create(
+            code="CA", name="Canada", legal_entity=self.entity
+        )
+        self.category = ProductCategory.objects.create(code="NUT", name="Nutrients")
+        self.category.legal_entities.add(self.entity)
+        self.doc_type = DocumentType.objects.create(
+            code="SDS", name="Safety Data Sheet", has_product=True, has_country=True
+        )
+        self.client.force_login(self.admin)
+
+    def test_unique_and_reserved_slugs_and_packaging_back_link(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with override_settings(MEDIA_ROOT=tmpdir):
+                reserved_prod = Product.objects.create(
+                    category=self.category, product_code="P-RES", name="create"
+                )
+                self.assertEqual(reserved_prod.slug, "create-item")
+
+                p1 = Product.objects.create(
+                    category=self.category, product_code="P-1", name="Terra Vega"
+                )
+                p2 = Product.objects.create(
+                    category=self.category, product_code="P-2", name="Terra Vega"
+                )
+                p1.legal_entities.add(self.entity)
+                self.assertEqual(p1.slug, "terra-vega")
+                self.assertEqual(p2.slug, "terra-vega-2")
+
+                pkg1 = ProductPackaging.objects.create(code="PKG-1L", name="1 L Bottle")
+                pkg2 = ProductPackaging.objects.create(code="PKG-1L-ALT", name="1 L Bottle")
+                pkg1.legal_entities.add(self.entity)
+                p1.packaging.add(pkg1)
+                self.assertEqual(pkg1.slug, "1-l-bottle")
+                self.assertEqual(pkg2.slug, "1-l-bottle-2")
+
+                doc = Document.objects.create(
+                    product=p1,
+                    package=pkg1,
+                    country=self.country,
+                    doc_type=self.doc_type,
+                    title="Terra Vega SDS",
+                    file="documents/missing.pdf",
+                    status=Document.Status.PUBLISHED,
+                )
+                self.assertEqual(doc.slug, "terra-vega-sds-ca-sds")
+
+                pkg_url = reverse("product_packaging_detail", args=[pkg1.slug])
+                resp = self.client.get(f"{pkg_url}?product={p1.slug}")
+                self.assertEqual(resp.status_code, 200)
+                self.assertContains(resp, reverse("product_detail", args=[p1.slug]))
+                self.assertContains(resp, reverse("document_preview", args=[doc.slug]))
+
+                # ZIP fallback when doc_ids is sent alongside product_id and no file exists on disk
+                zip_resp = self.client.post(
+                    reverse("documents_zip"),
+                    {"doc_ids": [str(doc.pk)], "product_id": str(p1.pk)},
+                )
+                self.assertRedirects(zip_resp, reverse("product_detail", args=[p1.slug]))

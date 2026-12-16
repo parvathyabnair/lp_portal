@@ -1,5 +1,7 @@
+import imaplib
 import io
 import mimetypes
+import smtplib
 import zipfile
 from collections import defaultdict
 from pathlib import Path
@@ -83,7 +85,6 @@ _CUSTOMER_READONLY_PERMS = frozenset(_DEFAULT_CUSTOMER_PERM_CODENAMES)
 def _can_view_dashboard(user):
     """
     Return False for LP customers who only hold read-only catalog permissions
-    (no operational, supplier, or admin permissions).
     """
     if user.is_superuser or user.is_staff:
         return True
@@ -1671,7 +1672,7 @@ def products_view(request):
 
 
 @login_required
-def product_detail_view(request, product_id):
+def product_detail_view(request, slug):
     """Product detail view showing instructions, packaging sizes, and published docs."""
     if not _can_view_products(request.user):
         raise PermissionDenied
@@ -1686,7 +1687,7 @@ def product_detail_view(request, product_id):
         ctx["selected_entity_id"],
         active_only=not can_manage_catalog,
     )
-    product = get_object_or_404(scoped_products, pk=product_id)
+    product = get_object_or_404(scoped_products, slug=slug)
 
     can_see_non_published = (
         ctx["is_global"]
@@ -2119,11 +2120,11 @@ def document_upload_view(request):
 
 @login_required
 @permission_required("portal.change_document", raise_exception=True)
-def document_edit_view(request, doc_id):
+def document_edit_view(request, slug):
     """Edit metadata, tag mapping, status, or replace PDF for an existing document within user scope."""
     ctx = _shell_context(request, "documents")
     scoped_docs = _scoped_documents_queryset(request.user, ctx["is_global"], "all")
-    document = get_object_or_404(scoped_docs, pk=doc_id)
+    document = get_object_or_404(scoped_docs, slug=slug)
 
     can_publish_docs = request.user.is_superuser or request.user.has_perm(
         "portal.publish_document"
@@ -2177,7 +2178,7 @@ def document_edit_view(request, doc_id):
             )
         if _can_view_documents(request.user):
             return redirect("documents")
-        return redirect("document_edit", doc_id=document.pk)
+        return redirect("document_edit", slug=document.slug)
 
     return _render_document_form(
         request, ctx, form, doc_types_qs, document=document, initial=initial
@@ -2240,14 +2241,14 @@ def document_delete_view(request, doc_id):
 
 
 @login_required
-def document_file_view(request, doc_id, download=False):
+def document_file_view(request, slug, download=False):
     """Serve a document PDF inline or as download within user scope."""
     if not _can_view_documents(request.user):
         raise PermissionDenied
 
     is_global = _is_global_scope(request.user)
     scoped_docs = _scoped_documents_queryset(request.user, is_global, "all")
-    document = get_object_or_404(scoped_docs, pk=doc_id)
+    document = get_object_or_404(scoped_docs, slug=slug)
     return _serve_file_response(document.file, as_attachment=download)
 
 
@@ -2263,6 +2264,8 @@ def documents_zip_view(request):
     doc_ids = request.POST.getlist("doc_ids") if request.method == "POST" else []
     packaging_id = request.POST.get("packaging_id") or request.GET.get("packaging_id")
     product_id = request.POST.get("product_id") or request.GET.get("product_id")
+    product = None
+    packaging = None
 
     if doc_ids:
         docs = list(scoped_docs.filter(pk__in=doc_ids))
@@ -2321,9 +2324,21 @@ def documents_zip_view(request):
     if added == 0:
         messages.error(request, "No downloadable PDF files were found for the selection.")
         if product_id:
-            return redirect("product_detail", product_id=product_id)
+            product_slug = (
+                product.slug
+                if product is not None
+                else Product.objects.filter(pk=product_id).values_list("slug", flat=True).first()
+            )
+            if product_slug:
+                return redirect("product_detail", slug=product_slug)
         if packaging_id:
-            return redirect("product_packaging_detail", packaging_id=packaging_id)
+            packaging_slug = (
+                packaging.slug
+                if packaging is not None
+                else ProductPackaging.objects.filter(pk=packaging_id).values_list("slug", flat=True).first()
+            )
+            if packaging_slug:
+                return redirect("product_packaging_detail", slug=packaging_slug)
         return redirect("documents")
 
     buffer.seek(0)
@@ -3215,14 +3230,14 @@ def product_packaging_view(request):
 
 @login_required
 @permission_required("portal.view_productpackaging", raise_exception=True)
-def product_packaging_detail_view(request, packaging_id):
+def product_packaging_detail_view(request, slug):
     """Read-only packaging detail page listing all scoped documents linked to this packaging."""
     ctx = _shell_context(request, "products")
 
     scoped_packaging = _scoped_master_queryset(
         ProductPackaging, request.user, ctx["is_global"], "all"
     )
-    packaging = scoped_packaging.filter(pk=packaging_id).first()
+    packaging = scoped_packaging.filter(slug=slug).first()
     if packaging is None and _can_view_products(request.user):
         visible_products = _scoped_products_queryset(
             request.user,
@@ -3236,7 +3251,7 @@ def product_packaging_detail_view(request, packaging_id):
         )
         packaging = (
             ProductPackaging.objects.prefetch_related("legal_entities")
-            .filter(pk=packaging_id, products__in=visible_products)
+            .filter(slug=slug, products__in=visible_products)
             .distinct()
             .first()
         )
@@ -3244,12 +3259,12 @@ def product_packaging_detail_view(request, packaging_id):
         raise Http404("Packaging variant not found.")
 
     back_product = None
-    back_product_id = request.GET.get("product", "").strip()
-    if back_product_id and _can_view_products(request.user):
+    back_product_ref = request.GET.get("product", "").strip()
+    if back_product_ref and _can_view_products(request.user):
         scoped_products = _scoped_products_queryset(
             request.user, ctx["is_global"], "all", active_only=False
         )
-        back_product = scoped_products.filter(pk=back_product_id).first()
+        back_product = scoped_products.filter(slug=back_product_ref).first()
 
     can_see_non_published = (
         ctx["is_global"]
@@ -3395,8 +3410,8 @@ def product_create_view(request):
         )
         product.legal_entities.set(form.cleaned_data["legal_entities"])
         product.packaging.set(form.cleaned_data.get("packaging") or [])
-        messages.success(request, f"Created product {product}.")
-        return redirect("product_detail", product_id=product.pk)
+        messages.success(request, f"Created product {product.name} ({product.product_code}).")
+        return redirect("product_detail", slug=product.slug)
 
     cat_map, pkg_map = _product_form_entity_maps(categories_qs, packaging_qs)
     ctx.update(
@@ -3413,13 +3428,13 @@ def product_create_view(request):
 
 @login_required
 @permission_required("portal.change_product", raise_exception=True)
-def product_edit_view(request, product_id):
+def product_edit_view(request, slug):
     """Edit an existing Product or update its active/archived visibility."""
     ctx = _shell_context(request, "products")
     scoped_products = _scoped_products_queryset(
         request.user, ctx["is_global"], "all", active_only=False
     )
-    product = get_object_or_404(scoped_products, pk=product_id)
+    product = get_object_or_404(scoped_products, slug=slug)
     entities_qs, categories_qs, packaging_qs = _product_form_querysets(request.user)
 
     initial = {
@@ -3461,8 +3476,8 @@ def product_edit_view(request, product_id):
 
         product.legal_entities.set(form.cleaned_data["legal_entities"])
         product.packaging.set(form.cleaned_data.get("packaging") or [])
-        messages.success(request, f"Updated product {product}.")
-        return redirect("product_detail", product_id=product.pk)
+        messages.success(request, f"Updated product {product.name} ({product.product_code}).")
+        return redirect("product_detail", slug=product.slug)
 
     cat_map, pkg_map = _product_form_entity_maps(categories_qs, packaging_qs)
     ctx.update(
@@ -3675,6 +3690,67 @@ def _build_imap_url(clean_url, username, password):
     return host_part[:255]
 
 
+def _check_outgoing_connection(host, port, username, password):
+    """Test SMTP connectivity and authentication using submitted credentials."""
+    if not password:
+        return False, "Admin mailbox password is required to verify the SMTP connection."
+    smtp_conn = None
+    try:
+        if port == 465:
+            smtp_conn = smtplib.SMTP_SSL(host, port, timeout=10)
+        else:
+            smtp_conn = smtplib.SMTP(host, port, timeout=10)
+            if port == 587:
+                smtp_conn.ehlo()
+                smtp_conn.starttls()
+                smtp_conn.ehlo()
+        smtp_conn.login(username, password)
+        return True, ""
+    except Exception as exc:
+        return False, str(exc) or exc.__class__.__name__
+    finally:
+        if smtp_conn is not None:
+            try:
+                smtp_conn.quit()
+            except Exception:
+                try:
+                    smtp_conn.close()
+                except Exception:
+                    pass
+
+
+def _check_incoming_connection(imap_url, username, password):
+    """Test IMAP SSL connectivity and authentication using submitted credentials."""
+    if not password:
+        return False, "Document fetching password is required to verify the IMAP connection."
+    clean_url, _ = _split_imap_url(imap_url)
+    candidate = clean_url if "://" in clean_url else f"imap+ssl://{clean_url}"
+    try:
+        parsed = urlsplit(candidate)
+        host = parsed.hostname or ""
+        port = parsed.port or 993
+    except ValueError as exc:
+        return False, f"Invalid IMAP URL or port: {exc}"
+    if not host:
+        return False, "IMAP host is missing."
+
+    mail = None
+    try:
+        mail = imaplib.IMAP4_SSL(host, port, timeout=10)
+        status, _ = mail.login(username, password)
+        if status != "OK":
+            return False, f"IMAP login returned status '{status}'."
+        return True, ""
+    except Exception as exc:
+        return False, str(exc) or exc.__class__.__name__
+    finally:
+        if mail is not None:
+            try:
+                mail.logout()
+            except Exception:
+                pass
+
+
 @login_required
 def mail_config_view(request):
     """View and update outbound SMTP and inbound IMAP QCC mailbox settings independently."""
@@ -3693,12 +3769,12 @@ def mail_config_view(request):
 
     ctx = _shell_context(request, "mail_config")
     out_cfg = (
-        OutgoingMailConfig.objects.order_by("-is_active", "-updated_at").first()
+        OutgoingMailConfig.objects.order_by("-updated_at").first()
         if can_view_outgoing
         else None
     )
     in_cfg = (
-        IncomingMailConfig.objects.order_by("-is_active", "-updated_at").first()
+        IncomingMailConfig.objects.order_by("-updated_at").first()
         if can_view_incoming
         else None
     )
@@ -3750,28 +3826,46 @@ def mail_config_view(request):
                                                    has_smtp_pw=has_smtp_pw)
             if outgoing_form.is_valid():
                 cd = outgoing_form.cleaned_data
+                host = cd["smtp_server"].strip()
+                port = cd["smtp_port"]
+                username = cd["admin_mailbox_email"].strip()
                 new_smtp_pw = cd["admin_mailbox_password"] or (
                     out_cfg.password if out_cfg else "")
+                is_connected, conn_error = _check_outgoing_connection(
+                    host, port, username, new_smtp_pw
+                )
                 if out_cfg is None:
                     out_cfg = OutgoingMailConfig(
                         name="Outbound SMTP Relay",
-                        host=cd["smtp_server"].strip(),
-                        port=cd["smtp_port"],
-                        username=cd["admin_mailbox_email"].strip(),
+                        host=host,
+                        port=port,
+                        username=username,
                         password=new_smtp_pw,
-                        is_active=True,
+                        is_active=is_connected,
                         created_by=request.user,
                         updated_by=request.user,
                     )
                 else:
-                    out_cfg.host = cd["smtp_server"].strip()
-                    out_cfg.port = cd["smtp_port"]
-                    out_cfg.username = cd["admin_mailbox_email"].strip()
+                    out_cfg.host = host
+                    out_cfg.port = port
+                    out_cfg.username = username
                     out_cfg.password = new_smtp_pw
-                    out_cfg.is_active = True
+                    out_cfg.is_active = is_connected
                     out_cfg.updated_by = request.user
                 out_cfg.save()
-                messages.success(request, "Outbound SMTP configuration saved.")
+                OutgoingMailConfig.objects.exclude(pk=out_cfg.pk).filter(
+                    is_active=True
+                ).update(is_active=False)
+                if is_connected:
+                    messages.success(
+                        request,
+                        "Outbound SMTP configuration saved and connection verified.",
+                    )
+                else:
+                    messages.error(
+                        request,
+                        f"Outbound SMTP configuration saved, but connection failed: {conn_error}",
+                    )
                 return redirect("mail_config")
         elif action == "save_incoming":
             if not can_edit_incoming:
@@ -3781,28 +3875,45 @@ def mail_config_view(request):
                                                    has_imap_pw=has_imap_pw)
             if incoming_form.is_valid():
                 cd = incoming_form.cleaned_data
+                imap_url = cd["imap_url"].strip()
+                username = cd["doc_fetching_email"].strip()
                 new_imap_pw = cd["doc_fetching_password"] or existing_imap_pw
                 built_url = _build_imap_url(
-                    cd["imap_url"],
-                    cd["doc_fetching_email"],
+                    imap_url,
+                    username,
                     new_imap_pw,
+                )
+                is_connected, conn_error = _check_incoming_connection(
+                    imap_url, username, new_imap_pw
                 )
                 if in_cfg is None:
                     in_cfg = IncomingMailConfig(
                         name="Inbound IMAP QCC",
                         url=built_url,
-                        username=cd["doc_fetching_email"].strip(),
-                        is_active=True,
+                        username=username,
+                        is_active=is_connected,
                         created_by=request.user,
                         updated_by=request.user,
                     )
                 else:
                     in_cfg.url = built_url
-                    in_cfg.username = cd["doc_fetching_email"].strip()
-                    in_cfg.is_active = True
+                    in_cfg.username = username
+                    in_cfg.is_active = is_connected
                     in_cfg.updated_by = request.user
                 in_cfg.save()
-                messages.success(request, "Inbound IMAP configuration saved.")
+                IncomingMailConfig.objects.exclude(pk=in_cfg.pk).filter(
+                    is_active=True
+                ).update(is_active=False)
+                if is_connected:
+                    messages.success(
+                        request,
+                        "Inbound IMAP configuration saved and connection verified.",
+                    )
+                else:
+                    messages.error(
+                        request,
+                        f"Inbound IMAP configuration saved, but connection failed: {conn_error}",
+                    )
                 return redirect("mail_config")
         else:
             if not (can_edit_outgoing or can_edit_incoming):
@@ -3818,6 +3929,10 @@ def mail_config_view(request):
             "can_edit_incoming": can_edit_incoming,
             "outgoing_form": outgoing_form,
             "incoming_form": incoming_form,
+            "outgoing_configured": out_cfg is not None,
+            "outgoing_connected": bool(out_cfg and out_cfg.is_active),
+            "incoming_configured": in_cfg is not None,
+            "incoming_connected": bool(in_cfg and in_cfg.is_active),
             "outgoing_updated_at": out_cfg.updated_at if out_cfg else None,
             "incoming_updated_at": in_cfg.updated_at if in_cfg else None,
         }
