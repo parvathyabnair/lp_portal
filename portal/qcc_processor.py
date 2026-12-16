@@ -284,7 +284,6 @@ def process_queue_item(queue_item: BatchUploadQueue) -> Batch:
             queue_item.file_hash = file_hash
             queue_item.save(update_fields=["file_hash", "updated_at"])
 
-        # 1. SHA-256 duplicate file check against already parsed/processed items
         dup_item = find_existing_hash_match(
             file_hash,
             exclude_queue_id=queue_item.pk,
@@ -301,11 +300,10 @@ def process_queue_item(queue_item: BatchUploadQueue) -> Batch:
                 else ""
             )
             raise QccValidationError(
-                f"Duplicate file: identical PDF (SHA-256 {file_hash[:12]}) was already processed "
+                f"Duplicate file: identical PDF was already processed "
                 f"as '{dup_item.filename}'{batch_suffix}."
             )
 
-        # 2. Extract and validate QCC fields via XML templates
         parsed = parse_with_templates(queue_item.file)
         product = match_product(parsed["product_name"])
         doc_type = DocumentType.objects.filter(code="QCC").first()
@@ -329,7 +327,6 @@ def process_queue_item(queue_item: BatchUploadQueue) -> Batch:
             ]
         )
 
-        # 3. Unique batch_number check (never overwrite/remove existing Batch documents)
         existing_batch = (
             Batch.objects.filter(batch_number__iexact=batch_number)
             .select_related("product")
@@ -418,7 +415,7 @@ def enqueue_qcc_pdf(
     if dup is not None:
         batch_info = f" (Batch {dup.matched_batch.batch_number})" if dup.matched_batch else ""
         reason = (
-            f"Duplicate file: identical PDF (SHA-256 {file_hash[:12]}) was already "
+            f"Duplicate file: identical PDF was already "
             f"{dup.get_status_display().lower()} as '{dup.filename}'{batch_info}."
         )
         item = BatchUploadQueue.objects.create(
