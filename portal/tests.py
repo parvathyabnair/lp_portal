@@ -295,11 +295,7 @@ class CustomerPortalViewsTests(TestCase):
 
     def test_customer_dashboard_shows_overview_and_counts(self):
         response = self.client.get(reverse("dashboard"))
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Products Catalog")
-        self.assertContains(response, "Terra Vega SDS Canada")
-        self.assertNotContains(response, "Germany SDS")
-        self.assertNotContains(response, "Pending LP Approvals")
+        self.assertRedirects(response, reverse("products"))
 
     def test_products_catalog_and_detail_scoped_to_customer_entity(self):
         resp = self.client.get(reverse("products"))
