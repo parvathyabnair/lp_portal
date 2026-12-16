@@ -1130,7 +1130,7 @@ class OutgoingMailConfigForm(forms.Form):
         ),
     )
     admin_mailbox_email = forms.CharField(
-        label=_("Admin Mailbox Email"),
+        label=_("Username"),
         max_length=50,
         required=True,
         widget=forms.EmailInput(
@@ -1143,7 +1143,7 @@ class OutgoingMailConfigForm(forms.Form):
         ),
     )
     admin_mailbox_password = forms.CharField(
-        label=_("Admin Mailbox Password"),
+        label=_("Password"),
         max_length=255,
         required=False,
         strip=False,
@@ -1186,7 +1186,7 @@ class IncomingMailConfigForm(forms.Form):
         ),
     )
     doc_fetching_email = forms.CharField(
-        label=_("Document Fetching Email"),
+        label=_("Username"),
         max_length=50,
         required=True,
         widget=forms.EmailInput(
@@ -1199,7 +1199,7 @@ class IncomingMailConfigForm(forms.Form):
         ),
     )
     doc_fetching_password = forms.CharField(
-        label=_("Document Fetching Password"),
+        label=_("Password"),
         max_length=255,
         required=False,
         strip=False,

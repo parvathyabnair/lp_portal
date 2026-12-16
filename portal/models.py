@@ -11,6 +11,7 @@ from django.db import models
 from django.db.models.signals import m2m_changed, post_save
 from django.dispatch import receiver
 from django.utils import timezone
+from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _
 
 
@@ -42,6 +43,35 @@ class AuditModel(models.Model):
     class Meta:
         abstract = True
 
+
+class SluggedModel(models.Model):
+    """Abstract mixin providing an auto-generated, unique URL slug."""
+
+    slug = models.SlugField(max_length=255, unique=True, blank=True)
+    RESERVED_SLUGS = frozenset()
+
+    class Meta:
+        abstract = True
+
+    def get_slug_source(self):
+        return getattr(self, "name", "") or ""
+
+    def _build_unique_slug(self):
+        base = (slugify(self.get_slug_source()) or "item")[:240].rstrip("-") or "item"
+        if base in self.RESERVED_SLUGS:
+            base = f"{base}-item"
+        candidate = base
+        counter = 2
+        model_cls = type(self)
+        while model_cls.objects.exclude(pk=self.pk).filter(slug=candidate).exists():
+            candidate = f"{base}-{counter}"
+            counter += 1
+        return candidate
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = self._build_unique_slug()
+        super().save(*args, **kwargs)
 
 class LegalEntity(AuditModel):
     """
@@ -248,7 +278,7 @@ class ProductCategory(AuditModel):
         return f"{self.name} ({self.code})"
 
 
-class ProductPackaging(AuditModel):
+class ProductPackaging(AuditModel, SluggedModel):
     """Product packaging variants (e.g., Volume or Size) owned/shared by LegalEntity records."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -259,6 +289,7 @@ class ProductPackaging(AuditModel):
     code = models.CharField(max_length=50, unique=True, db_index=True)
     name = models.CharField(max_length=100)
     description = models.TextField(blank=True)
+    RESERVED_SLUGS = frozenset({"create"})
 
     class Meta:
         db_table = "product_packaging"
@@ -268,8 +299,11 @@ class ProductPackaging(AuditModel):
     def __str__(self):
         return f"{self.name} ({self.code})"
 
+    def get_slug_source(self):
+        return self.name or self.code
 
-class Product(AuditModel):
+
+class Product(AuditModel, SluggedModel):
     """Master product catalog owned by one or more LegalEntity records."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -294,6 +328,7 @@ class Product(AuditModel):
     usage_instructions = models.TextField(blank=True)
     image = models.ImageField(upload_to="products/", null=True, blank=True)
     is_active = models.BooleanField(default=True, db_index=True)
+    RESERVED_SLUGS = frozenset({"create", "categories", "packaging"})
 
     class Meta:
         db_table = "products"
@@ -309,12 +344,13 @@ class Product(AuditModel):
     def __str__(self):
         return f"{self.name} ({self.product_code})" if self.product_code else self.name
 
+    def get_slug_source(self):
+        return self.name or self.product_code
 
-class Document(AuditModel):
+
+class Document(AuditModel, SluggedModel):
     """
-    Compliance, safety, and regulatory documentation with lifecycle stages and
-    conditional uniqueness guaranteeing at most 1 published document per
-    (product, country, doc_type).
+    Document master.
     """
 
     class Status(models.TextChoices):
@@ -367,6 +403,7 @@ class Document(AuditModel):
         blank=True,
         related_name="reviewed_documents",
     )
+    RESERVED_SLUGS = frozenset({"upload", "types", "download-zip"})
 
     class Meta:
         db_table = "documents"
@@ -391,6 +428,14 @@ class Document(AuditModel):
         if not self.file or not self.file.name:
             return ""
         return Path(self.file.name).name
+
+    def get_slug_source(self):
+        parts = [self.title]
+        if self.country_id:
+            parts.append(self.country_id)
+        if self.doc_type_id:
+            parts.append(self.doc_type_id)
+        return " ".join(parts)
 
 
 class Batch(AuditModel):
@@ -493,7 +538,7 @@ class OutgoingMailConfig(AuditModel):
     name = models.CharField(max_length=50)
     username = models.CharField(max_length=50)
     password = models.CharField(max_length=255)
-    is_active = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=False)
 
     class Meta:
         db_table = "outgoing_mail_configurations"
@@ -510,7 +555,7 @@ class IncomingMailConfig(AuditModel):
     url = models.CharField(max_length=255)
     name = models.CharField(max_length=50)
     username = models.CharField(max_length=50)
-    is_active = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=False)
 
     class Meta:
         db_table = "incoming_mail_configurations"

@@ -53,9 +53,9 @@
         <div class="mt-0.5 text-xs font-mono text-slate-600">{{ document.filename }}</div>
       </div>
       <div class="flex items-center gap-3 text-xs font-semibold shrink-0">
-        <a href="{% url 'document_preview' document.pk %}" target="_blank" rel="noopener"
+        <a href="{% url 'document_preview' document.slug %}" target="_blank" rel="noopener"
           class="text-[#0f766e] hover:underline">Preview Inline</a>
-        <a href="{% url 'document_download' document.pk %}"
+        <a href="{% url 'document_download' document.slug %}"
           class="text-slate-700 hover:underline">Download PDF</a>
       </div>
     </div>

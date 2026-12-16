@@ -82,7 +82,7 @@
           <tr class="hover:bg-slate-50/80 transition-colors">
             <td class="py-3.5 px-6 whitespace-nowrap">
               {% if perms.portal.view_productpackaging %}
-              <a href="{% url 'product_packaging_detail' item.pk %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
+              <a href="{% url 'product_packaging_detail' item.slug %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
                 class="inline-flex items-center px-2 py-0.5 rounded bg-teal-50 hover:bg-teal-100 text-[#0f766e] font-mono text-xs font-semibold transition-colors">
                 {{ item.code }}
               </a>
