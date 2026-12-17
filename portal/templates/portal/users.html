@@ -63,6 +63,24 @@
   </div>
   {% endif %}
 
+  <form method="get" action="{% url 'users' %}"
+    class="bg-white rounded-xl border border-slate-200 p-3 flex flex-col sm:flex-row gap-3">
+    <input type="hidden" name="status" value="{{ status_tab }}">
+    {% if selected_entity_id != "all" %}
+    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+    {% endif %}
+    <input name="q" type="search" value="{{ search_query }}" placeholder="Filter users by name, email, or company..."
+      class="flex-1 px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:border-[#0f766e]">
+    <div class="flex items-center gap-2">
+      <button type="submit"
+        class="px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white cursor-pointer">Filter</button>
+      {% if search_query %}
+      <a href="{% url 'users' %}?status={{ status_tab }}{% if selected_entity_id != 'all' %}&amp;entity={{ selected_entity_id|urlencode }}{% endif %}"
+        class="px-3 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50">Reset</a>
+      {% endif %}
+    </div>
+  </form>
+
   <!-- Status Navigation Tabs -->
   <nav aria-label="User status filter" class="border-b border-slate-200 flex items-center gap-1 overflow-x-auto">
     {% for tab in tabs %}

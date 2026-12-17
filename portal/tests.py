@@ -2533,3 +2533,162 @@ class SluggedUrlTests(TestCase):
                     {"doc_ids": [str(doc.pk)], "product_id": str(p1.pk)},
                 )
                 self.assertRedirects(zip_resp, reverse("product_detail", args=[p1.slug]))
+
+
+class GlobalSearchTests(TestCase):
+    """Tests for permission-aware and entity/country-scoped /search/ global search."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.media_override = override_settings(MEDIA_ROOT=self.temp_dir.name)
+        self.media_override.enable()
+        self.addCleanup(self.media_override.disable)
+
+        self.entity_ca = LegalEntity.objects.create(code="CA", name="CANNA Canada")
+        self.entity_de = LegalEntity.objects.create(code="DE", name="CANNA Germany")
+        self.country_ca = Country.objects.create(
+            code="CA", name="Canada", legal_entity=self.entity_ca
+        )
+        self.country_de = Country.objects.create(
+            code="DE", name="Germany", legal_entity=self.entity_de
+        )
+        self.category = ProductCategory.objects.create(code="NUT", name="Nutrients")
+        self.category.legal_entities.add(self.entity_ca, self.entity_de)
+
+        self.prod_ca = Product.objects.create(
+            category=self.category, product_code="TV-CA", name="Terra Vega CA"
+        )
+        self.prod_ca.legal_entities.add(self.entity_ca)
+
+        self.prod_de = Product.objects.create(
+            category=self.category, product_code="TV-DE", name="Terra Vega DE"
+        )
+        self.prod_de.legal_entities.add(self.entity_de)
+
+        self.dt_sds = DocumentType.objects.create(
+            code="SDS", name="Safety Data Sheet", has_product=True, has_country=True
+        )
+        self.dt_qcc = DocumentType.objects.create(
+            code="QCC", name="Quality Control Certificate", has_batch_no=True, has_product=True
+        )
+
+        self.doc_ca_pub = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_sds,
+            title="Terra Vega SDS Published",
+            file=SimpleUploadedFile("ca_pub.pdf", b"%PDF-1.4", content_type="application/pdf"),
+            status=Document.Status.PUBLISHED,
+        )
+        self.doc_ca_pending = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_sds,
+            title="Terra Vega SDS Pending",
+            file=SimpleUploadedFile("ca_pend.pdf", b"%PDF-1.4", content_type="application/pdf"),
+            status=Document.Status.PENDING_REVIEW,
+        )
+        self.doc_de_pub = Document.objects.create(
+            product=self.prod_de,
+            country=self.country_de,
+            doc_type=self.dt_sds,
+            title="Terra Vega DE Published",
+            file=SimpleUploadedFile("de_pub.pdf", b"%PDF-1.4", content_type="application/pdf"),
+            status=Document.Status.PUBLISHED,
+        )
+
+        self.batch_rel = Batch.objects.create(
+            product=self.prod_ca,
+            doc_type=self.dt_qcc,
+            batch_number="CA-24118",
+            status=Batch.Status.RELEASED,
+        )
+        self.batch_quar = Batch.objects.create(
+            product=self.prod_ca,
+            doc_type=self.dt_qcc,
+            batch_number="CA-99999",
+            status=Batch.Status.QUARANTINE,
+        )
+
+        self.admin = User.objects.create_superuser(
+            email="terra-admin@canna.com",
+            password="Password123!",
+        )
+        self.user_ca = User.objects.create_user(
+            email="terra-buyer@northstar.ca",
+            password="Password123!",
+            first_name="Terra",
+            last_name="Buyer",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.user_ca.countries.set([self.country_ca])
+
+    def test_user_with_no_search_permissions_gets_200_and_empty_access_notice(self):
+        self.client.force_login(self.user_ca)
+        resp = self.client.get(reverse("global_search"), {"q": "Terra"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(
+            resp,
+            "Your account does not currently have search permissions for any portal modules.",
+        )
+        self.assertNotContains(resp, "Terra Vega CA")
+        self.assertNotContains(resp, "Terra Vega SDS Published")
+
+    def test_product_only_user_searches_only_in_scope_products(self):
+        perm_view_prod = Permission.objects.get(
+            content_type__app_label="portal", codename="view_product"
+        )
+        self.user_ca.user_permissions.add(perm_view_prod)
+        self.client.force_login(self.user_ca)
+
+        resp = self.client.get(reverse("global_search"), {"q": "Terra"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Products (1)")
+        self.assertContains(resp, "Terra Vega CA")
+        self.assertNotContains(resp, "Terra Vega DE")
+        self.assertNotIn("documents", resp.context["sections"])
+        self.assertNotIn("users", resp.context["sections"])
+        self.assertNotIn("entities", resp.context["sections"])
+        self.assertNotContains(resp, "terra-admin@canna.com")
+        self.assertNotContains(resp, "CANNA Canada")
+        self.assertContains(resp, 'placeholder="Search products..."')
+
+    def test_customer_with_product_doc_and_batch_respects_publish_and_no_batch_search(self):
+        perms = Permission.objects.filter(
+            content_type__app_label="portal",
+            codename__in=["view_product", "view_document", "view_batch"],
+        )
+        self.user_ca.user_permissions.set(perms)
+        self.client.force_login(self.user_ca)
+
+        resp = self.client.get(reverse("global_search"), {"q": "Terra"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Products (1)")
+        self.assertContains(resp, "Documents (1)")
+        self.assertContains(resp, "Terra Vega SDS Published")
+        self.assertNotContains(resp, "Terra Vega SDS Pending")
+        self.assertNotContains(resp, "Terra Vega DE Published")
+        self.assertContains(resp, 'placeholder="Search products, documents..."')
+
+        # Global search excludes Batch records even with view_batch
+        for batch_q in ("24118", "ca-24118", "CA-99999"):
+            batch_resp = self.client.get(reverse("global_search"), {"q": batch_q})
+            self.assertEqual(batch_resp.status_code, 200)
+            self.assertEqual(batch_resp.context["total_results"], 0)
+            self.assertNotIn("batches", batch_resp.context["sections"])
+
+    def test_global_admin_searches_across_all_permitted_modules(self):
+        self.client.force_login(self.admin)
+        resp = self.client.get(reverse("global_search"), {"q": "Terra"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Products (2)")
+        self.assertContains(resp, "Documents (3)")
+        self.assertContains(resp, "Users (2)")
+        self.assertContains(resp, "terra-buyer@northstar.ca")
+
+        ent_resp = self.client.get(reverse("global_search"), {"q": "Canada"})
+        self.assertEqual(ent_resp.status_code, 200)
+        self.assertContains(ent_resp, "Entities &amp; Countries")
+        self.assertContains(ent_resp, "CANNA Canada")

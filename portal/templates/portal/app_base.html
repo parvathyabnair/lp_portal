@@ -86,8 +86,10 @@
         {% if can_view_products %}
         <a href="{% url 'products' %}" {% if active_section == "products" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'products' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
-          <svg class="w-4 h-4 shrink-0 {% if active_section == 'products' %}text-[#0f766e]{% else %}text-slate-400{% endif %}" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg
+            class="w-4 h-4 shrink-0 {% if active_section == 'products' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true">
             <path d="m7.5 4.27 9 5.15" />
             <path
               d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
@@ -101,8 +103,10 @@
         {% if can_view_documents or perms.portal.add_document %}
         <a href="{% if can_view_documents %}{% url 'documents' %}{% else %}{% url 'document_upload' %}{% endif %}" {% if active_section == "documents" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'documents' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
-          <svg class="w-4 h-4 shrink-0 {% if active_section == 'documents' %}text-[#0f766e]{% else %}text-slate-400{% endif %}" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg
+            class="w-4 h-4 shrink-0 {% if active_section == 'documents' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true">
             <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
             <path d="M14 2v4a2 2 0 0 0 2 2h4" />
             <path d="M10 9H8" />
@@ -116,8 +120,10 @@
         {% if can_view_batches %}
         <a href="{% url 'batches' %}" {% if active_section == "batches" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'batches' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
-          <svg class="w-4 h-4 shrink-0 {% if active_section == 'batches' %}text-[#0f766e]{% else %}text-slate-400{% endif %}" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg
+            class="w-4 h-4 shrink-0 {% if active_section == 'batches' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true">
             <path
               d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2" />
             <path d="M8.5 2h7" />
@@ -130,8 +136,10 @@
         {% if perms.portal.view_legalentity or perms.portal.view_country %}
         <a href="{% url 'entities' %}" {% if active_section == "entities" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'entities' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
-          <svg class="w-4 h-4 shrink-0 {% if active_section == 'entities' %}text-[#0f766e]{% else %}text-slate-400{% endif %}" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg
+            class="w-4 h-4 shrink-0 {% if active_section == 'entities' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true">
             <path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z" />
             <path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2" />
             <path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2" />
@@ -257,7 +265,8 @@
             {% endif %}
             {% if can_view_documents or perms.portal.add_document %}
             <li>
-              <a href="{% if can_view_documents %}{% url 'documents' %}{% else %}{% url 'document_upload' %}{% endif %}" {% if active_section == 'documents' %}aria-current="page"{% endif %}
+              <a href="{% if can_view_documents %}{% url 'documents' %}{% else %}{% url 'document_upload' %}{% endif %}"
+                {% if active_section == 'documents' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'documents' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Documents</a>
             </li>
             {% endif %}
@@ -277,7 +286,8 @@
             {% if perms.portal.view_outgoingmailconfig or perms.portal.view_incomingmailconfig %}
             <li>
               <a href="{% url 'mail_config' %}" {% if active_section == 'mail_config' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'mail_config' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Email Configuration</a>
+                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'mail_config' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Email
+                Configuration</a>
             </li>
             {% endif %}
             {% if perms.portal.view_user %}
@@ -296,12 +306,14 @@
             {% if perms.portal.view_activity_log %}
             <li>
               <a href="{% url 'activity_log' %}" {% if active_section == 'activity' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'activity' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Activity Log</a>
+                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'activity' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Activity
+                Log</a>
             </li>
             {% endif %}
             <li>
               <a href="{% url 'profile' %}" {% if active_section == 'profile' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'profile' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">My Profile</a>
+                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'profile' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">My
+                Profile</a>
             </li>
             {% if request.user.is_staff %}
             <li><a href="/admin/" class="block px-3 py-2 rounded-lg text-sm text-slate-700 hover:bg-slate-50">Django
@@ -309,25 +321,21 @@
             {% endif %}
           </ul>
 
-          <!-- Search Bar -->
+          <!-- Global Search Bar -->
           <search class="relative flex-1 max-w-xl">
-            <form method="get"
-              action="{% if active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% elif active_section == 'activity' %}{% url 'activity_log' %}{% elif show_customer_overview or not can_view_dashboard %}{% url 'products' %}{% else %}{% url 'dashboard' %}{% endif %}"
-              class="relative">
+            <form method="get" action="{% url 'global_search' %}" class="relative">
               {% if selected_entity_id != "all" %}
               <input type="hidden" name="entity" value="{{ selected_entity_id }}">
               {% endif %}
-              {% if active_section == 'users' and status_tab %}
-              <input type="hidden" name="status" value="{{ status_tab }}">
-              {% endif %}
-              <label for="id_global_search" class="sr-only">Search portal</label>
+              <label for="id_global_search" class="sr-only">Global search</label>
               <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <circle cx="11" cy="11" r="8" />
                 <path d="m21 21-4.3-4.3" />
               </svg>
-              <input id="id_global_search" name="q" type="search" value="{{ request.GET.q|default:'' }}"
-                placeholder="{% if active_section == 'batches' %}Enter exact Batch / Lot Number ...{% elif active_section == 'documents' %}Search documents by title, filename, product, or batch...{% elif active_section == 'entities' %}Search legal entities or countries...{% elif active_section == 'activity' %}Filter activity log by actor, action, entity, or detail...{% elif active_section == 'products' or show_customer_overview or not can_view_dashboard %}Search products by name or code...{% else %}Search pending users or batch filenames...{% endif %}"
+              <input id="id_global_search" name="q" type="search"
+                value="{% if active_section == 'search' %}{{ request.GET.q|default:'' }}{% endif %}"
+                placeholder="{{ global_search_placeholder }}"
                 class="w-full pl-10 pr-10 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#0f766e]">
               <span
                 class="hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-mono text-slate-400 bg-white border border-slate-200 rounded">/</span>
@@ -337,11 +345,11 @@
 
         <!-- Right Header Controls -->
         <div class="flex items-center gap-3 shrink-0">
-<!--          <div-->
-<!--            class="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-200 rounded-lg">-->
-<!--            <span class="text-[#0f766e] font-semibold" aria-hidden="true">●</span>-->
-<!--            <span class="font-semibold text-slate-900">{{ role_label }}</span>-->
-<!--          </div>-->
+          <!--          <div-->
+          <!--            class="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-200 rounded-lg">-->
+          <!--            <span class="text-[#0f766e] font-semibold" aria-hidden="true">●</span>-->
+          <!--            <span class="font-semibold text-slate-900">{{ role_label }}</span>-->
+          <!--          </div>-->
 
           <!-- Account Popover -->
           <button type="button" popovertarget="account-menu" popovertargetaction="toggle" aria-controls="account-menu"
