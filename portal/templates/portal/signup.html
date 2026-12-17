@@ -4,21 +4,14 @@
 {% block card_width %}max-w-xl{% endblock %}
 
 {% block card_header %}
+{% if not submitted and not invalid_link %}
 <div class="mb-6">
-  {% if not submitted %}
-  <a
-    href="{% url 'login' %}"
-    class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-[#016b67] focus-visible:outline-2 focus-visible:outline-[#016b67] rounded"
-  >
-    <span aria-hidden="true">&larr;</span>
-    <span>Back to Sign in</span>
-  </a>
-  {% endif %}
-  <h1 class="{% if not submitted %}mt-3 {% endif %}text-2xl font-bold text-slate-900">Licensed Producer Registration</h1>
+  <h1 class="text-2xl font-bold text-slate-900">LP Portal Account</h1>
   <p class="mt-1 text-sm text-slate-600">
-    Submit your facility details. Your regional CANNA team will review and approve access.
+    Create your account to request portal access. Your regional CANNA team will review and approve your registration.
   </p>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -27,18 +20,12 @@
     <p class="font-semibold">Invitation link is invalid or has already been used.</p>
     <p>Please ask your administrator to resend an invitation.</p>
   </div>
-  <a
-    href="{% url 'login' %}"
-    class="mt-6 flex w-full min-h-12 items-center justify-center rounded-lg bg-[#00a09d] px-4 py-2.5 text-base font-semibold text-white hover:bg-[#016b67]"
-  >
-    Back to Sign in
-  </a>
 {% elif submitted %}
   <div role="status" class="rounded-lg border border-teal-200 bg-teal-50 p-4 text-sm text-teal-950 space-y-2">
     <p class="font-semibold">Registration submitted and awaiting approval.</p>
     <p>
       Your request for <strong>{{ created_user.email }}</strong> is currently
-      <strong>{{ created_user.get_status_display }}</strong>. Your regional CANNA team will review and approve your access before you can sign in.
+      <strong>{{ created_user.get_status_display }}</strong>. You will receive an email notification once your account is approved and ready for sign-in.
     </p>
   </div>
 {% else %}
@@ -71,6 +58,16 @@
         {{ form.last_name }}
         {% if form.last_name.errors %}
           <p id="id_last_name_error" class="mt-1 text-xs text-red-600">{{ form.last_name.errors|join:", " }}</p>
+        {% endif %}
+      </div>
+
+      <div class="sm:col-span-2">
+        <label for="{{ form.company_name.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+          {{ form.company_name.label }}{% if form.company_name.field.required %} <span aria-hidden="true" class="text-red-600">*</span>{% endif %}
+        </label>
+        {{ form.company_name }}
+        {% if form.company_name.errors %}
+          <p id="id_company_name_error" class="mt-1 text-xs text-red-600">{{ form.company_name.errors|join:", " }}</p>
         {% endif %}
       </div>
 
@@ -142,7 +139,7 @@
       <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
       </svg>
-      <span>Submit LP Registration</span>
+      <span>Submit Registration</span>
     </button>
   </form>
 {% endif %}

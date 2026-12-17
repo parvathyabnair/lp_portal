@@ -3,7 +3,6 @@ import io
 import mimetypes
 import smtplib
 import zipfile
-from collections import defaultdict
 from pathlib import Path
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
@@ -56,6 +55,7 @@ from .forms import (
     ProductForm,
     ProductPackagingForm,
     ProfileUpdateForm,
+    is_customer_role_group,
 )
 from .models import (
     Batch,
@@ -384,10 +384,14 @@ def _serve_file_response(file_field, as_attachment=False):
 
 def _user_display_role(user):
     """Return display label from assigned Group template, or fallback label."""
-    group = user.groups.first()
-    if group:
-        return group.name
-    return "Superuser" if user.is_superuser else "Custom Permissions"
+    groups = list(user.groups.all())
+    if groups:
+        return groups[0].name
+    if user.is_superuser:
+        return "Superuser"
+    if user.status == User.Status.PENDING_APPROVAL:
+        return "Role required"
+    return "Custom Permissions"
 
 
 _MANAGED_PERM_FILTER = Q(content_type__app_label="portal") | Q(
@@ -441,28 +445,6 @@ def _assignable_groups_queryset(user, assignable_perms):
     return Group.objects.filter(pk__in=permitted_group_ids).order_by("name")
 
 
-def _grouped_permissions(perms_qs):
-    """Group Permission objects by model verbose name for clean UI checklists."""
-    grouped = defaultdict(list)
-    for perm in perms_qs:
-        model_cls = perm.content_type.model_class()
-        label = (
-            str(model_cls._meta.verbose_name_plural).title()
-            if model_cls
-            else perm.content_type.name.title()
-        )
-        grouped[label].append(perm)
-    return list(grouped.items())
-
-
-def _group_perm_map(groups_qs, allowed_perm_ids):
-    """Map group ID strings to lists of assignable portal permission IDs."""
-    return {
-        str(g.pk): [p.pk for p in g.permissions.all() if p.pk in allowed_perm_ids]
-        for g in groups_qs
-    }
-
-
 def _shell_context(request, active_section):
     """Shared sidebar & topbar context for authenticated portal pages."""
     user = request.user
@@ -498,6 +480,28 @@ def _shell_context(request, active_section):
     }
 
 
+def _resolve_portal_from_email():
+    """Return configured sender email, preferring active OutgoingMailConfig over Django's default."""
+    configured = getattr(settings, "DEFAULT_FROM_EMAIL", "") or ""
+    if configured and configured != "webmaster@localhost":
+        return configured
+    cfg = OutgoingMailConfig.objects.filter(is_active=True).order_by("-updated_at").first()
+    if cfg and "@" in cfg.username:
+        return cfg.username
+    return configured or "noreply@canna.com"
+
+
+def _send_portal_email(recipient_email, subject, message):
+    """Send a portal notification email without failing requests on SMTP errors."""
+    send_mail(
+        subject=subject,
+        message=message,
+        from_email=_resolve_portal_from_email(),
+        recipient_list=[recipient_email],
+        fail_silently=True,
+    )
+
+
 def _send_invitation_email(request, invited_user):
     """Generate a single-use invitation link and email it to the invited user."""
     uidb64 = urlsafe_base64_encode(force_bytes(invited_user.pk))
@@ -513,14 +517,26 @@ def _send_invitation_email(request, invited_user):
         f"{invite_url}\n\n"
         f"If you did not expect this invitation, please ignore this email."
     )
-    send_mail(
-        subject=subject,
-        message=message,
-        from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@canna.com"),
-        recipient_list=[invited_user.email],
-        fail_silently=True,
-    )
+    _send_portal_email(invited_user.email, subject, message)
     return invite_url
+
+
+def _send_approval_email(request, approved_user):
+    """Send an approval confirmation email with the portal login URL."""
+    login_url = request.build_absolute_uri(reverse("login"))
+    recipient_name = (approved_user.first_name or "").strip()
+    greeting = f"Hello {recipient_name}," if recipient_name else "Hello,"
+    _send_portal_email(
+        recipient_email=approved_user.email,
+        subject="Your CANNA LP Portal account has been approved",
+        message=(
+            f"{greeting}\n\n"
+            f"Your CANNA LP Portal account has been approved.\n"
+            f"Try logging in using the link below:\n\n"
+            f"{login_url}\n\n"
+            f"If you have any questions, please contact your regional CANNA team."
+        ),
+    )
 
 
 def _scoped_users_queryset(request, is_global, selected_entity_id):
@@ -583,6 +599,7 @@ def _build_users_context(
         "all": len(all_scoped_users),
     }
     for u in all_scoped_users:
+        u.has_role_group = len(list(u.groups.all())) > 0
         u.display_role = _user_display_role(u)
         u.is_invited = u.status == User.Status.PENDING_APPROVAL and not u.has_usable_password()
         u.perm_ids_csv = ",".join(str(p.pk) for p in u.user_permissions.all())
@@ -614,27 +631,44 @@ def _build_users_context(
     assignable_countries = _assignable_countries_queryset(request, is_global)
     assignable_perms = _assignable_permissions_queryset(request.user)
     assignable_groups = _assignable_groups_queryset(request.user, assignable_perms)
-    allowed_perm_ids = set(assignable_perms.values_list("pk", flat=True))
+    role_groups = list(assignable_groups)
+    for grp in role_groups:
+        grp.is_customer_role = is_customer_role_group(grp)
 
     if invite_form is None:
         invite_form = InviteUserForm()
     invite_form.fields["country"].queryset = assignable_countries
 
     if create_form is None:
-        create_form = CreateUserForm(
-            role_queryset=assignable_groups,
-            perm_queryset=assignable_perms,
-        )
+        create_form = CreateUserForm(role_queryset=assignable_groups)
     create_form.fields["countries"].queryset = assignable_countries
+
+    selected_create_countries = set()
+    if create_form.is_bound:
+        raw_data = create_form.data
+        if hasattr(raw_data, "getlist"):
+            selected_create_countries = {v for v in raw_data.getlist("countries") if v}
+        elif isinstance(raw_data, dict):
+            raw_countries = raw_data.get("countries") or []
+            if isinstance(raw_countries, str):
+                selected_create_countries = {raw_countries} if raw_countries else set()
+            else:
+                selected_create_countries = {v for v in raw_countries if v}
 
     tabs = [
         {"id": "pending_approval", "label": "Pending approval", "count": counts["pending_approval"]},
-        {"id": "invited", "label": "User action needed", "count": counts["invited"]},
+        {"id": "invited", "label": "Invite sent", "count": counts["invited"]},
         {"id": "active", "label": "Active", "count": counts["active"]},
-        {"id": "inactive", "label": "Deactivated", "count": counts["inactive"]},
+        {"id": "inactive", "label": "Inactive", "count": counts["inactive"]},
         {"id": "rejected", "label": "Rejected", "count": counts["rejected"]},
         {"id": "all", "label": "All", "count": counts["all"]},
     ]
+
+    pending_missing_role = any(
+        not u.has_role_group
+        for u in filtered_users
+        if u.status == User.Status.PENDING_APPROVAL and not u.is_invited
+    )
 
     last_invite = request.session.pop("last_invite_link", None)
     ctx.update(
@@ -642,10 +676,10 @@ def _build_users_context(
             "status_tab": status_tab,
             "tabs": tabs,
             "users_list": filtered_users,
+            "pending_missing_role": pending_missing_role,
             "assignable_countries": assignable_countries,
-            "role_groups": assignable_groups,
-            "grouped_permissions": _grouped_permissions(assignable_perms),
-            "group_perm_map": _group_perm_map(assignable_groups, allowed_perm_ids),
+            "role_groups": role_groups,
+            "selected_create_countries": selected_create_countries,
             "invite_form": invite_form,
             "create_form": create_form,
             "open_modal": open_modal,
@@ -722,6 +756,7 @@ def _render_customer_registration(request, invited_user=None, invalid_link=False
         initial = {
             "first_name": invited_user.first_name,
             "last_name": invited_user.last_name,
+            "company_name": invited_user.company_name,
             "email": invited_user.email,
             "country": first_country.pk if first_country else "",
         }
@@ -824,7 +859,8 @@ def _send_password_reset_email(request, user):
         reverse("password_reset_confirm", kwargs={"uidb64": uid, "token": token})
     )
     recipient_name = user.first_name or user.email
-    send_mail(
+    _send_portal_email(
+        recipient_email=user.email,
         subject="Reset your CANNA LP Portal password",
         message=(
             f"Hello {recipient_name},\n\n"
@@ -833,9 +869,6 @@ def _send_password_reset_email(request, user):
             f"{reset_url}\n\n"
             f"If you did not request this change, you can safely ignore this email."
         ),
-        from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@canna.com"),
-        recipient_list=[user.email],
-        fail_silently=True,
     )
 
 
@@ -1503,7 +1536,7 @@ def invite_user_view(request):
 @require_POST
 @permission_required("portal.add_user", raise_exception=True)
 def create_user_view(request):
-    """Create a user directly with Group template (optional) and per-user permissions."""
+    """Create a user directly with mandatory Company Name and Role Template."""
     is_global = _is_global_scope(request.user)
     assignable_perms = _assignable_permissions_queryset(request.user)
     assignable_groups = _assignable_groups_queryset(request.user, assignable_perms)
@@ -1511,7 +1544,6 @@ def create_user_view(request):
     form = CreateUserForm(
         request.POST,
         role_queryset=assignable_groups,
-        perm_queryset=assignable_perms,
     )
     form.fields["countries"].queryset = _assignable_countries_queryset(request, is_global)
 
@@ -1533,6 +1565,7 @@ def create_user_view(request):
         password=form.cleaned_data["password"],
         first_name=form.cleaned_data.get("first_name", "").strip(),
         last_name=form.cleaned_data.get("last_name", "").strip(),
+        company_name=form.cleaned_data["company_name"],
         phone=form.cleaned_data.get("phone", "").strip(),
         status=User.Status.ACTIVE,
         is_active=True,
@@ -1545,10 +1578,12 @@ def create_user_view(request):
     )
     if group:
         new_user.groups.add(group)
-
-    selected_perms = form.cleaned_data.get("permissions")
-    if selected_perms:
-        new_user.user_permissions.set(selected_perms)
+        _sync_group_permissions_to_user(
+            new_user,
+            group,
+            assignable_perms,
+            request.user.is_superuser,
+        )
 
     countries = form.cleaned_data.get("countries")
     if countries:
@@ -1558,14 +1593,53 @@ def create_user_view(request):
     return _users_redirect("active", request.POST.get("entity", "all"))
 
 
+def _set_managed_user_permissions(target, selected_perms, assignable_perms, is_superuser):
+    """Apply manageable permissions to target while preserving non-manageable ones."""
+    if is_superuser:
+        target.user_permissions.set(selected_perms)
+        return
+    non_manageable_perms = target.user_permissions.exclude(
+        pk__in=assignable_perms.values_list("pk", flat=True)
+    )
+    target.user_permissions.set(list(selected_perms) + list(non_manageable_perms))
+
+
+def _sync_group_permissions_to_user(target, group, assignable_perms, is_superuser):
+    """Sync manageable permissions from a Role Template Group into user_permissions."""
+    group_perms = (
+        group.permissions.all()
+        if is_superuser
+        else group.permissions.filter(pk__in=assignable_perms.values_list("pk", flat=True))
+    )
+    _set_managed_user_permissions(target, group_perms, assignable_perms, is_superuser)
+
+
 @login_required
 @require_POST
 @permission_required("portal.change_user", raise_exception=True)
 def user_edit_view(request, user_id):
-    """Update a user's contact details, Group label, individual permissions, and countries."""
+    """Update a user's contact details, Role Template, and countries."""
     is_global = _is_global_scope(request.user)
     scoped = _scoped_users_queryset(request, is_global, "all")
     target = get_object_or_404(scoped, pk=user_id)
+
+    can_edit_target_perms = request.user.is_superuser or target.pk != request.user.pk
+    previous_group = target.groups.first()
+    group_to_assign = None
+    if can_edit_target_perms and "role" in request.POST:
+        assignable_perms = _assignable_permissions_queryset(request.user)
+        assignable_groups = _assignable_groups_queryset(request.user, assignable_perms)
+        role_id = request.POST.get("role", "").strip()
+        group_to_assign = assignable_groups.filter(pk=role_id).first() if role_id else None
+        if group_to_assign is None:
+            messages.error(
+                request,
+                "Role Template (Group) is mandatory. Please select a role template.",
+            )
+            return _users_redirect(
+                request.POST.get("status_tab", "pending_approval"),
+                request.POST.get("entity", "all"),
+            )
 
     target.first_name = request.POST.get("first_name", "").strip()
     target.last_name = request.POST.get("last_name", "").strip()
@@ -1573,32 +1647,29 @@ def user_edit_view(request, user_id):
     target.updated_by = request.user
     target.save()
 
-    can_edit_target_perms = request.user.is_superuser or target.pk != request.user.pk
     if can_edit_target_perms:
         assignable_perms = _assignable_permissions_queryset(request.user)
-        assignable_groups = _assignable_groups_queryset(request.user, assignable_perms)
-
-        role_id = request.POST.get("role", "").strip()
-        if role_id:
-            group = assignable_groups.filter(pk=role_id).first()
-            if group:
-                target.groups.set([group])
-        elif "role" in request.POST:
-            target.groups.clear()
+        if group_to_assign is not None:
+            target.groups.set([group_to_assign])
 
         if "permissions_submitted" in request.POST:
             selected_perm_ids = request.POST.getlist("permissions")
             allowed_selected_perms = assignable_perms.filter(pk__in=selected_perm_ids)
-            if request.user.is_superuser:
-                target.user_permissions.set(allowed_selected_perms)
-            else:
-                # Preserve any portal permissions the target already held that the editor lacks
-                non_manageable_perms = target.user_permissions.exclude(
-                    pk__in=assignable_perms.values_list("pk", flat=True)
-                )
-                target.user_permissions.set(
-                    list(allowed_selected_perms) + list(non_manageable_perms)
-                )
+            _set_managed_user_permissions(
+                target,
+                allowed_selected_perms,
+                assignable_perms,
+                request.user.is_superuser,
+            )
+        elif group_to_assign is not None and (
+            group_to_assign != previous_group or not target.user_permissions.exists()
+        ):
+            _sync_group_permissions_to_user(
+                target,
+                group_to_assign,
+                assignable_perms,
+                request.user.is_superuser,
+            )
 
     selected_codes = request.POST.getlist("countries")
     allowed_countries = _assignable_countries_queryset(request, is_global).filter(
@@ -1620,6 +1691,16 @@ def user_approve_view(request, user_id):
     """Approve and activate a pending user."""
     is_global = _is_global_scope(request.user)
     target = get_object_or_404(_scoped_users_queryset(request, is_global, "all"), pk=user_id)
+    if not target.groups.exists():
+        messages.error(
+            request,
+            f"Please open Edit first and select a mandatory Role Template before approving {target.email}.",
+        )
+        return _users_redirect(
+            request.POST.get("status_tab", "pending_approval"),
+            request.POST.get("entity", "all"),
+        )
+    was_already_active = target.status == User.Status.ACTIVE and target.is_active
     target.status = User.Status.ACTIVE
     target.is_active = True
     target.approved_by = request.user
@@ -1633,6 +1714,9 @@ def user_approve_view(request, user_id):
             codename__in=_DEFAULT_CUSTOMER_PERM_CODENAMES,
         )
         target.user_permissions.add(*default_perms)
+
+    if not was_already_active:
+        _send_approval_email(request, target)
 
     messages.success(request, f"Approved and activated {target.email}.")
     return _users_redirect(
