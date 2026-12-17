@@ -481,6 +481,20 @@ def _shell_context(request, active_section):
         or user.email[:1].upper()
         or "U"
     )
+    searchable_labels = []
+    if _can_view_products(user):
+        searchable_labels.append("products")
+    if _can_view_documents(user):
+        searchable_labels.append("documents")
+    if user.is_superuser or user.has_perm("portal.view_user"):
+        searchable_labels.append("users")
+    if user.has_perm("portal.view_legalentity") or user.has_perm("portal.view_country"):
+        searchable_labels.append("entities")
+
+    if searchable_labels:
+        global_search_placeholder = f"Search {', '.join(searchable_labels)}..."
+    else:
+        global_search_placeholder = "Search portal..."
     return {
         "active_section": active_section,
         "role_label": role_label,
@@ -495,8 +509,151 @@ def _shell_context(request, active_section):
         "can_view_products": _can_view_products(user),
         "can_view_documents": _can_view_documents(user),
         "can_view_batches": _can_view_batches(user),
+        "global_search_placeholder": global_search_placeholder,
     }
 
+@login_required
+def global_search_view(request):
+    """Permission-aware and entity/country-scoped global search across portal modules."""
+    ctx = _shell_context(request, "search")
+    user = request.user
+    is_global = ctx["is_global"]
+    selected_entity_id = ctx["selected_entity_id"]
+    query = request.GET.get("q", "").strip()
+
+    can_search_products = _can_view_products(user)
+    can_search_packaging = user.is_superuser or user.has_perm("portal.view_productpackaging")
+    can_search_documents = _can_view_documents(user)
+    can_search_users = user.is_superuser or user.has_perm("portal.view_user")
+    can_search_entities = user.is_superuser or user.has_perm("portal.view_legalentity")
+    can_search_countries = user.is_superuser or user.has_perm("portal.view_country")
+
+    sections = {}
+    if query:
+        if can_search_products:
+            can_manage_catalog = (
+                user.is_superuser
+                or user.has_perm("portal.change_product")
+                or user.has_perm("portal.add_product")
+            )
+            prod_qs = _scoped_products_queryset(
+                user, is_global, selected_entity_id, active_only=not can_manage_catalog
+            ).filter(
+                Q(name__icontains=query)
+                | Q(product_code__icontains=query)
+                | Q(short_description__icontains=query)
+                | Q(description__icontains=query)
+            )
+            sections["products"] = {
+                "count": prod_qs.count(),
+                "items": list(prod_qs[:10]),
+            }
+
+        if can_search_packaging:
+            pkg_qs = _scoped_master_queryset(
+                ProductPackaging, user, is_global, selected_entity_id
+            ).filter(
+                Q(name__icontains=query)
+                | Q(code__icontains=query)
+                | Q(description__icontains=query)
+            )
+            sections["packagings"] = {
+                "count": pkg_qs.count(),
+                "items": list(pkg_qs[:10]),
+            }
+
+        if can_search_documents:
+            doc_qs = _scoped_documents_queryset(
+                user, is_global, selected_entity_id
+            ).filter(
+                Q(title__icontains=query)
+                | Q(file__icontains=query)
+                | Q(batch_number__icontains=query)
+                | Q(product__name__icontains=query)
+                | Q(product__product_code__icontains=query)
+                | Q(package__name__icontains=query)
+                | Q(package__code__icontains=query)
+                | Q(doc_type__name__icontains=query)
+                | Q(doc_type__code__icontains=query)
+            )
+            sections["documents"] = {
+                "count": doc_qs.count(),
+                "items": list(doc_qs[:10]),
+            }
+
+        if can_search_users:
+            q_lower = query.lower()
+            all_users = [
+                u
+                for u in _scoped_users_queryset(request, is_global, selected_entity_id)
+                if q_lower in u.email.lower()
+                or q_lower in u.first_name.lower()
+                or q_lower in u.last_name.lower()
+                or q_lower in u.company_name.lower()
+            ]
+            for u in all_users:
+                u.display_role = _user_display_role(u)
+            sections["users"] = {
+                "count": len(all_users),
+                "items": all_users[:10],
+            }
+
+        if can_search_entities:
+            ent_qs = LegalEntity.objects.order_by("name")
+            if is_global and selected_entity_id != "all":
+                ent_qs = ent_qs.filter(pk=selected_entity_id)
+            elif not is_global:
+                ent_qs = ent_qs.filter(
+                    pk__in=user.legal_entities.values_list("pk", flat=True)
+                )
+            ent_qs = ent_qs.filter(Q(code__icontains=query) | Q(name__icontains=query))
+            sections["entities"] = {
+                "count": ent_qs.count(),
+                "items": list(ent_qs[:10]),
+            }
+
+        if can_search_countries:
+            ctry_qs = Country.objects.select_related("legal_entity").order_by("name")
+            if is_global and selected_entity_id != "all":
+                ctry_qs = ctry_qs.filter(legal_entity_id=selected_entity_id)
+            elif not is_global:
+                ctry_qs = ctry_qs.filter(
+                    legal_entity_id__in=user.legal_entities.values_list("pk", flat=True)
+                )
+            ctry_qs = ctry_qs.filter(
+                Q(code__icontains=query)
+                | Q(name__icontains=query)
+                | Q(legal_entity__name__icontains=query)
+            )
+            sections["countries"] = {
+                "count": ctry_qs.count(),
+                "items": list(ctry_qs[:10]),
+            }
+
+    total_results = sum(s["count"] for s in sections.values())
+    ctx.update(
+        {
+            "query": query,
+            "sections": sections,
+            "total_results": total_results,
+            "has_searchable_access": any(
+                [
+                    can_search_products,
+                    can_search_packaging,
+                    can_search_documents,
+                    can_search_users,
+                    can_search_entities,
+                    can_search_countries,
+                ]
+            ),
+            "can_see_non_published_docs": (
+                is_global
+                or _can_review_documents(user)
+                or _is_uploader_only_document_scope(user, is_global)
+            ),
+        }
+    )
+    return render(request, "portal/search_results.html", ctx)
 
 def _send_invitation_email(request, invited_user):
     """Generate a single-use invitation link and email it to the invited user."""
