@@ -52,6 +52,22 @@ def _validate_unique_upper_code(model_cls, field_name, value, instance, label):
     return code
 
 
+def _validate_password_confirmation(
+    form,
+    cleaned,
+    *,
+    password_field="password",
+    confirm_field="confirm_password",
+    message=_("Password and confirmation do not match."),
+):
+    """Add a field error when password confirmation does not match."""
+    pw = cleaned.get(password_field)
+    confirm = cleaned.get(confirm_field)
+    if pw and confirm and pw != confirm:
+        form.add_error(confirm_field, message)
+    return cleaned
+
+
 class LoginForm(forms.Form):
     """Email and password authentication form."""
 
@@ -133,7 +149,6 @@ class CustomerRegistrationForm(forms.Form):
                 "id": "id_first_name",
                 "autocomplete": "given-name",
                 "enterkeyhint": "next",
-                "placeholder": "Jane",
                 "required": True,
             }
         ),
@@ -141,14 +156,12 @@ class CustomerRegistrationForm(forms.Form):
     last_name = forms.CharField(
         label=_("Last name"),
         max_length=150,
-        required=True,
+        required=False,
         widget=forms.TextInput(
             attrs={
                 "id": "id_last_name",
                 "autocomplete": "family-name",
                 "enterkeyhint": "next",
-                "placeholder": "Doe",
-                "required": True,
             }
         ),
     )
@@ -161,22 +174,6 @@ class CustomerRegistrationForm(forms.Form):
                 "autocomplete": "username",
                 "spellcheck": "false",
                 "enterkeyhint": "next",
-                "placeholder": "janedoe@canna.com",
-                "required": True,
-            }
-        ),
-    )
-    phone = forms.CharField(
-        label=_("Phone number"),
-        max_length=50,
-        required=True,
-        widget=forms.TextInput(
-            attrs={
-                "id": "id_phone",
-                "type": "tel",
-                "autocomplete": "tel",
-                "enterkeyhint": "next",
-                "placeholder": "+1 416 555 0100",
                 "required": True,
             }
         ),
@@ -205,8 +202,24 @@ class CustomerRegistrationForm(forms.Form):
                 "id": "id_password",
                 "autocomplete": "new-password",
                 "minlength": "8",
-                "enterkeyhint": "done",
+                "enterkeyhint": "next",
                 "placeholder": "Minimum 8 characters",
+                "required": True,
+            }
+        ),
+    )
+    confirm_password = forms.CharField(
+        label=_("Confirm password"),
+        min_length=8,
+        strip=False,
+        required=True,
+        widget=forms.PasswordInput(
+            attrs={
+                "id": "id_confirm_password",
+                "autocomplete": "new-password",
+                "minlength": "8",
+                "enterkeyhint": "done",
+                "placeholder": "Repeat password",
                 "required": True,
             }
         ),
@@ -222,7 +235,11 @@ class CustomerRegistrationForm(forms.Form):
 
         _apply_input_classes(
             self,
-            extra_classes={"country": "bg-white", "password": "pr-14"},
+            extra_classes={
+                "country": "bg-white",
+                "password": "pr-14",
+                "confirm_password": "pr-14",
+            },
         )
 
     def clean_email(self):
@@ -240,10 +257,18 @@ class CustomerRegistrationForm(forms.Form):
             )
         return email
 
+    def clean(self):
+        return _validate_password_confirmation(
+            self,
+            super().clean(),
+            password_field="password",
+            confirm_field="confirm_password",
+            message=_("Password and confirmation do not match."),
+        )
+
     def save(self):
         first_name = self.cleaned_data["first_name"].strip()
-        last_name = self.cleaned_data["last_name"].strip()
-        phone = self.cleaned_data["phone"].strip()
+        last_name = (self.cleaned_data.get("last_name") or "").strip()
         country = self.cleaned_data.get("country")
         password = self.cleaned_data["password"]
 
@@ -251,7 +276,6 @@ class CustomerRegistrationForm(forms.Form):
             user = self.invited_user
             user.first_name = first_name
             user.last_name = last_name
-            user.phone = phone
             user.set_password(password)
             user.status = User.Status.PENDING_APPROVAL
             user.is_active = True
@@ -263,7 +287,6 @@ class CustomerRegistrationForm(forms.Form):
                 password=password,
                 first_name=first_name,
                 last_name=last_name,
-                phone=phone,
                 status=User.Status.PENDING_APPROVAL,
                 is_active=True,
                 is_staff=False,
@@ -407,15 +430,99 @@ class CustomerPasswordChangeForm(forms.Form):
         return current
 
     def clean(self):
-        cleaned = super().clean()
-        new_pw = cleaned.get("new_password")
-        confirm_pw = cleaned.get("confirm_password")
-        if new_pw and confirm_pw and new_pw != confirm_pw:
-            self.add_error(
-                "confirm_password",
-                _("New password and confirmation do not match."),
-            )
-        return cleaned
+        return _validate_password_confirmation(
+            self,
+            super().clean(),
+            password_field="new_password",
+            confirm_field="confirm_password",
+            message=_("New password and confirmation do not match."),
+        )
+
+
+class PasswordResetRequestForm(forms.Form):
+    """Request a password reset email from the login page."""
+
+    email = forms.EmailField(
+        label=_("Email address"),
+        required=True,
+        widget=forms.EmailInput(
+            attrs={
+                "id": "id_email",
+                "autocomplete": "username",
+                "spellcheck": "false",
+                "enterkeyhint": "done",
+                "placeholder": "user@company.com",
+                "required": True,
+            }
+        ),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _apply_input_classes(self)
+
+    def clean_email(self):
+        return User.objects.normalize_email(self.cleaned_data["email"]).strip()
+
+
+class PasswordResetConfirmForm(forms.Form):
+    """Set and confirm a new password from a valid password reset link."""
+
+    new_password = forms.CharField(
+        label=_("New password"),
+        min_length=8,
+        strip=False,
+        required=True,
+        widget=forms.PasswordInput(
+            attrs={
+                "id": "id_new_password",
+                "autocomplete": "new-password",
+                "minlength": "8",
+                "enterkeyhint": "next",
+                "placeholder": "Minimum 8 characters",
+                "required": True,
+            }
+        ),
+    )
+    confirm_password = forms.CharField(
+        label=_("Confirm new password"),
+        min_length=8,
+        strip=False,
+        required=True,
+        widget=forms.PasswordInput(
+            attrs={
+                "id": "id_confirm_password",
+                "autocomplete": "new-password",
+                "minlength": "8",
+                "enterkeyhint": "done",
+                "placeholder": "Repeat new password",
+                "required": True,
+            }
+        ),
+    )
+
+    def __init__(self, user, *args, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+        _apply_input_classes(
+            self,
+            extra_classes={"new_password": "pr-14", "confirm_password": "pr-14"},
+        )
+
+    def clean(self):
+        return _validate_password_confirmation(
+            self,
+            super().clean(),
+            password_field="new_password",
+            confirm_field="confirm_password",
+            message=_("New password and confirmation do not match."),
+        )
+
+    def save(self):
+        self.user.set_password(self.cleaned_data["new_password"])
+        self.user.updated_by = self.user
+        self.user.save()
+        return self.user
 
 
 class LegalEntityForm(forms.Form):
