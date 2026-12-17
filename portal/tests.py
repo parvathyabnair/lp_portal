@@ -68,15 +68,18 @@ class CustomerSignupTests(TestCase):
     def test_invited_customer_renders_registration_page(self):
         response = self.client.get(self.invite_url)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Licensed Producer Registration")
+        self.assertContains(response, "LP Portal Account")
         self.assertContains(response, self.invited_user.email)
-        self.assertContains(response, "Submit LP Registration")
+        self.assertContains(response, "Submit Registration")
+        self.assertNotContains(response, "Back to Sign in")
         self.assertContains(response, 'name="confirm_password"')
         self.assertNotContains(response, 'name="phone"')
         self.assertNotContains(response, "Phone number")
         self.assertNotContains(response, 'placeholder="Jane"')
         self.assertNotContains(response, 'placeholder="Doe"')
+        self.assertContains(response, 'name="company_name"')
         reg_form = response.context["form"]
+        self.assertTrue(reg_form.fields["company_name"].required)
         self.assertFalse(reg_form.fields["last_name"].required)
         self.assertNotIn("required", reg_form.fields["last_name"].widget.attrs)
 
@@ -86,6 +89,7 @@ class CustomerSignupTests(TestCase):
             {
                 "first_name": "Claire",
                 "last_name": "Bouchard",
+                "company_name": "NorthStar LP",
                 "email": self.invited_user.email,
                 "country": self.country.pk,
                 "password": "StrongPassword123!",
@@ -94,11 +98,23 @@ class CustomerSignupTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Registration submitted and awaiting approval.")
+        self.assertContains(
+            response,
+            f"Your request for <strong>{self.invited_user.email}</strong> is currently",
+        )
+        self.assertContains(response, "Pending Approval")
+        self.assertContains(
+            response,
+            "You will receive an email notification once your account is approved and ready for sign-in.",
+        )
         self.assertNotContains(response, "Back to Sign in")
+        self.assertNotContains(response, "LP Portal Account")
+        self.assertNotContains(response, "Create your account to request portal access.")
 
         self.invited_user.refresh_from_db()
         self.assertEqual(self.invited_user.first_name, "Claire")
         self.assertEqual(self.invited_user.last_name, "Bouchard")
+        self.assertEqual(self.invited_user.company_name, "NorthStar LP")
         self.assertTrue(self.invited_user.check_password("StrongPassword123!"))
         self.assertEqual(self.invited_user.status, User.Status.PENDING_APPROVAL)
         self.assertEqual(
@@ -114,6 +130,10 @@ class CustomerSignupTests(TestCase):
         revisit = self.client.get(self.invite_url)
         self.assertEqual(revisit.status_code, 200)
         self.assertContains(revisit, "Invitation link is invalid or has already been used.")
+        self.assertContains(revisit, "Please ask your administrator to resend an invitation.")
+        self.assertNotContains(revisit, "LP Portal Account")
+        self.assertNotContains(revisit, "Create your account to request portal access.")
+        self.assertNotContains(revisit, "Back to Sign in")
 
     def test_customer_registration_allows_blank_last_name(self):
         response = self.client.post(
@@ -121,6 +141,7 @@ class CustomerSignupTests(TestCase):
             {
                 "first_name": "Claire",
                 "last_name": "",
+                "company_name": "GreenLeaf Co",
                 "email": "nolastname@northstarlp.ca",
                 "country": self.country.pk,
                 "password": "StrongPassword123!",
@@ -130,9 +151,29 @@ class CustomerSignupTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Registration submitted and awaiting approval.")
         self.assertNotContains(response, "Back to Sign in")
+        self.assertNotContains(response, "LP Portal Account")
+        self.assertNotContains(response, "Create your account to request portal access.")
         user = User.objects.get(email="nolastname@northstarlp.ca")
         self.assertEqual(user.first_name, "Claire")
         self.assertEqual(user.last_name, "")
+        self.assertEqual(user.company_name, "GreenLeaf Co")
+
+    def test_signup_requires_company_name(self):
+        response = self.client.post(
+            reverse("signup"),
+            {
+                "first_name": "Claire",
+                "last_name": "",
+                "company_name": "   ",
+                "email": "nocompany@northstarlp.ca",
+                "country": self.country.pk,
+                "password": "StrongPassword123!",
+                "confirm_password": "StrongPassword123!",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Please enter your company name.")
+        self.assertFalse(User.objects.filter(email="nocompany@northstarlp.ca").exists())
 
     def test_signup_password_confirmation_mismatch_rejected(self):
         response = self.client.post(
@@ -140,6 +181,7 @@ class CustomerSignupTests(TestCase):
             {
                 "first_name": "Claire",
                 "last_name": "",
+                "company_name": "NorthStar LP",
                 "email": "mismatch@northstarlp.ca",
                 "country": self.country.pk,
                 "password": "StrongPassword123!",
@@ -156,6 +198,7 @@ class CustomerSignupTests(TestCase):
             {
                 "first_name": "Claire",
                 "last_name": "Bouchard",
+                "company_name": "NorthStar LP",
                 "email": "attacker@other.com",
                 "country": self.country.pk,
                 "password": "StrongPassword123!",
@@ -175,6 +218,10 @@ class CustomerSignupTests(TestCase):
         response = self.client.get(bad_url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Invitation link is invalid or has already been used.")
+        self.assertContains(response, "Please ask your administrator to resend an invitation.")
+        self.assertNotContains(response, "LP Portal Account")
+        self.assertNotContains(response, "Create your account to request portal access.")
+        self.assertNotContains(response, "Back to Sign in")
 
     def test_signup_with_uid_and_token_query_params_onboards_invited_user(self):
         url = f"{reverse('signup')}?uid={self.uidb64}&token={self.token}"
@@ -183,6 +230,7 @@ class CustomerSignupTests(TestCase):
             {
                 "first_name": "Marcus",
                 "last_name": "Lindqvist",
+                "company_name": "Berlin Growers GmbH",
                 "email": self.invited_user.email,
                 "country": self.other_country.pk,
                 "password": "StrongPassword123!",
@@ -203,6 +251,7 @@ class CustomerSignupTests(TestCase):
             {
                 "first_name": "Fake",
                 "last_name": "User",
+                "company_name": "Fake Corp",
                 "email": self.invited_user.email,
                 "country": self.country.pk,
                 "password": "StrongPassword123!",
@@ -248,12 +297,17 @@ class PasswordResetTests(TestCase):
         self.assertContains(response, "Reset Password")
 
     def test_password_reset_full_flow_updates_password_and_invalidates_token(self):
+        reset_get = self.client.get(reverse("password_reset"))
+        self.assertEqual(reset_get.status_code, 200)
+        self.assertNotContains(reset_get, "Back to Sign in")
+
         resp = self.client.post(
             reverse("password_reset"),
             {"email": "Active-LP@northstarlp.ca"},
         )
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Check your email.")
+        self.assertNotContains(resp, "Back to Sign in")
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [self.active_user.email])
 
@@ -268,6 +322,7 @@ class PasswordResetTests(TestCase):
         get_confirm = self.client.get(confirm_url)
         self.assertEqual(get_confirm.status_code, 200)
         self.assertContains(get_confirm, "Choose New Password")
+        self.assertNotContains(get_confirm, "Back to Sign in")
 
         mismatch = self.client.post(
             confirm_url,
@@ -767,6 +822,10 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.client.force_login(self.superuser)
         resp = self.client.post(reverse("user_approve", args=[pending.pk]))
         self.assertRedirects(resp, f"{reverse('users')}?status=pending_approval")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [pending.email])
+        self.assertIn("approved", mail.outbox[0].subject.lower())
+        self.assertIn(f"http://testserver{reverse('login')}", mail.outbox[0].body)
 
         pending = User.objects.get(pk=pending.pk)
         self.assertEqual(pending.status, User.Status.ACTIVE)
@@ -778,6 +837,261 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertEqual(self.client.get(reverse("products")).status_code, 200)
         self.assertEqual(self.client.get(reverse("documents")).status_code, 200)
         self.assertEqual(self.client.get(reverse("batches")).status_code, 200)
+
+    def test_approve_user_sends_approval_email_with_login_url_and_skips_duplicate(self):
+        call_command("seed_portal")
+        ca = Country.objects.get(code="CA")
+        customer_grp = Group.objects.get(name="Customer (LP User)")
+        OutgoingMailConfig.objects.create(
+            host="smtp.canna.com",
+            port=587,
+            name="Primary SMTP",
+            username="portal-noreply@canna.com",
+            password="smtp-secret-password",
+            is_active=True,
+        )
+        pending = User.objects.create_user(
+            email="approved_lp@canna.com",
+            password="Password123!",
+            first_name="Customer",
+            status=User.Status.PENDING_APPROVAL,
+            is_active=True,
+        )
+        pending.countries.set([ca])
+
+        self.client.force_login(self.superuser)
+
+        # Without a role template: Approve button is disabled, instruction is shown, and direct POST is blocked
+        list_before = self.client.get(f"{reverse('users')}?status=pending_approval")
+        self.assertEqual(list_before.status_code, 200)
+        self.assertNotContains(list_before, "Custom / No template")
+        self.assertNotContains(list_before, "Edit &amp; Map")
+        self.assertNotContains(list_before, 'id="edit-user-email"')
+        self.assertNotContains(list_before, "Auto-derived Legal Entity")
+        self.assertNotContains(list_before, "User Permissions")
+        self.assertNotContains(list_before, "User action needed")
+        self.assertNotContains(list_before, "Deactivated")
+        self.assertContains(list_before, "Invite sent")
+        self.assertContains(list_before, "Inactive")
+        self.assertContains(list_before, "Legal Entity:")
+        self.assertContains(list_before, "Role selection mandatory before approval:")
+        self.assertContains(list_before, "Edit first: select mandatory role to enable Approve")
+        self.assertContains(list_before, "Role required")
+        self.assertContains(list_before, 'type="button" disabled aria-disabled="true"')
+
+        blocked_resp = self.client.post(
+            reverse("user_approve", args=[pending.pk]),
+            follow=True,
+        )
+        self.assertContains(blocked_resp, "select a mandatory Role Template before approving")
+        pending.refresh_from_db()
+        self.assertEqual(pending.status, User.Status.PENDING_APPROVAL)
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Submitting Edit without a role template fails cleanly
+        missing_role_edit = self.client.post(
+            reverse("user_edit", args=[pending.pk]),
+            {
+                "first_name": "Customer",
+                "last_name": "One",
+                "phone": "",
+                "role": "",
+                "countries": [ca.code],
+            },
+            follow=True,
+        )
+        self.assertContains(missing_role_edit, "Role Template (Group) is mandatory.")
+        self.assertFalse(pending.groups.exists())
+
+        # Create User form also requires a mandatory role template and company name
+        create_missing_role = self.client.post(
+            reverse("create_user"),
+            {
+                "first_name": "New",
+                "last_name": "User",
+                "company_name": "CANNA Partner",
+                "email": "norole-created@canna.com",
+                "role": "",
+                "password": "Password123!",
+            },
+        )
+        self.assertEqual(create_missing_role.status_code, 200)
+        self.assertContains(create_missing_role, "Please select a mandatory Role Template.")
+        self.assertFalse(User.objects.filter(email="norole-created@canna.com").exists())
+
+        # Assigning a role template via Edit syncs template permissions and enables Approve
+        self.client.post(
+            reverse("user_edit", args=[pending.pk]),
+            {
+                "first_name": "Customer",
+                "last_name": "One",
+                "phone": "",
+                "role": str(customer_grp.pk),
+                "countries": [ca.code],
+            },
+        )
+        pending.refresh_from_db()
+        self.assertEqual(
+            set(pending.user_permissions.values_list("pk", flat=True)),
+            set(customer_grp.permissions.values_list("pk", flat=True)),
+        )
+        list_after = self.client.get(f"{reverse('users')}?status=pending_approval")
+        self.assertNotContains(list_after, "Edit first: select mandatory role to enable Approve")
+        self.assertContains(list_after, f'action="{reverse("user_approve", args=[pending.pk])}"')
+
+        resp = self.client.post(reverse("user_approve", args=[pending.pk]))
+        self.assertRedirects(resp, f"{reverse('users')}?status=pending_approval")
+
+        self.assertEqual(len(mail.outbox), 1)
+        sent = mail.outbox[0]
+        self.assertEqual(sent.to, [pending.email])
+        self.assertEqual(sent.from_email, "portal-noreply@canna.com")
+        self.assertEqual(sent.subject, "Your CANNA LP Portal account has been approved")
+        self.assertIn("Your CANNA LP Portal account has been approved.", sent.body)
+        self.assertIn(f"http://testserver{reverse('login')}", sent.body)
+
+        # Re-posting approve on an already active user should not resend email
+        self.client.post(reverse("user_approve", args=[pending.pk]))
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_create_user_company_name_country_mode_and_status_labels(self):
+        call_command("seed_portal")
+        ca = Country.objects.get(code="CA")
+        de = Country.objects.get(code="DE")
+        customer_grp = Group.objects.get(name="Customer (LP User)")
+        bu_grp = Group.objects.get(name="BU User")
+
+        invited = User(
+            email="invited_only@canna.com",
+            status=User.Status.PENDING_APPROVAL,
+            is_active=True,
+        )
+        invited.set_unusable_password()
+        invited.save()
+
+        inactive = User.objects.create_user(
+            email="inactive_lp@canna.com",
+            password="Password123!",
+            company_name="Inactive LP",
+            status=User.Status.INACTIVE,
+            is_active=False,
+        )
+
+        self.client.force_login(self.superuser)
+
+        invited_resp = self.client.get(f"{reverse('users')}?status=invited")
+        self.assertContains(invited_resp, invited.email)
+        self.assertContains(invited_resp, "Invite sent")
+        self.assertNotContains(invited_resp, "User action needed")
+        self.assertContains(invited_resp, 'id="id_create_company_name"')
+        self.assertContains(invited_resp, 'id="id_create_country_single"')
+        self.assertContains(invited_resp, f'<option value="{customer_grp.pk}" data-single-country="1"')
+        self.assertContains(invited_resp, f'<option value="{bu_grp.pk}" data-single-country="0"')
+
+        inactive_resp = self.client.get(f"{reverse('users')}?status=inactive")
+        self.assertContains(inactive_resp, inactive.email)
+        self.assertContains(inactive_resp, "Inactive")
+        self.assertNotContains(inactive_resp, "Deactivated")
+
+        # Missing company_name is rejected
+        missing_company = self.client.post(
+            reverse("create_user"),
+            {
+                "first_name": "Missing",
+                "last_name": "Company",
+                "company_name": "   ",
+                "email": "nocompany@canna.com",
+                "role": str(customer_grp.pk),
+                "password": "Password123!",
+                "countries": ca.code,
+            },
+        )
+        self.assertEqual(missing_company.status_code, 200)
+        self.assertContains(missing_company, "Please enter a company name.")
+
+        # Customer (LP User) rejects multiple countries
+        multi_country_customer = self.client.post(
+            reverse("create_user"),
+            {
+                "first_name": "Multi",
+                "last_name": "Country",
+                "company_name": "Canada LP",
+                "email": "multicountry-lp@canna.com",
+                "role": str(customer_grp.pk),
+                "password": "Password123!",
+                "countries": [ca.code, de.code],
+            },
+        )
+        self.assertEqual(multi_country_customer.status_code, 200)
+        self.assertContains(
+            multi_country_customer,
+            "Customer (LP User) accounts can only be assigned to a single country.",
+        )
+
+        # Customer (LP User) with empty single-select placeholder or 1 country works and syncs perms
+        create_lp_blank_country = self.client.post(
+            reverse("create_user"),
+            {
+                "first_name": "Blank",
+                "last_name": "Country",
+                "company_name": "Blank Country LP",
+                "email": "blankcountry-lp@canna.com",
+                "role": str(customer_grp.pk),
+                "password": "Password123!",
+                "countries": "",
+            },
+        )
+        self.assertRedirects(create_lp_blank_country, f"{reverse('users')}?status=active")
+        self.assertEqual(
+            User.objects.get(email="blankcountry-lp@canna.com").countries.count(),
+            0,
+        )
+
+        create_lp = self.client.post(
+            reverse("create_user"),
+            {
+                "first_name": "Single",
+                "last_name": "LP",
+                "company_name": "Single Country LP",
+                "email": "single-lp@canna.com",
+                "role": str(customer_grp.pk),
+                "password": "Password123!",
+                "countries": ca.code,
+            },
+        )
+        self.assertRedirects(create_lp, f"{reverse('users')}?status=active")
+        lp_user = User.objects.get(email="single-lp@canna.com")
+        self.assertEqual(lp_user.company_name, "Single Country LP")
+        self.assertEqual(list(lp_user.countries.values_list("code", flat=True)), ["CA"])
+        self.assertEqual(
+            set(lp_user.user_permissions.values_list("pk", flat=True)),
+            set(customer_grp.permissions.values_list("pk", flat=True)),
+        )
+
+        # Other roles (e.g., BU User) support multi-country checkbox assignment
+        create_bu = self.client.post(
+            reverse("create_user"),
+            {
+                "first_name": "Multi",
+                "last_name": "BU",
+                "company_name": "CANNA Regional",
+                "email": "multi-bu@canna.com",
+                "role": str(bu_grp.pk),
+                "password": "Password123!",
+                "countries": [ca.code, de.code],
+            },
+        )
+        self.assertRedirects(create_bu, f"{reverse('users')}?status=active")
+        bu_user = User.objects.get(email="multi-bu@canna.com")
+        self.assertEqual(bu_user.company_name, "CANNA Regional")
+        self.assertEqual(
+            set(bu_user.countries.values_list("code", flat=True)),
+            {"CA", "DE"},
+        )
+        self.assertEqual(
+            set(bu_user.user_permissions.values_list("pk", flat=True)),
+            set(bu_grp.permissions.values_list("pk", flat=True)),
+        )
 
     def test_only_superuser_can_create_groups_and_map_permissions(self):
         call_command("seed_portal")

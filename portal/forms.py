@@ -2,7 +2,7 @@ from urllib.parse import urlsplit
 
 from django import forms
 from django.contrib.auth import authenticate
-from django.contrib.auth.models import Group, Permission
+from django.contrib.auth.models import Group
 from django.utils.translation import gettext_lazy as _
 
 from .models import (
@@ -50,6 +50,19 @@ def _validate_unique_upper_code(model_cls, field_name, value, instance, label):
             params={"label": label, "code": code},
         )
     return code
+
+
+def is_customer_role_group(group):
+    """Return True when the Role Template corresponds to Customer (LP User)."""
+    return bool(group and group.name.strip().lower() == "customer (lp user)")
+
+
+def _clean_required_company_name(value):
+    """Normalize and enforce a non-empty company name."""
+    cleaned = (value or "").strip()
+    if not cleaned:
+        raise forms.ValidationError(_("Please enter a company name."))
+    return cleaned
 
 
 def _validate_password_confirmation(
@@ -165,6 +178,20 @@ class CustomerRegistrationForm(forms.Form):
             }
         ),
     )
+    company_name = forms.CharField(
+        label=_("Company name"),
+        max_length=255,
+        required=True,
+        widget=forms.TextInput(
+            attrs={
+                "id": "id_company_name",
+                "autocomplete": "organization",
+                "enterkeyhint": "next",
+                "required": True,
+            }
+        ),
+        error_messages={"required": _("Please enter your company name.")},
+    )
     email = forms.EmailField(
         label=_("Email"),
         required=True,
@@ -179,7 +206,7 @@ class CustomerRegistrationForm(forms.Form):
         ),
     )
     country = forms.ModelChoiceField(
-        label=_("Operating Country"),
+        label=_("Operating country"),
         queryset=Country.objects.select_related("legal_entity").order_by("name"),
         required=True,
         empty_label=_("Select operating country"),
@@ -257,6 +284,9 @@ class CustomerRegistrationForm(forms.Form):
             )
         return email
 
+    def clean_company_name(self):
+        return _clean_required_company_name(self.cleaned_data.get("company_name"))
+
     def clean(self):
         return _validate_password_confirmation(
             self,
@@ -269,6 +299,7 @@ class CustomerRegistrationForm(forms.Form):
     def save(self):
         first_name = self.cleaned_data["first_name"].strip()
         last_name = (self.cleaned_data.get("last_name") or "").strip()
+        company_name = self.cleaned_data["company_name"]
         country = self.cleaned_data.get("country")
         password = self.cleaned_data["password"]
 
@@ -276,6 +307,7 @@ class CustomerRegistrationForm(forms.Form):
             user = self.invited_user
             user.first_name = first_name
             user.last_name = last_name
+            user.company_name = company_name
             user.set_password(password)
             user.status = User.Status.PENDING_APPROVAL
             user.is_active = True
@@ -287,6 +319,7 @@ class CustomerRegistrationForm(forms.Form):
                 password=password,
                 first_name=first_name,
                 last_name=last_name,
+                company_name=company_name,
                 status=User.Status.PENDING_APPROVAL,
                 is_active=True,
                 is_staff=False,
@@ -323,24 +356,23 @@ class InviteUserForm(forms.Form):
 
 
 class CreateUserForm(forms.Form):
-    """Direct user creation form with optional Group template and per-user permissions."""
+    """Direct user creation form with mandatory Company Name and Role Template."""
 
     first_name = forms.CharField(label=_("First Name"), max_length=150, required=False)
     last_name = forms.CharField(label=_("Last Name"), max_length=150, required=False)
+    company_name = forms.CharField(
+        label=_("Company Name"),
+        max_length=255,
+        required=True,
+        error_messages={"required": _("Please enter a company name.")},
+    )
     email = forms.EmailField(label=_("Email"), required=True)
     role = forms.ModelChoiceField(
         label=_("Role Template (Group)"),
         queryset=Group.objects.all().order_by("name"),
-        required=False,
-        empty_label=_("— Custom / No template —"),
-    )
-    permissions = forms.ModelMultipleChoiceField(
-        label=_("User Permissions"),
-        queryset=Permission.objects.filter(content_type__app_label="portal")
-        .select_related("content_type")
-        .order_by("content_type__model", "codename"),
-        required=False,
-        widget=forms.CheckboxSelectMultiple,
+        required=True,
+        empty_label=_("Select a role template"),
+        error_messages={"required": _("Please select a mandatory Role Template.")},
     )
     phone = forms.CharField(label=_("Phone"), max_length=50, required=False)
     password = forms.CharField(
@@ -355,16 +387,28 @@ class CreateUserForm(forms.Form):
 
     def __init__(
         self,
+        data=None,
         *args,
         role_queryset=None,
-        perm_queryset=None,
         **kwargs,
     ):
-        super().__init__(*args, **kwargs)
+        # Single-country <select> submits "" when left on the empty option; drop blanks before field cleaning.
+        if data is not None and "countries" in data:
+            if hasattr(data, "getlist"):
+                data = data.copy()
+                data.setlist("countries", [v for v in data.getlist("countries") if v])
+            elif isinstance(data, dict):
+                raw_countries = data.get("countries")
+                if isinstance(raw_countries, (list, tuple)):
+                    data = {**data, "countries": [v for v in raw_countries if v]}
+                elif raw_countries == "":
+                    data = {**data, "countries": []}
+        super().__init__(data, *args, **kwargs)
         if role_queryset is not None:
             self.fields["role"].queryset = role_queryset
-        if perm_queryset is not None:
-            self.fields["permissions"].queryset = perm_queryset
+
+    def clean_company_name(self):
+        return _clean_required_company_name(self.cleaned_data.get("company_name"))
 
     def clean_email(self):
         email = User.objects.normalize_email(self.cleaned_data["email"])
@@ -374,6 +418,17 @@ class CreateUserForm(forms.Form):
             )
         return email
 
+    def clean(self):
+        cleaned = super().clean()
+        role = cleaned.get("role")
+        countries = cleaned.get("countries")
+        if role and is_customer_role_group(role) and countries and countries.count() > 1:
+            self.add_error(
+                "countries",
+                _("Customer (LP User) accounts can only be assigned to a single country."),
+            )
+        return cleaned
+
 
 class ProfileUpdateForm(forms.Form):
     """Self-service profile contact update form for authenticated users."""
@@ -382,12 +437,18 @@ class ProfileUpdateForm(forms.Form):
     last_name = forms.CharField(label=_("Last name"), max_length=150, required=True)
     phone = forms.CharField(label=_("Phone number"), max_length=50, required=False)
     company_name = forms.CharField(
-        label=_("Company name"), max_length=255, required=False
+        label=_("Company name"),
+        max_length=255,
+        required=True,
+        error_messages={"required": _("Please enter your company name.")},
     )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         _apply_input_classes(self)
+
+    def clean_company_name(self):
+        return _clean_required_company_name(self.cleaned_data.get("company_name"))
 
 
 class CustomerPasswordChangeForm(forms.Form):
