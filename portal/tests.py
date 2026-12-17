@@ -2296,15 +2296,21 @@ class SupplierBatchesMenuTests(TestCase):
         dash = self.client.get(reverse("dashboard"))
         self.assertEqual(dash.status_code, 200)
         self.assertContains(dash, reverse("batches"))
-        self.assertContains(dash, "My Recent Batch Uploads")
         self.assertContains(dash, "QCC_CA-24118_Supplier1.pdf")
-        self.assertNotContains(dash, "QCC_CA-24119_Supplier2.pdf")
+        self.assertContains(dash, "QCC_CA-24119_Supplier2.pdf")
 
         batches_page = self.client.get(reverse("batches"))
         self.assertEqual(batches_page.status_code, 200)
-        self.assertContains(batches_page, "Batch Upload Queue")
-        self.assertContains(batches_page, "QCC_CA-24118_Supplier1.pdf")
-        self.assertNotContains(batches_page, "QCC_CA-24119_Supplier2.pdf")
+        self.assertContains(batches_page, "Batch Documents")
+        self.assertContains(batches_page, "Batch Document Logs")
+        self.assertContains(batches_page, "CA-24118")
+        self.assertNotContains(batches_page, "CA-99999")
+
+        logs_page = self.client.get(reverse("batches"), {"tab": "logs"})
+        self.assertEqual(logs_page.status_code, 200)
+        self.assertContains(logs_page, "Batch Document Logs")
+        self.assertContains(logs_page, "QCC_CA-24118_Supplier1.pdf")
+        self.assertContains(logs_page, "QCC_CA-24119_Supplier2.pdf")
 
         # Supplier can search released batch but not quarantined batch
         rel_search = self.client.get(reverse("batches"), {"batch": "CA-24118"})
@@ -2321,16 +2327,108 @@ class SupplierBatchesMenuTests(TestCase):
             404,
         )
 
-        # Global Admin sees Batches menu and all queue items across suppliers
+        # Global Admin sees Batch Documents and all queue logs across suppliers
         self.client.force_login(self.global_admin)
-        ga_batches = self.client.get(reverse("batches"))
-        self.assertEqual(ga_batches.status_code, 200)
-        self.assertContains(ga_batches, "QCC_CA-24118_Supplier1.pdf")
-        self.assertContains(ga_batches, "QCC_CA-24119_Supplier2.pdf")
+        ga_docs = self.client.get(reverse("batches"))
+        self.assertEqual(ga_docs.status_code, 200)
+        self.assertContains(ga_docs, "CA-24118")
+        self.assertNotContains(ga_docs, "CA-99999")
+
+        ga_logs = self.client.get(reverse("batches"), {"tab": "logs"})
+        self.assertEqual(ga_logs.status_code, 200)
+        self.assertContains(ga_logs, "QCC_CA-24118_Supplier1.pdf")
+        self.assertContains(ga_logs, "QCC_CA-24119_Supplier2.pdf")
 
         health_resp = self.client.get(reverse("healthz"))
         self.assertEqual(health_resp.status_code, 200)
         self.assertJSONEqual(health_resp.content, {"status": "ok"})
+
+    def test_batch_tabs_permission_gating(self):
+        from django.contrib.auth.models import Permission
+
+        view_batch_perm = Permission.objects.get(codename="view_batch")
+        add_queue_perm = Permission.objects.get(codename="add_batchuploadqueue")
+        view_queue_perm = Permission.objects.get(codename="view_batchuploadqueue")
+
+        # 1. Customer (view_batch only): sees search only, neither tab
+        customer_grp = Group.objects.get(name="Customer (LP User)")
+        customer = User.objects.create_user(
+            email="lp_batch@example.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        customer.groups.add(customer_grp)
+        customer.user_permissions.set(customer_grp.permissions.all())
+        customer.countries.set([self.country_ca])
+        self.client.force_login(customer)
+        cust_resp = self.client.get(reverse("batches"))
+        self.assertEqual(cust_resp.status_code, 200)
+        self.assertContains(cust_resp, "Batch QCC Search")
+        self.assertNotContains(cust_resp, "Batch Documents")
+        self.assertNotContains(cust_resp, "Batch Document Logs")
+
+        # 2. Uploader without view_batchuploadqueue: sees Batch Documents only
+        uploader_no_logs = User.objects.create_user(
+            email="uploader_nologs@example.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        uploader_no_logs.user_permissions.set([view_batch_perm, add_queue_perm])
+        uploader_no_logs.legal_entities.set([self.entity_ca])
+        self.client.force_login(uploader_no_logs)
+        resp_doc_only = self.client.get(reverse("batches"), {"tab": "logs"})
+        self.assertEqual(resp_doc_only.status_code, 200)
+        self.assertContains(resp_doc_only, "Batch Documents")
+        self.assertNotContains(resp_doc_only, "Batch Document Logs")
+        self.assertNotContains(resp_doc_only, "QCC_CA-24118_Supplier1.pdf")
+
+        # 3. Queue viewer without add permissions: sees Batch Document Logs only
+        logs_only = User.objects.create_user(
+            email="logs_only@example.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        logs_only.user_permissions.set([view_batch_perm, view_queue_perm])
+        logs_only.legal_entities.set([self.entity_ca])
+        self.client.force_login(logs_only)
+        resp_logs_only = self.client.get(reverse("batches"), {"tab": "documents"})
+        self.assertEqual(resp_logs_only.status_code, 200)
+        self.assertNotContains(resp_logs_only, "Batch Documents")
+        self.assertContains(resp_logs_only, "Batch Document Logs")
+        self.assertContains(resp_logs_only, "QCC_CA-24118_Supplier1.pdf")
+
+    def test_batch_logs_status_filter(self):
+        self.client.force_login(self.global_admin)
+
+        processed_resp = self.client.get(
+            reverse("batches"), {"tab": "logs", "status": "processed"}
+        )
+        self.assertEqual(processed_resp.status_code, 200)
+        self.assertContains(processed_resp, "QCC_CA-24118_Supplier1.pdf")
+        self.assertNotContains(processed_resp, "QCC_CA-24119_Supplier2.pdf")
+
+        pending_resp = self.client.get(
+            reverse("batches"), {"tab": "logs", "status": "pending"}
+        )
+        self.assertEqual(pending_resp.status_code, 200)
+        self.assertNotContains(pending_resp, "QCC_CA-24118_Supplier1.pdf")
+        self.assertContains(pending_resp, "QCC_CA-24119_Supplier2.pdf")
+
+        failed_resp = self.client.get(
+            reverse("batches"), {"tab": "logs", "status": "failed"}
+        )
+        self.assertEqual(failed_resp.status_code, 200)
+        self.assertContains(failed_resp, "No batch document logs match the selected status.")
+
+        invalid_resp = self.client.get(
+            reverse("batches"), {"tab": "logs", "status": "unknown"}
+        )
+        self.assertEqual(invalid_resp.status_code, 200)
+        self.assertContains(invalid_resp, "QCC_CA-24118_Supplier1.pdf")
+        self.assertContains(invalid_resp, "QCC_CA-24119_Supplier2.pdf")
 
 
 class MailConfigConnectionTests(TestCase):
