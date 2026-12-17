@@ -140,6 +140,12 @@ urlpatterns = [
     path("login/", views.login_view, name="login"),
     path("signup/", views.signup_view, name="signup"),
     path("logout/", views.logout_view, name="logout"),
+    path("password-reset/", views.password_reset_request_view, name="password_reset"),
+    path(
+        "password-reset/<uidb64>/<token>/",
+        views.password_reset_confirm_view,
+        name="password_reset_confirm",
+    ),
 
     path("mail_config/", views.mail_config_view, name="mail_config"),
     path("healthz/", views.healthz_view, name="healthz"),

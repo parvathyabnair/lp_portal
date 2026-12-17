@@ -4,6 +4,8 @@ import zipfile
 from datetime import timedelta
 
 from django.contrib.auth.models import Group, Permission
+from django.contrib.auth.tokens import default_token_generator
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase, override_settings
@@ -66,6 +68,14 @@ class CustomerSignupTests(TestCase):
         self.assertContains(response, "Licensed Producer Registration")
         self.assertContains(response, self.invited_user.email)
         self.assertContains(response, "Submit LP Registration")
+        self.assertContains(response, 'name="confirm_password"')
+        self.assertNotContains(response, 'name="phone"')
+        self.assertNotContains(response, "Phone number")
+        self.assertNotContains(response, 'placeholder="Jane"')
+        self.assertNotContains(response, 'placeholder="Doe"')
+        reg_form = response.context["form"]
+        self.assertFalse(reg_form.fields["last_name"].required)
+        self.assertNotIn("required", reg_form.fields["last_name"].widget.attrs)
 
     def test_invited_customer_registration_updates_user_and_syncs_entity(self):
         response = self.client.post(
@@ -74,18 +84,18 @@ class CustomerSignupTests(TestCase):
                 "first_name": "Claire",
                 "last_name": "Bouchard",
                 "email": self.invited_user.email,
-                "phone": "+1 416 555 0100",
                 "country": self.country.pk,
                 "password": "StrongPassword123!",
+                "confirm_password": "StrongPassword123!",
             },
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Registration submitted and awaiting approval.")
+        self.assertNotContains(response, "Back to Sign in")
 
         self.invited_user.refresh_from_db()
         self.assertEqual(self.invited_user.first_name, "Claire")
         self.assertEqual(self.invited_user.last_name, "Bouchard")
-        self.assertEqual(self.invited_user.phone, "+1 416 555 0100")
         self.assertTrue(self.invited_user.check_password("StrongPassword123!"))
         self.assertEqual(self.invited_user.status, User.Status.PENDING_APPROVAL)
         self.assertEqual(
@@ -102,6 +112,41 @@ class CustomerSignupTests(TestCase):
         self.assertEqual(revisit.status_code, 200)
         self.assertContains(revisit, "Invitation link is invalid or has already been used.")
 
+    def test_customer_registration_allows_blank_last_name(self):
+        response = self.client.post(
+            reverse("signup"),
+            {
+                "first_name": "Claire",
+                "last_name": "",
+                "email": "nolastname@northstarlp.ca",
+                "country": self.country.pk,
+                "password": "StrongPassword123!",
+                "confirm_password": "StrongPassword123!",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Registration submitted and awaiting approval.")
+        self.assertNotContains(response, "Back to Sign in")
+        user = User.objects.get(email="nolastname@northstarlp.ca")
+        self.assertEqual(user.first_name, "Claire")
+        self.assertEqual(user.last_name, "")
+
+    def test_signup_password_confirmation_mismatch_rejected(self):
+        response = self.client.post(
+            reverse("signup"),
+            {
+                "first_name": "Claire",
+                "last_name": "",
+                "email": "mismatch@northstarlp.ca",
+                "country": self.country.pk,
+                "password": "StrongPassword123!",
+                "confirm_password": "DifferentPassword123!",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Password and confirmation do not match.")
+        self.assertFalse(User.objects.filter(email="mismatch@northstarlp.ca").exists())
+
     def test_invited_customer_cannot_change_email_to_different_address(self):
         response = self.client.post(
             self.invite_url,
@@ -109,9 +154,9 @@ class CustomerSignupTests(TestCase):
                 "first_name": "Claire",
                 "last_name": "Bouchard",
                 "email": "attacker@other.com",
-                "phone": "+1 416 555 0100",
                 "country": self.country.pk,
                 "password": "StrongPassword123!",
+                "confirm_password": "StrongPassword123!",
             },
         )
         self.assertEqual(response.status_code, 200)
@@ -136,9 +181,9 @@ class CustomerSignupTests(TestCase):
                 "first_name": "Marcus",
                 "last_name": "Lindqvist",
                 "email": self.invited_user.email,
-                "phone": "+49 30 123456",
                 "country": self.other_country.pk,
                 "password": "StrongPassword123!",
+                "confirm_password": "StrongPassword123!",
             },
         )
         self.assertEqual(response.status_code, 200)
@@ -156,15 +201,144 @@ class CustomerSignupTests(TestCase):
                 "first_name": "Fake",
                 "last_name": "User",
                 "email": self.invited_user.email,
-                "phone": "+1 416 555 0199",
                 "country": self.country.pk,
                 "password": "StrongPassword123!",
+                "confirm_password": "StrongPassword123!",
             },
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "An account with this email address already exists.")
         self.invited_user.refresh_from_db()
         self.assertFalse(self.invited_user.has_usable_password())
+
+
+class PasswordResetTests(TestCase):
+    """Tests for login page Reset Password option and token reset flow."""
+
+    def setUp(self):
+        self.active_user = User.objects.create_user(
+            email="active-lp@northstarlp.ca",
+            password="InitialPassword123!",
+            first_name="Alice",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.pending_user = User.objects.create_user(
+            email="pending-lp@northstarlp.ca",
+            password="InitialPassword123!",
+            first_name="Pending",
+            status=User.Status.PENDING_APPROVAL,
+            is_active=True,
+        )
+        self.inactive_user = User.objects.create_user(
+            email="inactive-lp@northstarlp.ca",
+            password="InitialPassword123!",
+            first_name="Inactive",
+            status=User.Status.ACTIVE,
+            is_active=False,
+        )
+
+    def test_login_page_shows_reset_password_option(self):
+        response = self.client.get(reverse("login"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, reverse("password_reset"))
+        self.assertContains(response, "Reset Password")
+
+    def test_password_reset_full_flow_updates_password_and_invalidates_token(self):
+        resp = self.client.post(
+            reverse("password_reset"),
+            {"email": "Active-LP@northstarlp.ca"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Check your email.")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.active_user.email])
+
+        uidb64 = urlsafe_base64_encode(force_bytes(self.active_user.pk))
+        token = default_token_generator.make_token(self.active_user)
+        confirm_url = reverse(
+            "password_reset_confirm",
+            kwargs={"uidb64": uidb64, "token": token},
+        )
+        self.assertIn(confirm_url, mail.outbox[0].body)
+
+        get_confirm = self.client.get(confirm_url)
+        self.assertEqual(get_confirm.status_code, 200)
+        self.assertContains(get_confirm, "Choose New Password")
+
+        mismatch = self.client.post(
+            confirm_url,
+            {
+                "new_password": "UpdatedPassword123!",
+                "confirm_password": "DifferentPassword123!",
+            },
+        )
+        self.assertEqual(mismatch.status_code, 200)
+        self.assertContains(mismatch, "New password and confirmation do not match.")
+        self.active_user.refresh_from_db()
+        self.assertTrue(self.active_user.check_password("InitialPassword123!"))
+
+        success = self.client.post(
+            confirm_url,
+            {
+                "new_password": "UpdatedPassword123!",
+                "confirm_password": "UpdatedPassword123!",
+            },
+        )
+        self.assertEqual(success.status_code, 200)
+        self.assertContains(success, "Password updated.")
+
+        self.active_user.refresh_from_db()
+        self.assertTrue(self.active_user.check_password("UpdatedPassword123!"))
+        self.assertFalse(self.active_user.check_password("InitialPassword123!"))
+
+        # Token is single-use once the password hash changes
+        reuse = self.client.get(confirm_url)
+        self.assertEqual(reuse.status_code, 200)
+        self.assertContains(reuse, "Password reset link is invalid or has expired.")
+
+        login_resp = self.client.post(
+            reverse("login"),
+            {
+                "email": self.active_user.email,
+                "password": "UpdatedPassword123!",
+            },
+        )
+        self.assertRedirects(login_resp, reverse("profile"))
+
+    def test_password_reset_ignores_pending_inactive_and_unknown_emails(self):
+        for email in (
+            self.pending_user.email,
+            self.inactive_user.email,
+            "unknown@northstarlp.ca",
+        ):
+            resp = self.client.post(reverse("password_reset"), {"email": email})
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, "Check your email.")
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_invalid_password_reset_token_or_uid_shows_error(self):
+        bad_token_url = reverse(
+            "password_reset_confirm",
+            kwargs={
+                "uidb64": urlsafe_base64_encode(force_bytes(self.active_user.pk)),
+                "token": "invalid-token",
+            },
+        )
+        resp_bad_token = self.client.get(bad_token_url)
+        self.assertEqual(resp_bad_token.status_code, 200)
+        self.assertContains(resp_bad_token, "Password reset link is invalid or has expired.")
+
+        bad_uid_url = reverse(
+            "password_reset_confirm",
+            kwargs={
+                "uidb64": urlsafe_base64_encode(force_bytes("not-a-uuid")),
+                "token": "invalid-token",
+            },
+        )
+        resp_bad_uid = self.client.get(bad_uid_url)
+        self.assertEqual(resp_bad_uid.status_code, 200)
+        self.assertContains(resp_bad_uid, "Password reset link is invalid or has expired.")
 
 
 class CustomerPortalViewsTests(TestCase):

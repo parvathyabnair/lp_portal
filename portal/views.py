@@ -14,7 +14,8 @@ from django.contrib.auth import (
 )
 from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.models import Group, Permission
-from django.core.exceptions import PermissionDenied
+from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.mail import send_mail
 from django.core.paginator import Paginator
 from django.db import DatabaseError, connection, transaction
@@ -47,6 +48,8 @@ from .forms import (
     LegalEntityForm,
     LoginForm,
     OutgoingMailConfigForm,
+    PasswordResetConfirmForm,
+    PasswordResetRequestForm,
     ProductCategoryForm,
     ProductForm,
     ProductPackagingForm,
@@ -719,7 +722,6 @@ def _render_customer_registration(request, invited_user=None, invalid_link=False
             "first_name": invited_user.first_name,
             "last_name": invited_user.last_name,
             "email": invited_user.email,
-            "phone": invited_user.phone,
             "country": first_country.pk if first_country else "",
         }
     else:
@@ -788,6 +790,102 @@ def logout_view(request):
     """Log out the current user and redirect to login."""
     auth_logout(request)
     return redirect(settings.LOGOUT_REDIRECT_URL)
+
+
+def _is_eligible_for_password_reset(user):
+    """Return True if an active account is allowed to reset its password."""
+    return (
+        user is not None
+        and user.is_active
+        and (user.is_superuser or user.status == User.Status.ACTIVE)
+    )
+
+
+def _resolve_password_reset_user(uidb64, token):
+    """Decode uidb64 and validate an active user's password reset token."""
+    try:
+        uid = force_str(urlsafe_base64_decode(uidb64))
+        user = User._default_manager.get(pk=uid)
+    except (TypeError, ValueError, OverflowError, ValidationError, User.DoesNotExist):
+        return None
+    if not _is_eligible_for_password_reset(user):
+        return None
+    if not default_token_generator.check_token(user, token):
+        return None
+    return user
+
+
+def _send_password_reset_email(request, user):
+    """Send a password reset link using the configured portal mail backend."""
+    uid = urlsafe_base64_encode(force_bytes(user.pk))
+    token = default_token_generator.make_token(user)
+    reset_url = request.build_absolute_uri(
+        reverse("password_reset_confirm", kwargs={"uidb64": uid, "token": token})
+    )
+    recipient_name = user.first_name or user.email
+    send_mail(
+        subject="Reset your CANNA LP Portal password",
+        message=(
+            f"Hello {recipient_name},\n\n"
+            f"We received a request to reset your CANNA LP Portal password.\n"
+            f"Open the link below to choose a new password:\n\n"
+            f"{reset_url}\n\n"
+            f"If you did not request this change, you can safely ignore this email."
+        ),
+        from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@canna.com"),
+        recipient_list=[user.email],
+        fail_silently=True,
+    )
+
+
+def password_reset_request_view(request):
+    """Allow users to request a password reset email from the login page."""
+    submitted = False
+    if request.method == "POST":
+        form = PasswordResetRequestForm(request.POST)
+        if form.is_valid():
+            email = form.cleaned_data["email"]
+            user = User.objects.filter(email__iexact=email, is_active=True).first()
+            if _is_eligible_for_password_reset(user):
+                _send_password_reset_email(request, user)
+            submitted = True
+    else:
+        form = PasswordResetRequestForm()
+
+    return render(
+        request,
+        "portal/password_reset.html",
+        {"form": form, "submitted": submitted},
+    )
+
+
+def password_reset_confirm_view(request, uidb64, token):
+    """Validate a password reset token and update the user's password."""
+    user = _resolve_password_reset_user(uidb64, token)
+    if user is None:
+        return render(
+            request,
+            "portal/password_reset_confirm.html",
+            {"invalid_link": True, "completed": False, "form": None},
+        )
+
+    if request.method == "POST":
+        form = PasswordResetConfirmForm(user, request.POST)
+        if form.is_valid():
+            form.save()
+            return render(
+                request,
+                "portal/password_reset_confirm.html",
+                {"invalid_link": False, "completed": True, "form": None},
+            )
+    else:
+        form = PasswordResetConfirmForm(user)
+
+    return render(
+        request,
+        "portal/password_reset_confirm.html",
+        {"invalid_link": False, "completed": False, "form": form},
+    )
 
 
 ACTIVITY_ACTION_CHOICES = [
