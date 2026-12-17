@@ -153,6 +153,16 @@ def _can_view_batches(user):
     )
 
 
+def _can_view_batch_documents(user):
+    return user.is_superuser or (
+        user.has_perm("portal.view_batch")
+        and (
+            user.has_perm("portal.add_batchuploadqueue")
+            or user.has_perm("portal.add_batch")
+        )
+    )
+
+
 def _can_manage_batch_queue(user):
     return (
         user.is_superuser
@@ -173,35 +183,21 @@ def _is_uploader_only_queue_scope(user, is_global):
 def _scoped_batch_queue_queryset(user, is_global, selected_entity_id):
     """
     Return BatchUploadQueue queryset scoped by user permissions:
-    - Global scope: all items (or filtered by selected_entity_id).
-    - Queue managers / entity-scoped viewers: entity-matched or own uploads.
-    - Suppliers (add_batchuploadqueue only): own uploads only (created_by=user).
     """
-    qs = BatchUploadQueue.objects.select_related(
+    return BatchUploadQueue.objects.select_related(
         "matched_product", "doc_type", "matched_batch", "created_by"
     ).order_by("-created_at")
 
-    if is_global:
-        if selected_entity_id != "all":
-            qs = qs.filter(
-                Q(matched_product__legal_entities__pk=selected_entity_id)
-                | Q(
-                    matched_product__isnull=True,
-                    created_by__legal_entities__pk=selected_entity_id,
-                )
-            ).distinct()
-        return qs
 
-    if _is_uploader_only_queue_scope(user, is_global):
-        return qs.filter(created_by=user)
-
-    entity_ids = list(user.legal_entities.values_list("pk", flat=True))
-    if not entity_ids:
-        return qs.filter(created_by=user)
-    return qs.filter(
-        Q(matched_product__legal_entities__pk__in=entity_ids)
-        | Q(created_by=user)
-    ).distinct()
+def _scoped_batches_queryset(user, is_global, selected_entity_id):
+    """
+    Return released Batch queryset scoped by user permissions:
+    """
+    return (
+        Batch.objects.select_related("product", "doc_type", "created_by")
+        .filter(status=Batch.Status.RELEASED)
+        .order_by("-created_at")
+    )
 
 
 def _assignable_legal_entities_queryset(user):
@@ -2604,7 +2600,7 @@ def documents_zip_view(request):
 
 @login_required
 def batches_view(request):
-    """Dedicated exact-match Batch QCC search and scoped Batch Upload Queue."""
+    """Dedicated exact-match Batch QCC search, Batch Documents, and Batch Document Logs."""
     if not _can_view_batches(request.user):
         raise PermissionDenied
 
@@ -2619,7 +2615,8 @@ def batches_view(request):
             batch_qs = batch_qs.filter(status=Batch.Status.RELEASED)
         matched_batch = batch_qs.filter(batch_number__iexact=batch_query).first()
 
-    can_view_queue = request.user.is_superuser or request.user.has_perm(
+    can_view_batch_documents = _can_view_batch_documents(request.user)
+    can_view_batch_logs = request.user.is_superuser or request.user.has_perm(
         "portal.view_batchuploadqueue"
     )
     can_upload_qcc = request.user.is_superuser or request.user.has_perm(
@@ -2628,23 +2625,54 @@ def batches_view(request):
     is_queue_uploader_only = _is_uploader_only_queue_scope(
         request.user, ctx["is_global"]
     )
-    upload_queue = (
-        _scoped_batch_queue_queryset(
+
+    requested_tab = (request.GET.get("tab") or "").strip().lower()
+    if requested_tab == "logs" and can_view_batch_logs:
+        active_tab = "logs"
+    elif requested_tab == "documents" and can_view_batch_documents:
+        active_tab = "documents"
+    elif can_view_batch_documents:
+        active_tab = "documents"
+    elif can_view_batch_logs:
+        active_tab = "logs"
+    else:
+        active_tab = ""
+
+    log_status = (request.GET.get("status") or "").strip().lower()
+    if log_status not in set(BatchUploadQueue.Status.values):
+        log_status = ""
+
+    batch_documents = (
+        _scoped_batches_queryset(
             request.user, ctx["is_global"], ctx["selected_entity_id"]
-        )[:20]
-        if can_view_queue
-        else BatchUploadQueue.objects.none()
+        )[:50]
+        if can_view_batch_documents
+        else Batch.objects.none()
     )
+    if can_view_batch_logs:
+        logs_qs = _scoped_batch_queue_queryset(
+            request.user, ctx["is_global"], ctx["selected_entity_id"]
+        )
+        if log_status:
+            logs_qs = logs_qs.filter(status=log_status)
+        upload_queue = logs_qs[:50]
+    else:
+        upload_queue = BatchUploadQueue.objects.none()
 
     ctx.update(
         {
             "batch_query": batch_query,
             "searched": searched,
             "matched_batch": matched_batch,
-            "can_view_queue": can_view_queue,
+            "can_view_batch_documents": can_view_batch_documents,
+            "can_view_batch_logs": can_view_batch_logs,
+            "active_tab": active_tab,
+            "log_status": log_status,
+            "log_status_choices": BatchUploadQueue.Status.choices,
             "can_upload_qcc": can_upload_qcc,
             "upload_form": BatchQccUploadForm() if can_upload_qcc else None,
             "is_queue_uploader_only": is_queue_uploader_only,
+            "batch_documents": batch_documents,
             "upload_queue": upload_queue,
         }
     )
@@ -2966,7 +2994,7 @@ PERMISSION_MATRIX_MODULES = [
     ("Document Types", "view_documenttype", "add_documenttype", "change_documenttype", "delete_documenttype", None),
     ("Documents", "view_document", "add_document", "change_document", "delete_document", "publish_document"),
     ("Batches", "view_batch", "add_batch", "change_batch", "delete_batch", None),
-    ("Batch Upload Queue", "view_batchuploadqueue", "add_batchuploadqueue", "change_batchuploadqueue", "delete_batchuploadqueue", None),
+    ("Batch Document Logs", "view_batchuploadqueue", "add_batchuploadqueue", "change_batchuploadqueue", "delete_batchuploadqueue", None),
     ("Users", "view_user", "add_user", "change_user", "delete_user", None),
     ("Permissions Matrix (Groups)", "view_group", None, "change_group", None, None),
     ("LP Invitations & Approvals", None, "invite_user", None, None, "approve_user"),

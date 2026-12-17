@@ -27,6 +27,12 @@
     </div>
 
     <form method="get" action="{% url 'batches' %}" class="flex flex-col sm:flex-row gap-3">
+      {% if active_tab %}
+      <input type="hidden" name="tab" value="{{ active_tab }}">
+      {% endif %}
+      {% if active_tab == 'logs' and log_status %}
+      <input type="hidden" name="status" value="{{ log_status }}">
+      {% endif %}
       <div class="relative flex-1">
         <label for="id_batch_search" class="sr-only">Exact Batch or Lot Number</label>
         <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -44,7 +50,7 @@
           Search
         </button>
         {% if searched %}
-        <a href="{% url 'batches' %}"
+        <a href="{% url 'batches' %}{% if active_tab %}?tab={{ active_tab|urlencode }}{% if active_tab == 'logs' and log_status %}&status={{ log_status|urlencode }}{% endif %}{% endif %}"
           class="min-h-11 inline-flex items-center px-3 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50">
           Clear
         </a>
@@ -100,34 +106,115 @@
     {% endif %}
   </section>
 
-  {% if can_view_queue %}
-  <!-- Batch Upload Queue (Global Admin / DM / Own Uploads for Supplier) -->
+  {% if can_view_batch_documents or can_view_batch_logs %}
+  {# Batch Documents & Batch Document Logs Tabs #}
   <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
-    <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
-      <div>
-        <h2 class="text-base font-semibold text-slate-900">
-          {% if is_queue_uploader_only %}Batch Upload Queue{% else %}Batch Upload Queue{% endif %}
-        </h2>
-        <p class="text-xs text-slate-500 mt-0.5">
-          {% if is_queue_uploader_only %}
-          Track the ingestion status of your own uploaded batch PDFs.
-          {% else %}
-          Automated PDF certificate ingestion queue.
-          {% endif %}
-        </p>
-      </div>
+    <div class="px-6 pt-4 border-b border-slate-200 flex items-center justify-between gap-4 flex-wrap">
+      <nav class="flex items-center gap-6 -mb-px" aria-label="Batch sections">
+        {% if can_view_batch_documents %}
+        <a href="?tab=documents{% if batch_query %}&batch={{ batch_query|urlencode }}{% endif %}{% if selected_entity_id and selected_entity_id != 'all' %}&entity={{ selected_entity_id|urlencode }}{% endif %}"
+          aria-current="{% if active_tab == 'documents' %}page{% else %}false{% endif %}"
+          class="pb-3 text-sm font-semibold border-b-2 transition-colors {% if active_tab == 'documents' %}border-[#0f766e] text-[#0f766e]{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
+          Batch Documents
+        </a>
+        {% endif %}
+        {% if can_view_batch_logs %}
+        <a href="?tab=logs{% if batch_query %}&batch={{ batch_query|urlencode }}{% endif %}{% if selected_entity_id and selected_entity_id != 'all' %}&entity={{ selected_entity_id|urlencode }}{% endif %}"
+          aria-current="{% if active_tab == 'logs' %}page{% else %}false{% endif %}"
+          class="pb-3 text-sm font-semibold border-b-2 transition-colors {% if active_tab == 'logs' %}border-[#0f766e] text-[#0f766e]{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
+          Batch Document Logs
+        </a>
+        {% endif %}
+      </nav>
       {% if request.user.is_staff %}
-      <a href="/admin/portal/batchuploadqueue/" class="text-xs font-semibold text-[#0f766e] hover:underline">
-        Manage Queue in Admin →
-      </a>
+      <div class="pb-3">
+        {% if active_tab == 'documents' %}
+        <a href="/admin/portal/batch/" class="text-xs font-semibold text-[#0f766e] hover:underline">
+          Manage Batches in Admin →
+        </a>
+        {% elif active_tab == 'logs' %}
+        <a href="/admin/portal/batchuploadqueue/" class="text-xs font-semibold text-[#0f766e] hover:underline">
+          Manage Logs in Admin →
+        </a>
+        {% endif %}
+      </div>
       {% endif %}
+    </div>
+
+    {% if active_tab == 'documents' and can_view_batch_documents %}
+    {% if not batch_documents %}
+    <div class="px-6 py-8 text-sm text-slate-500 text-center">
+      {% if is_queue_uploader_only %}
+      You have no released batch documents yet.
+      {% else %}
+      No released batch documents found.
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+            <th scope="col" class="py-3 px-6">Batch No</th>
+            <th scope="col" class="py-3 px-4">Product</th>
+            <th scope="col" class="py-3 px-4">Type</th>
+            <th scope="col" class="py-3 px-4">Production Date</th>
+            <th scope="col" class="py-3 px-4">Created</th>
+            <th scope="col" class="py-3 px-6 text-right">Certificate</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 text-sm">
+          {% for batch in batch_documents %}
+          <tr class="hover:bg-slate-50/80">
+            <td class="py-3 px-6 font-mono font-semibold text-slate-900">{{ batch.batch_number }}</td>
+            <td class="py-3 px-4 text-xs text-slate-700">
+              {{ batch.product.name }}{% if batch.product.product_code %} <span class="font-mono text-slate-400">({{ batch.product.product_code }})</span>{% endif %}
+            </td>
+            <td class="py-3 px-4 text-xs text-slate-600">{% if batch.doc_type %}{{ batch.doc_type.code }}{% else %}—{% endif %}</td>
+            <td class="py-3 px-4 font-mono text-xs text-slate-600">{% if batch.production_date %}{{ batch.production_date|date:"M d, Y" }}{% else %}—{% endif %}</td>
+            <td class="py-3 px-4 font-mono text-xs tabular-nums text-slate-500">{{ batch.created_at|date:"M d, Y H:i" }}</td>
+            <td class="py-3 px-6 text-right whitespace-nowrap text-xs font-semibold">
+              {% if batch.certificate %}
+              <a href="{% url 'batch_certificate_preview' batch.pk %}" target="_blank" rel="noopener"
+                class="text-[#0f766e] hover:underline mr-3">Preview</a>
+              <a href="{% url 'batch_certificate_download' batch.pk %}"
+                class="text-slate-700 hover:underline">Download</a>
+              {% else %}
+              <span class="text-slate-400 font-normal">No file</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    {% elif active_tab == 'logs' and can_view_batch_logs %}
+    <div class="px-6 py-3 border-b border-slate-100 bg-slate-50/40 flex flex-wrap items-center justify-end gap-3">
+      <form method="get" action="{% url 'batches' %}" class="flex flex-wrap items-center gap-2">
+        <input type="hidden" name="tab" value="logs">
+        {% if batch_query %}
+        <input type="hidden" name="batch" value="{{ batch_query }}">
+        {% endif %}
+        {% if selected_entity_id and selected_entity_id != 'all' %}
+        <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+        {% endif %}
+        <select id="id_log_status_filter" name="status" onchange="this.form.submit()"
+          class="min-h-9 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-[#0f766e]">
+          <option value="">All Statuses</option>
+          {% for val, label in log_status_choices %}
+          <option value="{{ val }}" {% if log_status == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </form>
     </div>
     {% if not upload_queue %}
     <div class="px-6 py-8 text-sm text-slate-500 text-center">
-      {% if is_queue_uploader_only %}
-      You have no batch upload queue items yet.
+      {% if log_status %}
+      No batch document logs match the selected status.
       {% else %}
-      No items in the batch upload queue.
+      No items in the batch document logs.
       {% endif %}
     </div>
     {% else %}
@@ -155,7 +242,7 @@
             <td class="py-3 px-4 text-xs text-slate-600">{% if item.doc_type %}{{ item.doc_type.code }}{% else %}—{% endif %}</td>
             <td class="py-3 px-4 font-mono text-xs text-slate-700">{{ item.extracted_batch_number|default:"—" }}</td>
             <td class="py-3 px-4 text-xs text-slate-600">{% if item.matched_product %}{{ item.matched_product.name }}{% else %}Unmatched{% endif %}</td>
-            <td class="py-3 px-4 font-mono text-xs tabular-nums text-slate-500">{{ item.created_at|date:"M d, Y" }}</td>
+            <td class="py-3 px-4 font-mono text-xs tabular-nums text-slate-500">{{ item.created_at|date:"M d, Y H:i" }}</td>
             <td class="py-3 px-6 text-right text-xs font-semibold">
               {% if item.status == "processed" %}
               <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Processed</span>
@@ -172,6 +259,7 @@
         </tbody>
       </table>
     </div>
+    {% endif %}
     {% endif %}
   </section>
   {% endif %}
