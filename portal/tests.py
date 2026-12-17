@@ -2655,7 +2655,7 @@ class GlobalSearchTests(TestCase):
         self.assertNotContains(resp, "CANNA Canada")
         self.assertContains(resp, 'placeholder="Search products..."')
 
-    def test_customer_with_product_doc_and_batch_respects_publish_and_exact_batch_rules(self):
+    def test_customer_with_product_doc_and_batch_respects_publish_and_no_batch_search(self):
         perms = Permission.objects.filter(
             content_type__app_label="portal",
             codename__in=["view_product", "view_document", "view_batch"],
@@ -2670,22 +2670,14 @@ class GlobalSearchTests(TestCase):
         self.assertContains(resp, "Terra Vega SDS Published")
         self.assertNotContains(resp, "Terra Vega SDS Pending")
         self.assertNotContains(resp, "Terra Vega DE Published")
+        self.assertContains(resp, 'placeholder="Search products, documents..."')
 
-        # Partial batch search does not match for non-staff customer
-        partial_batch = self.client.get(reverse("global_search"), {"q": "24118"})
-        self.assertEqual(partial_batch.status_code, 200)
-        self.assertEqual(partial_batch.context["total_results"], 0)
-        self.assertNotContains(partial_batch, "Batches (")
-
-        # Exact batch search matches RELEASED batch, never QUARANTINE
-        exact_rel = self.client.get(reverse("global_search"), {"q": "ca-24118"})
-        self.assertContains(exact_rel, "Batches (1)")
-        self.assertContains(exact_rel, "CA-24118")
-
-        exact_quar = self.client.get(reverse("global_search"), {"q": "CA-99999"})
-        self.assertEqual(exact_quar.status_code, 200)
-        self.assertEqual(exact_quar.context["total_results"], 0)
-        self.assertNotContains(exact_quar, "Batches (")
+        # Global search excludes Batch records even with view_batch
+        for batch_q in ("24118", "ca-24118", "CA-99999"):
+            batch_resp = self.client.get(reverse("global_search"), {"q": batch_q})
+            self.assertEqual(batch_resp.status_code, 200)
+            self.assertEqual(batch_resp.context["total_results"], 0)
+            self.assertNotIn("batches", batch_resp.context["sections"])
 
     def test_global_admin_searches_across_all_permitted_modules(self):
         self.client.force_login(self.admin)
