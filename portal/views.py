@@ -55,6 +55,7 @@ from .forms import (
     ProductForm,
     ProductPackagingForm,
     ProfileUpdateForm,
+    is_bu_role_group,
     is_customer_role_group,
 )
 from .models import (
@@ -68,6 +69,7 @@ from .models import (
     OutgoingMailConfig,
     Product,
     ProductCategory,
+    ProductCountry,
     ProductPackaging,
     User,
 )
@@ -180,7 +182,7 @@ def _is_uploader_only_queue_scope(user, is_global):
     )
 
 
-def _scoped_batch_queue_queryset(user, is_global, selected_entity_id):
+def _scoped_batch_queue_queryset(user, is_global, selected_country_code):
     """
     Return BatchUploadQueue queryset scoped by user permissions:
     """
@@ -189,7 +191,7 @@ def _scoped_batch_queue_queryset(user, is_global, selected_entity_id):
     ).order_by("-created_at")
 
 
-def _scoped_batches_queryset(user, is_global, selected_entity_id):
+def _scoped_batches_queryset(user, is_global, selected_country_code):
     """
     Return released Batch queryset scoped by user permissions:
     """
@@ -200,54 +202,100 @@ def _scoped_batches_queryset(user, is_global, selected_entity_id):
     )
 
 
-def _assignable_legal_entities_queryset(user):
-    """Return legal entities this user is permitted to assign to catalog records."""
-    if _is_global_scope(user):
-        return LegalEntity.objects.order_by("name")
-    return user.legal_entities.order_by("name")
+def _can_manage_catalog_visibility(user):
+    """Return True for roles allowed to see unpublished products or toggle country visibility."""
+    return (
+        user.is_superuser
+        or user.has_perm("portal.change_product")
+        or user.has_perm("portal.add_product")
+        or user.has_perm("portal.change_productcountry")
+    )
 
 
-def _has_multiple_legal_entities(user):
-    """Return True when the user has access to more than one LegalEntity."""
-    return _assignable_legal_entities_queryset(user).count() > 1
-
-
-def _scoped_master_queryset(model_cls, user, is_global, selected_entity_id):
-    """Return entity-scoped ProductCategory or ProductPackaging queryset."""
-    qs = model_cls.objects.prefetch_related("legal_entities").order_by("name")
+def _user_assignable_countries(user, is_global=None):
+    """Return operating countries the user is permitted to assign to catalog or user records."""
+    if is_global is None:
+        is_global = _is_global_scope(user)
     if is_global:
-        if selected_entity_id != "all":
-            qs = qs.filter(legal_entities__pk=selected_entity_id)
-        return qs.distinct()
-
-    entity_ids = list(user.legal_entities.values_list("pk", flat=True))
-    if not entity_ids:
-        return model_cls.objects.none()
-    return qs.filter(legal_entities__pk__in=entity_ids).distinct()
+        return Country.objects.select_related("legal_entity").order_by("name")
+    return user.countries.select_related("legal_entity").order_by("name")
 
 
-def _scoped_products_queryset(user, is_global, selected_entity_id, active_only=True):
-    """Return products visible to the user based on assigned countries/entities."""
+def _target_country_codes(user, is_global, selected_country_code):
+    """
+    Resolve allowed Country ISO-2 codes for queryset filtering.
+
+    Returns None when Global scope views "all", [] when out-of-scope or no
+    countries are assigned, or a list of uppercase country codes.
+    """
+    raw = (selected_country_code or "all").strip()
+    normalized = "all" if not raw or raw.lower() == "all" else raw.upper()
+    if is_global:
+        return None if normalized == "all" else [normalized]
+    user_codes = list(user.countries.values_list("code", flat=True))
+    if not user_codes:
+        return []
+    if normalized != "all":
+        return [normalized] if normalized in user_codes else []
+    return user_codes
+
+
+def _has_multiple_countries(user):
+    """Return True when the user has access to more than one Country."""
+    return _user_assignable_countries(user).count() > 1
+
+
+def _scoped_master_queryset(model_cls, user, is_global, selected_country_code):
+    """Return country-scoped ProductCategory or ProductPackaging queryset."""
+    qs = model_cls.objects.prefetch_related("countries", "countries__legal_entity").order_by("name")
+    target_codes = _target_country_codes(user, is_global, selected_country_code)
+    if target_codes is not None:
+        if not target_codes:
+            return model_cls.objects.none()
+        qs = qs.filter(countries__code__in=target_codes)
+    return qs.distinct()
+
+
+def _scoped_products_queryset(user, is_global, selected_country_code, active_only=True):
+    """
+    Return products visible to the user based on assigned countries and publish flags.
+
+    When ``active_only=True`` (customer/published view), both ``Product.is_active``
+    and at least one in-scope ``ProductCountry.is_published`` flag must be True.
+    When ``active_only=False`` (catalog management view), scoped BU/DM/Admin users
+    see all products mapped to their countries regardless of publish state.
+    """
     qs = (
         Product.objects.select_related("category")
-        .prefetch_related("legal_entities", "packaging")
+        .prefetch_related(
+            "countries",
+            "countries__legal_entity",
+            "country_mappings__country__legal_entity",
+            "packaging",
+        )
         .order_by("name")
     )
-    if active_only:
-        qs = qs.filter(is_active=True)
-    if is_global:
-        if selected_entity_id != "all":
-            qs = qs.filter(legal_entities__pk=selected_entity_id)
-        return qs.distinct()
-
-    entity_ids = list(user.legal_entities.values_list("pk", flat=True))
-    if not entity_ids:
+    target_codes = _target_country_codes(user, is_global, selected_country_code)
+    if target_codes is not None and not target_codes:
         return Product.objects.none()
-    return qs.filter(legal_entities__pk__in=entity_ids).distinct()
+
+    if active_only:
+        if target_codes is not None:
+            qs = qs.filter(
+                is_active=True,
+                country_mappings__country_id__in=target_codes,
+                country_mappings__is_published=True,
+            )
+        else:
+            qs = qs.filter(is_active=True, country_mappings__is_published=True)
+    elif target_codes is not None:
+        qs = qs.filter(countries__code__in=target_codes)
+
+    return qs.distinct()
 
 
-def _scoped_published_documents_queryset(user, is_global, selected_entity_id):
-    """Return published regulatory documents visible within the user's country/entity scope."""
+def _scoped_published_documents_queryset(user, is_global, selected_country_code):
+    """Return published regulatory documents visible within the user's country scope."""
     qs = (
         Document.objects.filter(status=Document.Status.PUBLISHED)
         .select_related(
@@ -262,44 +310,32 @@ def _scoped_published_documents_queryset(user, is_global, selected_entity_id):
         )
         .order_by("doc_type__name", "title")
     )
-    if is_global:
-        if selected_entity_id != "all":
-            qs = qs.filter(
-                Q(country__legal_entity_id=selected_entity_id)
-                | Q(country__isnull=True, product__legal_entities__pk=selected_entity_id)
-                | Q(
-                    country__isnull=True,
-                    product__isnull=True,
-                    package__legal_entities__pk=selected_entity_id,
-                )
+    target_codes = _target_country_codes(user, is_global, selected_country_code)
+    if target_codes is not None:
+        if not target_codes:
+            return Document.objects.none()
+        qs = qs.filter(
+            Q(country_id__in=target_codes)
+            | Q(country__isnull=True, product__countries__code__in=target_codes)
+            | Q(
+                country__isnull=True,
+                product__isnull=True,
+                package__countries__code__in=target_codes,
             )
-        return qs.distinct()
-
-    country_codes = list(user.countries.values_list("code", flat=True))
-    entity_ids = list(user.legal_entities.values_list("pk", flat=True))
-    if not country_codes and not entity_ids:
-        return Document.objects.none()
-    return qs.filter(
-        Q(country__code__in=country_codes)
-        | Q(country__isnull=True, product__legal_entities__pk__in=entity_ids)
-        | Q(
-            country__isnull=True,
-            product__isnull=True,
-            package__legal_entities__pk__in=entity_ids,
         )
-    ).distinct()
+    return qs.distinct()
 
 
-def _scoped_documents_queryset(user, is_global, selected_entity_id):
+def _scoped_documents_queryset(user, is_global, selected_country_code):
     """
-    Return Document queryset scoped by user permissions:
-    - Global scope: all statuses across all or selected legal entities.
-    - Reviewers/managers (change/publish/delete_document): all statuses in assigned scope.
+    Return Document queryset scoped by user permissions and selected country:
+    - Global scope: all statuses across all or selected country.
+    - Reviewers/managers (change/publish/delete_document): all statuses in assigned countries.
     - Uploaders/Suppliers (add_document only): own uploads only (created_by=user).
-    - Customers (view_document only): published documents in assigned scope.
+    - Customers (view_document only): published documents in assigned countries.
     """
     if not is_global and not _can_review_documents(user) and not user.has_perm("portal.add_document"):
-        return _scoped_published_documents_queryset(user, is_global, selected_entity_id)
+        return _scoped_published_documents_queryset(user, is_global, selected_country_code)
 
     qs = Document.objects.select_related(
         "product",
@@ -312,52 +348,59 @@ def _scoped_documents_queryset(user, is_global, selected_entity_id):
         "reviewed_by",
     ).order_by("-created_at", "title")
 
-    if is_global:
-        if selected_entity_id != "all":
+    target_codes = _target_country_codes(user, is_global, selected_country_code)
+    is_all_selected = (selected_country_code or "all").strip().lower() in ("", "all")
+
+    if _is_uploader_only_document_scope(user, is_global):
+        qs = qs.filter(created_by=user)
+        if not is_all_selected:
+            if not target_codes:
+                return Document.objects.none()
             qs = qs.filter(
-                Q(country__legal_entity_id=selected_entity_id)
-                | Q(country__isnull=True, product__legal_entities__pk=selected_entity_id)
+                Q(country_id__in=target_codes)
+                | Q(country__isnull=True, product__countries__code__in=target_codes)
                 | Q(
                     country__isnull=True,
                     product__isnull=True,
-                    package__legal_entities__pk=selected_entity_id,
+                    package__countries__code__in=target_codes,
                 )
                 | Q(
                     country__isnull=True,
                     product__isnull=True,
                     package__isnull=True,
-                    created_by__legal_entities__pk=selected_entity_id,
                 )
             )
         return qs.distinct()
 
-    if _is_uploader_only_document_scope(user, is_global):
-        return qs.filter(created_by=user)
+    if target_codes is None:
+        return qs.distinct()
 
-    country_codes = list(user.countries.values_list("code", flat=True))
-    entity_ids = list(user.legal_entities.values_list("pk", flat=True))
-    untagged_filter = Q(
-        country__isnull=True,
-        product__isnull=True,
-        package__isnull=True,
-        created_by=user,
+    untagged_filter = (
+        Q(
+            country__isnull=True,
+            product__isnull=True,
+            package__isnull=True,
+            created_by=user,
+        )
+        if (not is_global and is_all_selected)
+        else Q(pk__in=[])
     )
-    if not country_codes and not entity_ids:
-        return qs.filter(untagged_filter)
+    if not target_codes:
+        return qs.filter(untagged_filter) if not is_global and is_all_selected else Document.objects.none()
 
     return qs.filter(
-        Q(country__code__in=country_codes)
-        | Q(country__isnull=True, product__legal_entities__pk__in=entity_ids)
+        Q(country_id__in=target_codes)
+        | Q(country__isnull=True, product__countries__code__in=target_codes)
         | Q(
             country__isnull=True,
             product__isnull=True,
-            package__legal_entities__pk__in=entity_ids,
+            package__countries__code__in=target_codes,
         )
         | Q(
             country__isnull=True,
             product__isnull=True,
             package__isnull=True,
-            created_by__legal_entities__pk__in=entity_ids,
+            created_by__countries__code__in=target_codes,
         )
         | untagged_filter
     ).distinct()
@@ -399,7 +442,7 @@ _MANAGED_PERM_FILTER = Q(content_type__app_label="portal") | Q(
 def _assignable_permissions_queryset(user):
     """
     Return portal + group-matrix permissions this user is allowed to grant.
-    Non-superusers can only assign permissions they already hold (prevents escalation).
+    Non-superusers can grant permissions held directly or inherited via Groups.
     """
     base = (
         Permission.objects.filter(_MANAGED_PERM_FILTER)
@@ -408,11 +451,7 @@ def _assignable_permissions_queryset(user):
     )
     if user.is_superuser:
         return base
-    return (
-        user.user_permissions.filter(_MANAGED_PERM_FILTER)
-        .select_related("content_type")
-        .order_by("content_type__model", "codename")
-    )
+    return base.filter(Q(user=user) | Q(group__user=user)).distinct()
 
 
 def _assignable_groups_queryset(user, assignable_perms):
@@ -462,10 +501,19 @@ def _shell_context(request, active_section):
     display_name = user.get_full_name() or role_label
     role_greeting = f"Welcome back, {display_name}"
 
-    legal_entities = LegalEntity.objects.all()
-    selected_entity_id = request.GET.get("entity", "all")
-    if selected_entity_id != "all" and not legal_entities.filter(pk=selected_entity_id).exists():
-        selected_entity_id = "all"
+    legal_entities = LegalEntity.objects.order_by("name")
+    workspace_countries = _user_assignable_countries(user, is_global=is_global)
+    show_country_workspace = is_global or workspace_countries.count() > 1
+
+    raw_country = (request.GET.get("country") or "").strip()
+    if not raw_country or raw_country.lower() == "all":
+        selected_country_code = "all"
+    else:
+        matched_country = Country.objects.filter(code__iexact=raw_country).first()
+        if matched_country is not None:
+            selected_country_code = matched_country.code
+        else:
+            selected_country_code = "all" if is_global else raw_country.upper()
 
     initials = (
         f"{user.first_name[:1]}{user.last_name[:1]}".upper()
@@ -493,7 +541,9 @@ def _shell_context(request, active_section):
         "is_global": is_global,
         "initials": initials,
         "legal_entities": legal_entities,
-        "selected_entity_id": selected_entity_id,
+        "workspace_countries": workspace_countries,
+        "show_country_workspace": show_country_workspace,
+        "selected_country_code": selected_country_code,
         "user_countries": user.countries.all(),
         "user_entities": user.legal_entities.all(),
         "can_view_dashboard": _can_view_dashboard(user),
@@ -505,11 +555,12 @@ def _shell_context(request, active_section):
 
 @login_required
 def global_search_view(request):
-    """Permission-aware and entity/country-scoped global search across portal modules."""
+    """Permission-aware and country-scoped global search across portal modules."""
     ctx = _shell_context(request, "search")
     user = request.user
     is_global = ctx["is_global"]
-    selected_entity_id = ctx["selected_entity_id"]
+    selected_country_code = ctx["selected_country_code"]
+    target_codes = _target_country_codes(user, is_global, selected_country_code)
     query = request.GET.get("q", "").strip()
 
     can_search_products = _can_view_products(user)
@@ -522,18 +573,13 @@ def global_search_view(request):
     sections = {}
     if query:
         if can_search_products:
-            can_manage_catalog = (
-                user.is_superuser
-                or user.has_perm("portal.change_product")
-                or user.has_perm("portal.add_product")
-            )
+            can_manage_catalog = _can_manage_catalog_visibility(user)
             prod_qs = _scoped_products_queryset(
-                user, is_global, selected_entity_id, active_only=not can_manage_catalog
+                user, is_global, selected_country_code, active_only=not can_manage_catalog
             ).filter(
                 Q(name__icontains=query)
-                | Q(product_code__icontains=query)
-                | Q(short_description__icontains=query)
                 | Q(description__icontains=query)
+                | Q(category__name__icontains=query)
             )
             sections["products"] = {
                 "count": prod_qs.count(),
@@ -542,7 +588,7 @@ def global_search_view(request):
 
         if can_search_packaging:
             pkg_qs = _scoped_master_queryset(
-                ProductPackaging, user, is_global, selected_entity_id
+                ProductPackaging, user, is_global, selected_country_code
             ).filter(
                 Q(name__icontains=query)
                 | Q(code__icontains=query)
@@ -555,13 +601,12 @@ def global_search_view(request):
 
         if can_search_documents:
             doc_qs = _scoped_documents_queryset(
-                user, is_global, selected_entity_id
+                user, is_global, selected_country_code
             ).filter(
                 Q(title__icontains=query)
                 | Q(file__icontains=query)
                 | Q(batch_number__icontains=query)
                 | Q(product__name__icontains=query)
-                | Q(product__product_code__icontains=query)
                 | Q(package__name__icontains=query)
                 | Q(package__code__icontains=query)
                 | Q(doc_type__name__icontains=query)
@@ -576,7 +621,7 @@ def global_search_view(request):
             q_lower = query.lower()
             all_users = [
                 u
-                for u in _scoped_users_queryset(request, is_global, selected_entity_id)
+                for u in _scoped_users_queryset(request, is_global, selected_country_code)
                 if q_lower in u.email.lower()
                 or q_lower in u.first_name.lower()
                 or q_lower in u.last_name.lower()
@@ -591,11 +636,11 @@ def global_search_view(request):
 
         if can_search_entities:
             ent_qs = LegalEntity.objects.order_by("name")
-            if is_global and selected_entity_id != "all":
-                ent_qs = ent_qs.filter(pk=selected_entity_id)
-            elif not is_global:
-                ent_qs = ent_qs.filter(
-                    pk__in=user.legal_entities.values_list("pk", flat=True)
+            if target_codes is not None:
+                ent_qs = (
+                    ent_qs.filter(countries__code__in=target_codes).distinct()
+                    if target_codes
+                    else LegalEntity.objects.none()
                 )
             ent_qs = ent_qs.filter(Q(code__icontains=query) | Q(name__icontains=query))
             sections["entities"] = {
@@ -605,11 +650,11 @@ def global_search_view(request):
 
         if can_search_countries:
             ctry_qs = Country.objects.select_related("legal_entity").order_by("name")
-            if is_global and selected_entity_id != "all":
-                ctry_qs = ctry_qs.filter(legal_entity_id=selected_entity_id)
-            elif not is_global:
-                ctry_qs = ctry_qs.filter(
-                    legal_entity_id__in=user.legal_entities.values_list("pk", flat=True)
+            if target_codes is not None:
+                ctry_qs = (
+                    ctry_qs.filter(code__in=target_codes)
+                    if target_codes
+                    else Country.objects.none()
                 )
             ctry_qs = ctry_qs.filter(
                 Q(code__icontains=query)
@@ -705,16 +750,14 @@ def _send_approval_email(request, approved_user):
     )
 
 
-def _scoped_users_queryset(request, is_global, selected_entity_id):
-    """Return User queryset scoped to entity/country and role hierarchy visibility."""
+def _scoped_users_queryset(request, is_global, selected_country_code):
+    """Return User queryset scoped to country access and role hierarchy visibility."""
     qs = User.objects.prefetch_related(
         "countries", "legal_entities", "groups", "user_permissions"
     ).order_by("-created_at")
     if not request.user.is_superuser:
         qs = qs.filter(is_superuser=False)
-    if is_global and selected_entity_id != "all":
-        qs = qs.filter(legal_entities__pk=selected_entity_id).distinct()
-    elif not is_global:
+    if not is_global:
         qs = qs.exclude(
             Q(groups__name__iexact="Global Admin")
             | Q(
@@ -726,22 +769,26 @@ def _scoped_users_queryset(request, is_global, selected_entity_id):
                 groups__permissions__content_type__app_label="portal",
             )
         )
-        user_entity_ids = list(request.user.legal_entities.values_list("pk", flat=True))
-        user_country_codes = list(request.user.countries.values_list("code", flat=True))
-        qs = qs.filter(
-            Q(legal_entities__pk__in=user_entity_ids)
-            | Q(countries__code__in=user_country_codes)
-            | Q(created_by=request.user)
-        ).distinct()
+
+    target_codes = _target_country_codes(request.user, is_global, selected_country_code)
+    is_all_selected = (selected_country_code or "all").strip().lower() in ("", "all")
+    if target_codes is not None:
+        if not target_codes:
+            return (
+                qs.filter(created_by=request.user).distinct()
+                if (not is_global and is_all_selected)
+                else User.objects.none()
+            )
+        country_q = Q(countries__code__in=target_codes)
+        if not is_global and is_all_selected:
+            country_q |= Q(created_by=request.user)
+        qs = qs.filter(country_q).distinct()
     return qs
 
 
 def _assignable_countries_queryset(request, is_global):
     """Return countries the current user is permitted to assign."""
-    qs = Country.objects.select_related("legal_entity").order_by("name")
-    if not is_global:
-        qs = qs.filter(pk__in=request.user.countries.values_list("pk", flat=True))
-    return qs
+    return _user_assignable_countries(request.user, is_global=is_global)
 
 
 def _build_users_context(
@@ -754,10 +801,10 @@ def _build_users_context(
     """Build template context for the Users & Approvals page."""
     ctx = _shell_context(request, "users")
     is_global = ctx["is_global"]
-    selected_entity_id = ctx["selected_entity_id"]
+    selected_country_code = ctx["selected_country_code"]
     search_query = request.GET.get("q", "").strip()
 
-    all_scoped_users = list(_scoped_users_queryset(request, is_global, selected_entity_id))
+    all_scoped_users = list(_scoped_users_queryset(request, is_global, selected_country_code))
     if search_query:
         q_lower = search_query.lower()
         all_scoped_users = [
@@ -808,11 +855,17 @@ def _build_users_context(
         filtered_users = all_scoped_users
 
     assignable_countries = _assignable_countries_queryset(request, is_global)
+    assignable_entities = (
+        LegalEntity.objects.filter(countries__in=assignable_countries)
+        .distinct()
+        .order_by("name")
+    )
     assignable_perms = _assignable_permissions_queryset(request.user)
     assignable_groups = _assignable_groups_queryset(request.user, assignable_perms)
     role_groups = list(assignable_groups)
     for grp in role_groups:
         grp.is_customer_role = is_customer_role_group(grp)
+        grp.is_bu_role = is_bu_role_group(grp)
 
     if invite_form is None:
         invite_form = InviteUserForm()
@@ -821,6 +874,7 @@ def _build_users_context(
     if create_form is None:
         create_form = CreateUserForm(role_queryset=assignable_groups)
     create_form.fields["countries"].queryset = assignable_countries
+    create_form.fields["legal_entities"].queryset = assignable_entities
 
     selected_create_countries = set()
     if create_form.is_bound:
@@ -857,6 +911,7 @@ def _build_users_context(
             "users_list": filtered_users,
             "pending_missing_role": pending_missing_role,
             "assignable_countries": assignable_countries,
+            "assignable_entities": assignable_entities,
             "role_groups": role_groups,
             "selected_create_countries": selected_create_countries,
             "invite_form": invite_form,
@@ -869,10 +924,10 @@ def _build_users_context(
     return ctx
 
 
-def _users_redirect(status_tab="pending_approval", entity="all"):
+def _users_redirect(status_tab="pending_approval", country="all"):
     params = {"status": status_tab}
-    if entity and entity != "all":
-        params["entity"] = entity
+    if country and country != "all":
+        params["country"] = country
     return redirect(f"{reverse('users')}?{urlencode(params)}")
 
 
@@ -1108,7 +1163,7 @@ ACTIVITY_ACTION_CHOICES = [
     ("DOCUMENT_UNPUBLISHED", "Document Unpublished"),
     ("PRODUCT_CREATED", "Product Created"),
     ("PRODUCT_UPDATED", "Product Updated"),
-    ("PRODUCT_ARCHIVED", "Product Archived"),
+    ("PRODUCT_UNPUBLISHED", "Product Unpublished"),
     ("CATEGORY_CREATED", "Category Created"),
     ("CATEGORY_UPDATED", "Category Updated"),
     ("PACKAGING_CREATED", "Packaging Created"),
@@ -1128,17 +1183,17 @@ ACTIVITY_ACTION_CHOICES = [
 _ACTIVITY_ACTION_LABELS = dict(ACTIVITY_ACTION_CHOICES)
 
 
-def _format_event_entities(entities, allowed_ids=None):
-    """Return deduplicated comma-separated LegalEntity names within allowed scope."""
+def _format_event_countries(countries, allowed_codes=None):
+    """Return deduplicated comma-separated Country labels within allowed scope."""
     names = []
     seen = set()
-    for le in entities:
-        if le is None or le.pk in seen:
+    for c in countries:
+        if c is None or c.code in seen:
             continue
-        if allowed_ids is not None and str(le.pk) not in allowed_ids:
+        if allowed_codes is not None and c.code not in allowed_codes:
             continue
-        seen.add(le.pk)
-        names.append(le.name)
+        seen.add(c.code)
+        names.append(f"{c.name} ({c.code})")
     return ", ".join(names) if names else "Global"
 
 
@@ -1153,32 +1208,23 @@ def _is_initial_create(obj):
     return abs((obj.updated_at - obj.created_at).total_seconds()) < 2
 
 
-def _collect_activity_events(user, is_global, selected_entity_id, per_source_limit=None):
+def _collect_activity_events(user, is_global, selected_country_code, per_source_limit=None):
     """
     Collect and sort audit trail events across core domain tables, strictly scoped
-    by LegalEntity for Global Admin (optional switcher) and DM/BU Users (assigned entities).
+    by Country for Global Admin (optional switcher) and DM/BU Users (assigned countries).
     """
-    target_entity_ids = None
-    if is_global:
-        if selected_entity_id != "all":
-            target_entity_ids = [selected_entity_id]
-    else:
-        user_entity_ids = [str(pk) for pk in user.legal_entities.values_list("pk", flat=True)]
-        if not user_entity_ids:
-            return []
-        if selected_entity_id != "all":
-            if selected_entity_id not in user_entity_ids:
-                return []
-            target_entity_ids = [selected_entity_id]
-        else:
-            target_entity_ids = user_entity_ids
+    target_country_codes = _target_country_codes(user, is_global, selected_country_code)
+    if target_country_codes is not None and not target_country_codes:
+        return []
 
-    allowed_ids_set = set(target_entity_ids) if target_entity_ids is not None else None
+    allowed_codes_set = (
+        set(target_country_codes) if target_country_codes is not None else None
+    )
 
     act_docs = (
         Document.objects.select_related(
             "doc_type",
-            "country__legal_entity",
+            "country",
             "product",
             "package",
             "created_by",
@@ -1186,83 +1232,82 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
             "reviewed_by",
         )
         .prefetch_related(
-            "product__legal_entities",
-            "package__legal_entities",
-            "created_by__legal_entities",
+            "product__countries",
+            "package__countries",
+            "created_by__countries",
         )
         .order_by("-updated_at")
     )
     act_batches = (
         Batch.objects.select_related("product", "doc_type", "created_by", "updated_by")
-        .prefetch_related("product__legal_entities")
+        .prefetch_related("product__countries")
         .order_by("-updated_at")
     )
     act_queue = (
         BatchUploadQueue.objects.select_related(
             "matched_product", "doc_type", "created_by", "updated_by"
         )
-        .prefetch_related("matched_product__legal_entities", "created_by__legal_entities")
+        .prefetch_related("matched_product__countries", "created_by__countries")
         .order_by("-updated_at")
     )
     act_users = (
         User.objects.select_related("created_by", "updated_by", "approved_by", "rejected_by")
-        .prefetch_related("legal_entities", "countries__legal_entity")
+        .prefetch_related("countries")
         .order_by("-updated_at")
     )
     act_products = (
         Product.objects.select_related("category", "created_by", "updated_by")
-        .prefetch_related("legal_entities")
+        .prefetch_related("countries")
         .order_by("-updated_at")
     )
     act_categories = (
         ProductCategory.objects.select_related("created_by", "updated_by")
-        .prefetch_related("legal_entities")
+        .prefetch_related("countries")
         .order_by("-updated_at")
     )
     act_packaging = (
         ProductPackaging.objects.select_related("created_by", "updated_by")
-        .prefetch_related("legal_entities")
+        .prefetch_related("countries")
         .order_by("-updated_at")
     )
 
-    if target_entity_ids is not None:
+    if target_country_codes is not None:
         act_docs = act_docs.filter(
-            Q(country__legal_entity_id__in=target_entity_ids)
-            | Q(country__isnull=True, product__legal_entities__pk__in=target_entity_ids)
+            Q(country_id__in=target_country_codes)
+            | Q(country__isnull=True, product__countries__code__in=target_country_codes)
             | Q(
                 country__isnull=True,
                 product__isnull=True,
-                package__legal_entities__pk__in=target_entity_ids,
+                package__countries__code__in=target_country_codes,
             )
             | Q(
                 country__isnull=True,
                 product__isnull=True,
                 package__isnull=True,
-                created_by__legal_entities__pk__in=target_entity_ids,
+                created_by__countries__code__in=target_country_codes,
             )
         ).distinct()
         act_batches = act_batches.filter(
-            product__legal_entities__pk__in=target_entity_ids
+            product__countries__code__in=target_country_codes
         ).distinct()
         act_queue = act_queue.filter(
-            Q(matched_product__legal_entities__pk__in=target_entity_ids)
+            Q(matched_product__countries__code__in=target_country_codes)
             | Q(
                 matched_product__isnull=True,
-                created_by__legal_entities__pk__in=target_entity_ids,
+                created_by__countries__code__in=target_country_codes,
             )
         ).distinct()
         act_users = act_users.filter(
-            Q(legal_entities__pk__in=target_entity_ids)
-            | Q(countries__legal_entity_id__in=target_entity_ids)
+            countries__code__in=target_country_codes
         ).distinct()
         act_products = act_products.filter(
-            legal_entities__pk__in=target_entity_ids
+            countries__code__in=target_country_codes
         ).distinct()
         act_categories = act_categories.filter(
-            legal_entities__pk__in=target_entity_ids
+            countries__code__in=target_country_codes
         ).distinct()
         act_packaging = act_packaging.filter(
-            legal_entities__pk__in=target_entity_ids
+            countries__code__in=target_country_codes
         ).distinct()
 
     if per_source_limit is not None:
@@ -1276,7 +1321,7 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
 
     events = []
 
-    def _append_event(timestamp, actor, action, entity_names, details):
+    def _append_event(timestamp, actor, action, country_names, details):
         user_name, actor_email = _actor_identity(actor)
         events.append(
             {
@@ -1285,21 +1330,21 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
                 "actor_email": actor_email,
                 "action": action,
                 "action_label": _ACTIVITY_ACTION_LABELS.get(action, action),
-                "entity_names": entity_names,
+                "country_names": country_names,
                 "details": details,
             }
         )
 
     for doc in act_docs:
-        doc_entities = []
-        if doc.country and doc.country.legal_entity:
-            doc_entities.append(doc.country.legal_entity)
+        doc_countries = []
+        if doc.country:
+            doc_countries.append(doc.country)
         elif doc.product:
-            doc_entities.extend(doc.product.legal_entities.all())
+            doc_countries.extend(doc.product.countries.all())
         elif doc.package:
-            doc_entities.extend(doc.package.legal_entities.all())
+            doc_countries.extend(doc.package.countries.all())
         elif doc.created_by:
-            doc_entities.extend(doc.created_by.legal_entities.all())
+            doc_countries.extend(doc.created_by.countries.all())
 
         country_suffix = f" for {doc.country.name} ({doc.country.code})" if doc.country else ""
         if doc.status == Document.Status.PUBLISHED:
@@ -1324,7 +1369,7 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
             ts,
             actor,
             action,
-            _format_event_entities(doc_entities, allowed_ids_set),
+            _format_event_countries(doc_countries, allowed_codes_set),
             details,
         )
 
@@ -1338,15 +1383,15 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
             batch.updated_at,
             batch.updated_by or batch.created_by,
             action,
-            _format_event_entities(batch.product.legal_entities.all(), allowed_ids_set),
+            _format_event_countries(batch.product.countries.all(), allowed_codes_set),
             f"Batch {batch.batch_number} ({batch.product.name}) — {batch.get_status_display()}",
         )
 
     for item in act_queue:
-        q_entities = (
-            list(item.matched_product.legal_entities.all())
+        q_countries = (
+            list(item.matched_product.countries.all())
             if item.matched_product
-            else (list(item.created_by.legal_entities.all()) if item.created_by else [])
+            else (list(item.created_by.countries.all()) if item.created_by else [])
         )
         action = (
             "BATCH_QUEUE_FAILED"
@@ -1357,14 +1402,12 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
             item.updated_at,
             item.updated_by or item.created_by,
             action,
-            _format_event_entities(q_entities, allowed_ids_set),
+            _format_event_countries(q_countries, allowed_codes_set),
             f"Batch queue file '{item.filename}' — {item.get_status_display()}",
         )
 
     for u in act_users:
-        u_entities = list(u.legal_entities.all()) + [
-            c.legal_entity for c in u.countries.all() if c.legal_entity_id
-        ]
+        u_countries = list(u.countries.all())
         if u.status == User.Status.PENDING_APPROVAL:
             if not u.has_usable_password():
                 action = "LP_USER_INVITED"
@@ -1403,14 +1446,14 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
             ts,
             actor,
             action,
-            _format_event_entities(u_entities, allowed_ids_set),
+            _format_event_countries(u_countries, allowed_codes_set),
             details,
         )
 
     for prod in act_products:
         if not prod.is_active:
-            action = "PRODUCT_ARCHIVED"
-            state_txt = "Archived"
+            action = "PRODUCT_UNPUBLISHED"
+            state_txt = "Unpublished"
         elif _is_initial_create(prod):
             action = "PRODUCT_CREATED"
             state_txt = "Created"
@@ -1421,7 +1464,7 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
             prod.updated_at,
             prod.updated_by or prod.created_by,
             action,
-            _format_event_entities(prod.legal_entities.all(), allowed_ids_set),
+            _format_event_countries(prod.countries.all(), allowed_codes_set),
             f"Product '{prod}' — {state_txt}",
         )
 
@@ -1431,7 +1474,7 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
             cat.updated_at,
             cat.updated_by or cat.created_by,
             "CATEGORY_CREATED" if is_new else "CATEGORY_UPDATED",
-            _format_event_entities(cat.legal_entities.all(), allowed_ids_set),
+            _format_event_countries(cat.countries.all(), allowed_codes_set),
             f"Category '{cat.name}' ({cat.code}) — {'Created' if is_new else 'Updated'}",
         )
 
@@ -1441,7 +1484,7 @@ def _collect_activity_events(user, is_global, selected_entity_id, per_source_lim
             pkg.updated_at,
             pkg.updated_by or pkg.created_by,
             "PACKAGING_CREATED" if is_new else "PACKAGING_UPDATED",
-            _format_event_entities(pkg.legal_entities.all(), allowed_ids_set),
+            _format_event_countries(pkg.countries.all(), allowed_codes_set),
             f"Packaging '{pkg.name}' ({pkg.code}) — {'Created' if is_new else 'Updated'}",
         )
 
@@ -1457,15 +1500,14 @@ def dashboard_view(request):
         return redirect(_default_landing_url_name(user))
     ctx = _shell_context(request, "dashboard")
     is_global = ctx["is_global"]
-    selected_entity_id = ctx["selected_entity_id"]
+    selected_country_code = ctx["selected_country_code"]
     search_query = request.GET.get("q", "").strip()
 
     can_review_approvals = user.has_perm("portal.approve_user")
     can_view_activity = user.has_perm("portal.view_activity_log")
     can_view_batch_queue = user.has_perm("portal.view_batchuploadqueue")
 
-    user_entity_ids = list(user.legal_entities.values_list("pk", flat=True))
-    user_country_codes = list(user.countries.values_list("code", flat=True))
+    target_codes = _target_country_codes(user, is_global, selected_country_code)
 
     # Pending LP Approvals
     pending_approvals = User.objects.none()
@@ -1475,12 +1517,11 @@ def dashboard_view(request):
             .prefetch_related("countries", "legal_entities")
             .order_by("-created_at")
         )
-        if is_global and selected_entity_id != "all":
-            pending_qs = pending_qs.filter(legal_entities__pk=selected_entity_id)
-        elif not is_global:
-            pending_qs = pending_qs.filter(
-                Q(legal_entities__pk__in=user_entity_ids)
-                | Q(countries__code__in=user_country_codes)
+        if target_codes is not None:
+            pending_qs = (
+                pending_qs.filter(countries__code__in=target_codes)
+                if target_codes
+                else User.objects.none()
             )
         if search_query:
             pending_qs = pending_qs.filter(
@@ -1495,7 +1536,7 @@ def dashboard_view(request):
     unpublished_docs_count = 0
     if user.has_perm("portal.view_document"):
         unpublished_docs_count = (
-            _scoped_documents_queryset(user, is_global, selected_entity_id)
+            _scoped_documents_queryset(user, is_global, selected_country_code)
             .exclude(status=Document.Status.PUBLISHED)
             .count()
         )
@@ -1503,7 +1544,7 @@ def dashboard_view(request):
     # Recent Batch Upload Queue
     recent_batch_queue = BatchUploadQueue.objects.none()
     if can_view_batch_queue:
-        queue_qs = _scoped_batch_queue_queryset(user, is_global, selected_entity_id)
+        queue_qs = _scoped_batch_queue_queryset(user, is_global, selected_country_code)
         if search_query:
             queue_qs = queue_qs.filter(
                 Q(filename__icontains=search_query)
@@ -1516,7 +1557,7 @@ def dashboard_view(request):
     recent_activity = []
     if can_view_activity:
         recent_activity = _collect_activity_events(
-            user, is_global, selected_entity_id, per_source_limit=8
+            user, is_global, selected_country_code, per_source_limit=8
         )[:8]
 
     can_view_products = ctx["can_view_products"]
@@ -1529,11 +1570,11 @@ def dashboard_view(request):
 
     if can_view_products:
         customer_products_count = _scoped_products_queryset(
-            user, is_global, selected_entity_id
+            user, is_global, selected_country_code
         ).count()
     if can_view_documents:
         scoped_docs = _scoped_documents_queryset(
-            user, is_global, selected_entity_id
+            user, is_global, selected_country_code
         ).order_by("-published_at", "-created_at")
         customer_documents_count = scoped_docs.count()
         recent_published_docs = scoped_docs[:6]
@@ -1570,21 +1611,17 @@ _ACTIVITY_PAGE_SIZE = 20
 @login_required
 @permission_required("portal.view_activity_log", raise_exception=True)
 def activity_log_view(request):
-    """Dedicated filterable, paginated Activity Log scoped by legal_entities."""
+    """Dedicated filterable, paginated Activity Log scoped by operating Countries."""
     ctx = _shell_context(request, "activity")
     is_global = ctx["is_global"]
-    selected_entity_id = ctx["selected_entity_id"]
+    selected_country_code = ctx["selected_country_code"]
 
-    available_entities = (
-        LegalEntity.objects.order_by("name")
-        if is_global
-        else request.user.legal_entities.order_by("name")
-    )
+    available_countries = _user_assignable_countries(request.user, is_global=is_global)
 
     events = _collect_activity_events(
         request.user,
         is_global,
-        selected_entity_id,
+        selected_country_code,
     )
 
     search_query = request.GET.get("q", "").strip()
@@ -1615,7 +1652,7 @@ def activity_log_view(request):
             or q_lower in e["actor_email"].lower()
             or q_lower in e["action"].lower()
             or q_lower in e["action_label"].lower()
-            or q_lower in e["entity_names"].lower()
+            or q_lower in e["country_names"].lower()
             or q_lower in e["details"].lower()
         ]
 
@@ -1631,7 +1668,7 @@ def activity_log_view(request):
             "page_obj": page_obj,
             "activity_entries": page_obj.object_list,
             "total_events": paginator.count,
-            "available_entities": available_entities,
+            "available_countries": available_countries,
             "action_choices": ACTIVITY_ACTION_CHOICES,
             "selected_action": selected_action,
             "search_query": search_query,
@@ -1643,7 +1680,7 @@ def activity_log_view(request):
                 or selected_action
                 or date_from_raw
                 or date_to_raw
-                or selected_entity_id != "all"
+                or selected_country_code != "all"
             ),
         }
     )
@@ -1708,7 +1745,7 @@ def invite_user_view(request):
         "url": invite_url,
     }
     messages.success(request, f"Invitation sent to {invited_user.email}.")
-    return _users_redirect("invited", request.POST.get("entity", "all"))
+    return _users_redirect("invited", request.POST.get("country", "all"))
 
 
 @login_required
@@ -1724,7 +1761,13 @@ def create_user_view(request):
         request.POST,
         role_queryset=assignable_groups,
     )
-    form.fields["countries"].queryset = _assignable_countries_queryset(request, is_global)
+    assignable_countries = _assignable_countries_queryset(request, is_global)
+    form.fields["countries"].queryset = assignable_countries
+    form.fields["legal_entities"].queryset = (
+        LegalEntity.objects.filter(countries__in=assignable_countries)
+        .distinct()
+        .order_by("name")
+    )
 
     if not form.is_valid():
         return render(
@@ -1769,7 +1812,7 @@ def create_user_view(request):
         new_user.countries.set(countries)
 
     messages.success(request, f"Created user {new_user.email}.")
-    return _users_redirect("active", request.POST.get("entity", "all"))
+    return _users_redirect("active", request.POST.get("country", "all"))
 
 
 def _set_managed_user_permissions(target, selected_perms, assignable_perms, is_superuser):
@@ -1817,7 +1860,7 @@ def user_edit_view(request, user_id):
             )
             return _users_redirect(
                 request.POST.get("status_tab", "pending_approval"),
-                request.POST.get("entity", "all"),
+                request.POST.get("country", "all"),
             )
 
     target.first_name = request.POST.get("first_name", "").strip()
@@ -1851,15 +1894,24 @@ def user_edit_view(request, user_id):
             )
 
     selected_codes = request.POST.getlist("countries")
-    allowed_countries = _assignable_countries_queryset(request, is_global).filter(
-        pk__in=selected_codes
-    )
+    assignable_countries = _assignable_countries_queryset(request, is_global)
+    effective_group = group_to_assign or target.groups.first()
+    if not selected_codes and is_bu_role_group(effective_group):
+        selected_entity_ids = request.POST.getlist("legal_entities")
+        if selected_entity_ids:
+            allowed_countries = assignable_countries.filter(
+                legal_entity_id__in=selected_entity_ids
+            ).distinct()
+        else:
+            allowed_countries = Country.objects.none()
+    else:
+        allowed_countries = assignable_countries.filter(pk__in=selected_codes)
     target.countries.set(allowed_countries)
 
     messages.success(request, f"Updated {target.email}.")
     return _users_redirect(
         request.POST.get("status_tab", "pending_approval"),
-        request.POST.get("entity", "all"),
+        request.POST.get("country", "all"),
     )
 
 
@@ -1898,14 +1950,14 @@ def user_approve_view(request, user_id):
         )
         return _users_redirect(
             request.POST.get("status_tab", "pending_approval"),
-            request.POST.get("entity", "all"),
+            request.POST.get("country", "all"),
         )
     _activate_approved_user(request, target, request.user)
 
     messages.success(request, f"Approved and activated {target.email}.")
     return _users_redirect(
         request.POST.get("status_tab", "pending_approval"),
-        request.POST.get("entity", "all"),
+        request.POST.get("country", "all"),
     )
 
 
@@ -1925,7 +1977,7 @@ def user_reject_view(request, user_id):
     messages.success(request, f"Rejected {target.email}.")
     return _users_redirect(
         request.POST.get("status_tab", "pending_approval"),
-        request.POST.get("entity", "all"),
+        request.POST.get("country", "all"),
     )
 
 
@@ -1952,7 +2004,7 @@ def user_toggle_status_view(request, user_id):
             )
             return _users_redirect(
                 request.POST.get("status_tab", "rejected"),
-                request.POST.get("entity", "all"),
+                request.POST.get("country", "all"),
             )
         _activate_approved_user(request, target, request.user)
         messages.success(request, f"Approved and activated {target.email}.")
@@ -1964,7 +2016,7 @@ def user_toggle_status_view(request, user_id):
         messages.success(request, f"Activated {target.email}.")
     return _users_redirect(
         request.POST.get("status_tab", "active"),
-        request.POST.get("entity", "all"),
+        request.POST.get("country", "all"),
     )
 
 
@@ -1984,34 +2036,37 @@ def user_resend_invite_view(request, user_id):
             "url": invite_url,
         }
         messages.success(request, f"Re-sent invitation to {target.email}.")
-    return _users_redirect("invited", request.POST.get("entity", "all"))
+    return _users_redirect("invited", request.POST.get("country", "all"))
 
 
 @login_required
 def products_view(request):
-    """Products Catalog scoped to assigned countries/entities (with visibility filter for managers)."""
+    """Products Catalog scoped to assigned countries (with visibility filter for managers)."""
     if not _can_view_products(request.user):
         raise PermissionDenied
 
     ctx = _shell_context(request, "products")
-    can_manage_catalog = request.user.is_superuser or request.user.has_perm(
-        "portal.change_product"
-    ) or request.user.has_perm("portal.add_product")
+    can_manage_catalog = _can_manage_catalog_visibility(request.user)
 
     visibility = request.GET.get("visibility", "all" if can_manage_catalog else "active")
     if not can_manage_catalog:
         visibility = "active"
 
+    target_codes = _target_country_codes(
+        request.user, ctx["is_global"], ctx["selected_country_code"]
+    )
+    target_codes_set = set(target_codes) if target_codes is not None else None
+
     base_products = _scoped_products_queryset(
         request.user,
         ctx["is_global"],
-        ctx["selected_entity_id"],
+        ctx["selected_country_code"],
         active_only=not can_manage_catalog,
     )
     if can_manage_catalog:
         if visibility == "active":
             base_products = base_products.filter(is_active=True)
-        elif visibility == "archived":
+        elif visibility in ("unpublished", "archived"):
             base_products = base_products.filter(is_active=False)
 
     search_query = request.GET.get("q", "").strip()
@@ -2029,21 +2084,29 @@ def products_view(request):
     if search_query:
         products_qs = products_qs.filter(
             Q(name__icontains=search_query)
-            | Q(product_code__icontains=search_query)
-            | Q(short_description__icontains=search_query)
             | Q(description__icontains=search_query)
+            | Q(category__name__icontains=search_query)
+        )
+
+    products_list = list(products_qs)
+    for prod in products_list:
+        mappings = list(prod.country_mappings.all())
+        if target_codes_set is not None:
+            mappings = [m for m in mappings if m.country_id in target_codes_set]
+        prod.visible_country_mappings = (
+            mappings if can_manage_catalog else [m for m in mappings if m.is_published]
         )
 
     ctx.update(
         {
-            "products": products_qs,
+            "products": products_list,
             "total_products_count": base_products.count(),
             "categories": category_rows,
             "selected_category": selected_category,
             "search_query": search_query,
             "can_manage_catalog": can_manage_catalog,
             "visibility": visibility,
-            "show_legal_entities": _has_multiple_legal_entities(request.user),
+            "show_countries": _has_multiple_countries(request.user),
         }
     )
     return render(request, "portal/products.html", ctx)
@@ -2051,18 +2114,16 @@ def products_view(request):
 
 @login_required
 def product_detail_view(request, slug):
-    """Product detail view showing instructions, packaging sizes, and published docs."""
+    """Product detail view showing instructions, packaging sizes, and country-scoped docs."""
     if not _can_view_products(request.user):
         raise PermissionDenied
 
     ctx = _shell_context(request, "products")
-    can_manage_catalog = request.user.is_superuser or request.user.has_perm(
-        "portal.change_product"
-    ) or request.user.has_perm("portal.add_product")
+    can_manage_catalog = _can_manage_catalog_visibility(request.user)
     scoped_products = _scoped_products_queryset(
         request.user,
         ctx["is_global"],
-        ctx["selected_entity_id"],
+        ctx["selected_country_code"],
         active_only=not can_manage_catalog,
     )
     product = get_object_or_404(scoped_products, slug=slug)
@@ -2075,26 +2136,36 @@ def product_detail_view(request, slug):
     can_publish_docs = request.user.is_superuser or request.user.has_perm(
         "portal.publish_document"
     )
-    if not ctx["is_global"]:
-        user_entity_ids = list(request.user.legal_entities.values_list("pk", flat=True))
+    target_codes = _target_country_codes(
+        request.user, ctx["is_global"], ctx["selected_country_code"]
+    )
+    if target_codes is not None:
         packaging_variants = (
-            product.packaging.filter(legal_entities__pk__in=user_entity_ids)
+            product.packaging.filter(countries__code__in=target_codes)
             .distinct()
             .order_by("name")
-        )
-    elif ctx["selected_entity_id"] != "all":
-        packaging_variants = (
-            product.packaging.filter(legal_entities__pk=ctx["selected_entity_id"])
-            .distinct()
-            .order_by("name")
+            if target_codes
+            else ProductPackaging.objects.none()
         )
     else:
         packaging_variants = product.packaging.all().order_by("name")
 
+    country_mappings_qs = product.country_mappings.select_related(
+        "country", "country__legal_entity"
+    ).order_by("country__name")
+    if target_codes is not None:
+        country_mappings_qs = (
+            country_mappings_qs.filter(country_id__in=target_codes)
+            if target_codes
+            else ProductCountry.objects.none()
+        )
+    if not can_manage_catalog:
+        country_mappings_qs = country_mappings_qs.filter(is_published=True)
+
     linked_docs = Document.objects.none()
     if ctx["can_view_documents"]:
         scoped_docs = _scoped_documents_queryset(
-            request.user, ctx["is_global"], ctx["selected_entity_id"]
+            request.user, ctx["is_global"], ctx["selected_country_code"]
         )
         packaging_ids = list(packaging_variants.values_list("pk", flat=True))
         linked_docs = scoped_docs.filter(
@@ -2103,17 +2174,13 @@ def product_detail_view(request, slug):
         if can_publish_docs:
             linked_docs = _attach_publish_conflicts(linked_docs)
 
-    show_legal_entities = _has_multiple_legal_entities(request.user)
+    show_countries = _has_multiple_countries(request.user)
     ctx.update(
         {
             "product": product,
             "packaging_variants": packaging_variants,
-            "product_entities": (
-                product.legal_entities.all().order_by("name")
-                if show_legal_entities
-                else LegalEntity.objects.none()
-            ),
-            "show_legal_entities": show_legal_entities,
+            "country_mappings": list(country_mappings_qs),
+            "show_countries": show_countries,
             "linked_documents": linked_docs,
             "can_manage_catalog": can_manage_catalog,
             "can_see_non_published": can_see_non_published,
@@ -2241,34 +2308,20 @@ def documents_view(request):
     )
     is_uploader_only = _is_uploader_only_document_scope(request.user, ctx["is_global"])
     docs_qs = _scoped_documents_queryset(
-        request.user, ctx["is_global"], ctx["selected_entity_id"]
+        request.user, ctx["is_global"], ctx["selected_country_code"]
     )
 
-    if ctx["is_global"]:
-        available_countries = Country.objects.order_by("name")
-        if ctx["selected_entity_id"] != "all":
-            available_countries = available_countries.filter(
-                legal_entity_id=ctx["selected_entity_id"]
-            )
-        show_country = (
-            ctx["legal_entities"].count() > 1
-            or available_countries.count() > 1
-        )
-    else:
-        available_countries = request.user.countries.order_by("name")
-        show_country = (
-            request.user.legal_entities.count() > 1
-            or available_countries.count() > 1
-        )
+    available_countries = _user_assignable_countries(request.user, is_global=ctx["is_global"])
+    show_country = available_countries.count() > 1
 
     search_query = request.GET.get("q", "").strip()
-    selected_country = request.GET.get("country", "").strip() if show_country else ""
+    selected_country = (
+        ctx["selected_country_code"] if ctx["selected_country_code"] != "all" else ""
+    )
     selected_doc_type = request.GET.get("doc_type", "").strip()
     selected_category = request.GET.get("category", "").strip()
     selected_status = request.GET.get("status", "").strip() if can_see_non_published else ""
 
-    if selected_country:
-        docs_qs = docs_qs.filter(country__code=selected_country)
     if selected_doc_type:
         docs_qs = docs_qs.filter(doc_type__code=selected_doc_type)
     if selected_category:
@@ -2287,7 +2340,6 @@ def documents_view(request):
             | Q(file__icontains=search_query)
             | Q(batch_number__icontains=search_query)
             | Q(product__name__icontains=search_query)
-            | Q(product__product_code__icontains=search_query)
             | Q(package__name__icontains=search_query)
             | Q(package__code__icontains=search_query)
             | Q(doc_type__name__icontains=search_query)
@@ -2302,7 +2354,7 @@ def documents_view(request):
         products__in=_scoped_products_queryset(
             request.user,
             ctx["is_global"],
-            ctx["selected_entity_id"],
+            ctx["selected_country_code"],
             active_only=not can_see_non_published,
         )
     ).distinct().order_by("name")
@@ -2353,10 +2405,10 @@ def _document_form_querysets(user, instance=None):
         countries_qs = Country.objects.select_related("legal_entity").order_by("name")
         return products_qs, packages_qs, countries_qs, doc_types_qs
 
-    entity_ids = list(user.legal_entities.values_list("pk", flat=True))
+    country_ids = list(user.countries.values_list("pk", flat=True))
     country_codes = list(user.countries.values_list("code", flat=True))
 
-    prod_q = Q(is_active=True, legal_entities__pk__in=entity_ids) if entity_ids else Q(pk__in=[])
+    prod_q = Q(is_active=True, countries__pk__in=country_ids) if country_ids else Q(pk__in=[])
     if instance is not None and instance.product_id:
         prod_q |= Q(pk=instance.product_id)
     products_qs = (
@@ -2366,7 +2418,7 @@ def _document_form_querysets(user, instance=None):
         .distinct()
     )
 
-    pkg_q = Q(legal_entities__pk__in=entity_ids) if entity_ids else Q(pk__in=[])
+    pkg_q = Q(countries__pk__in=country_ids) if country_ids else Q(pk__in=[])
     if instance is not None and instance.package_id:
         pkg_q |= Q(pk=instance.package_id)
     packages_qs = ProductPackaging.objects.filter(pkg_q).order_by("name").distinct()
@@ -2649,7 +2701,10 @@ def documents_zip_view(request):
         docs = list(scoped_docs.filter(pk__in=doc_ids))
         zip_name = "canna_selected_documents.zip"
     elif product_id:
-        scoped_products = _scoped_products_queryset(request.user, is_global, "all")
+        can_manage_catalog = _can_manage_catalog_visibility(request.user)
+        scoped_products = _scoped_products_queryset(
+            request.user, is_global, "all", active_only=not can_manage_catalog
+        )
         product = get_object_or_404(scoped_products, pk=product_id)
         packaging_ids = list(product.packaging.values_list("pk", flat=True))
         docs = list(
@@ -2657,7 +2712,7 @@ def documents_zip_view(request):
                 Q(product=product) | Q(product__isnull=True, package_id__in=packaging_ids)
             ).distinct()
         )
-        zip_base = product.product_code or slugify(product.name) or "product"
+        zip_base = slugify(product.name) or "product"
         zip_name = f"{zip_base}_documents.zip"
     elif packaging_id:
         scoped_packaging = _scoped_master_queryset(
@@ -2771,14 +2826,14 @@ def batches_view(request):
 
     batch_documents = (
         _scoped_batches_queryset(
-            request.user, ctx["is_global"], ctx["selected_entity_id"]
+            request.user, ctx["is_global"], ctx["selected_country_code"]
         )[:50]
         if can_view_batch_documents
         else Batch.objects.none()
     )
     if can_view_batch_logs:
         logs_qs = _scoped_batch_queue_queryset(
-            request.user, ctx["is_global"], ctx["selected_entity_id"]
+            request.user, ctx["is_global"], ctx["selected_country_code"]
         )
         if log_status:
             logs_qs = logs_qs.filter(status=log_status)
@@ -2912,9 +2967,9 @@ def profile_view(request):
     return render(request, "portal/profile.html", ctx)
 
 
-def _entities_redirect(entity="all"):
-    if entity and entity != "all":
-        return redirect(f"{reverse('entities')}?{urlencode({'entity': entity})}")
+def _entities_redirect(country="all"):
+    if country and country != "all":
+        return redirect(f"{reverse('entities')}?{urlencode({'country': country})}")
     return redirect("entities")
 
 
@@ -2929,19 +2984,20 @@ def _build_entities_context(
     """Build template context for the Entities & Countries management screen."""
     ctx = _shell_context(request, "entities")
     is_global = ctx["is_global"]
-    selected_entity_id = ctx["selected_entity_id"]
+    selected_country_code = ctx["selected_country_code"]
     search_query = request.GET.get("q", "").strip()
 
     entities_qs = LegalEntity.objects.prefetch_related("countries").order_by("name")
     countries_qs = Country.objects.select_related("legal_entity").order_by("name")
 
-    if is_global and selected_entity_id != "all":
-        entities_qs = entities_qs.filter(pk=selected_entity_id)
-        countries_qs = countries_qs.filter(legal_entity_id=selected_entity_id)
-    elif not is_global:
-        user_entity_ids = list(request.user.legal_entities.values_list("pk", flat=True))
-        entities_qs = entities_qs.filter(pk__in=user_entity_ids)
-        countries_qs = countries_qs.filter(legal_entity_id__in=user_entity_ids)
+    target_codes = _target_country_codes(request.user, is_global, selected_country_code)
+    if target_codes is not None:
+        if target_codes:
+            entities_qs = entities_qs.filter(countries__code__in=target_codes).distinct()
+            countries_qs = countries_qs.filter(code__in=target_codes)
+        else:
+            entities_qs = LegalEntity.objects.none()
+            countries_qs = Country.objects.none()
 
     if search_query:
         entities_qs = entities_qs.filter(
@@ -3004,7 +3060,7 @@ def entity_create_view(request):
         updated_by=request.user,
     )
     messages.success(request, f"Created legal entity {entity.name} ({entity.code}).")
-    return _entities_redirect(request.POST.get("entity", "all"))
+    return _entities_redirect(request.POST.get("country", "all"))
 @login_required
 @require_POST
 @permission_required("portal.change_legalentity", raise_exception=True)
@@ -3029,7 +3085,7 @@ def entity_edit_view(request, entity_id):
     entity.updated_by = request.user
     entity.save()
     messages.success(request, f"Updated legal entity {entity.name} ({entity.code}).")
-    return _entities_redirect(request.POST.get("entity", "all"))
+    return _entities_redirect(request.POST.get("country", "all"))
 @login_required
 @require_POST
 @permission_required("portal.delete_legalentity", raise_exception=True)
@@ -3045,7 +3101,7 @@ def entity_delete_view(request, entity_id):
             request,
             f"Cannot delete {label} while countries or catalog records are linked to it.",
         )
-    return _entities_redirect(request.POST.get("entity", "all"))
+    return _entities_redirect(request.POST.get("country", "all"))
 @login_required
 @require_POST
 @permission_required("portal.add_country", raise_exception=True)
@@ -3071,7 +3127,7 @@ def country_create_view(request):
         updated_by=request.user,
     )
     messages.success(request, f"Created country {country.name} ({country.code}).")
-    return _entities_redirect(request.POST.get("entity", "all"))
+    return _entities_redirect(request.POST.get("country", "all"))
 @login_required
 @require_POST
 @permission_required("portal.change_country", raise_exception=True)
@@ -3097,7 +3153,7 @@ def country_edit_view(request, country_code):
     country.updated_by = request.user
     country.save()
     messages.success(request, f"Updated country {country.name} ({country.code}).")
-    return _entities_redirect(request.POST.get("entity", "all"))
+    return _entities_redirect(request.POST.get("country", "all"))
 @login_required
 @require_POST
 @permission_required("portal.delete_country", raise_exception=True)
@@ -3116,7 +3172,7 @@ def country_delete_view(request, country_code):
             request,
             f"Cannot delete {label} while regulatory documents are linked to it.",
         )
-    return _entities_redirect(request.POST.get("entity", "all"))
+    return _entities_redirect(request.POST.get("country", "all"))
 
 
 PERMISSION_MATRIX_MODULES = [
@@ -3124,6 +3180,7 @@ PERMISSION_MATRIX_MODULES = [
     ("Countries", "view_country", "add_country", "change_country", "delete_country", None),
     ("Product Categories", "view_productcategory", "add_productcategory", "change_productcategory", "delete_productcategory", None),
     ("Products", "view_product", "add_product", "change_product", "delete_product", None),
+    ("Product Country Visibility", "view_productcountry", "add_productcountry", "change_productcountry", "delete_productcountry", None),
     ("Packaging Variants", "view_productpackaging", "add_productpackaging", "change_productpackaging", "delete_productpackaging", None),
     ("Document Types", "view_documenttype", "add_documenttype", "change_documenttype", "delete_documenttype", None),
     ("Documents", "view_document", "add_document", "change_document", "delete_document", "publish_document"),
@@ -3284,14 +3341,14 @@ def group_create_view(request):
     messages.success(request, f"Created group '{new_group.name}'.")
     return _permissions_redirect(new_group.pk)
 
-def _catalog_master_redirect(url_name, entity="all"):
-    if entity and entity != "all":
-        return redirect(f"{reverse(url_name)}?{urlencode({'entity': entity})}")
+def _catalog_master_redirect(url_name, country="all"):
+    if country and country != "all":
+        return redirect(f"{reverse(url_name)}?{urlencode({'country': country})}")
     return redirect(url_name)
 
 
-def _catalog_master_link_info(obj, is_global, user_entity_ids):
-    """Collect linked products/documents and entity IDs using a Category or Packaging Variant."""
+def _catalog_master_link_info(obj, is_global, user_country_ids):
+    """Collect linked products/documents and country IDs using a Category or Packaging Variant."""
     all_products = list(obj.products.all())
     total_products = len(all_products)
     if is_global:
@@ -3300,7 +3357,7 @@ def _catalog_master_link_info(obj, is_global, user_entity_ids):
         visible_products = [
             p
             for p in all_products
-            if any(le.pk in user_entity_ids for le in p.legal_entities.all())
+            if any(c.pk in user_country_ids for c in p.countries.all())
         ]
 
     preview_names = [str(p) for p in visible_products[:5]]
@@ -3309,15 +3366,15 @@ def _catalog_master_link_info(obj, is_global, user_entity_ids):
     all_docs = list(obj.documents.all()) if hasattr(obj, "documents") else []
     total_docs = len(all_docs)
 
-    used_entity_ids = set()
+    used_country_ids = set()
     for prod in all_products:
-        for le in prod.legal_entities.all():
-            used_entity_ids.add(le.pk)
+        for country in prod.countries.all():
+            used_country_ids.add(country.pk)
     for doc in all_docs:
-        if doc.country_id and doc.country.legal_entity_id:
-            used_entity_ids.add(doc.country.legal_entity_id)
-    existing_entity_ids = {le.pk for le in obj.legal_entities.all()}
-    used_entity_ids &= existing_entity_ids
+        if doc.country_id:
+            used_country_ids.add(doc.country_id)
+    existing_country_ids = {c.pk for c in obj.countries.all()}
+    used_country_ids &= existing_country_ids
 
     total_links = total_products + total_docs
     warning_text = ""
@@ -3336,27 +3393,27 @@ def _catalog_master_link_info(obj, is_global, user_entity_ids):
         target_summary = " and ".join(parts)
         warning_text = (
             f"Currently linked to {target_summary}. Changing the code, name, or removing an "
-            f"active legal entity will affect those linked items."
+            f"active country will affect those linked items."
         )
 
     return {
         "total_links": total_links,
-        "used_entity_ids": used_entity_ids,
+        "used_country_ids": used_country_ids,
         "warning_text": warning_text,
     }
 
 
-def _catalog_master_edit_warning(obj, cleaned_data, is_global, user_entity_ids):
+def _catalog_master_edit_warning(obj, cleaned_data, is_global, user_country_ids):
     """Return a confirmation warning string if editing a linked record changes key identifiers."""
-    info = _catalog_master_link_info(obj, is_global, user_entity_ids)
+    info = _catalog_master_link_info(obj, is_global, user_country_ids)
     if info["total_links"] == 0:
         return None
 
     code_changed = cleaned_data["code"].strip().upper() != (obj.code or "").strip().upper()
     name_changed = cleaned_data["name"].strip() != (obj.name or "").strip()
-    submitted_entity_ids = {le.pk for le in cleaned_data["legal_entities"]}
-    existing_entity_ids = set(obj.legal_entities.values_list("pk", flat=True))
-    removed_used_ids = (existing_entity_ids - submitted_entity_ids) & info["used_entity_ids"]
+    submitted_country_ids = {c.pk for c in cleaned_data["countries"]}
+    existing_country_ids = set(obj.countries.values_list("pk", flat=True))
+    removed_used_ids = (existing_country_ids - submitted_country_ids) & info["used_country_ids"]
 
     if not (code_changed or name_changed or removed_used_ids):
         return None
@@ -3368,11 +3425,11 @@ def _catalog_master_edit_warning(obj, cleaned_data, is_global, user_entity_ids):
         changed_parts.append("name")
     if removed_used_ids:
         removed_codes = ", ".join(
-            LegalEntity.objects.filter(pk__in=removed_used_ids)
+            Country.objects.filter(pk__in=removed_used_ids)
             .order_by("code")
             .values_list("code", flat=True)
         )
-        changed_parts.append(f"legal entity access ({removed_codes})")
+        changed_parts.append(f"country access ({removed_codes})")
 
     return (
         f"{info['warning_text']} Requested change to {', '.join(changed_parts)} requires confirmation."
@@ -3394,9 +3451,9 @@ def _build_catalog_master_context(
     ctx = _shell_context(request, "products")
     is_global = ctx["is_global"]
     items_qs = _scoped_master_queryset(
-        model_cls, request.user, is_global, ctx["selected_entity_id"]
+        model_cls, request.user, is_global, ctx["selected_country_code"]
     )
-    prefetch_fields = ["legal_entities", "products__legal_entities"]
+    prefetch_fields = ["countries", "countries__legal_entity", "products__countries"]
     if model_cls is ProductPackaging:
         prefetch_fields.append("documents__country")
     items_qs = items_qs.prefetch_related(*prefetch_fields)
@@ -3409,37 +3466,37 @@ def _build_catalog_master_context(
             | Q(description__icontains=search_query)
         )
 
-    assignable_entities = _assignable_legal_entities_queryset(request.user)
-    show_legal_entities = assignable_entities.count() > 1
-    user_entity_ids = set(assignable_entities.values_list("pk", flat=True))
+    assignable_countries = _user_assignable_countries(request.user, is_global=is_global)
+    show_countries = assignable_countries.count() > 1
+    user_country_ids = set(assignable_countries.values_list("pk", flat=True))
     items_list = list(items_qs)
     for item in items_list:
-        info = _catalog_master_link_info(item, is_global, user_entity_ids)
+        info = _catalog_master_link_info(item, is_global, user_country_ids)
         item.linked_count = info["total_links"]
         item.linked_warning = info["warning_text"]
-        item.used_entity_ids_csv = ",".join(
-            str(pk) for pk in sorted(info["used_entity_ids"], key=str)
+        item.used_country_ids_csv = ",".join(
+            str(pk) for pk in sorted(info["used_country_ids"], key=str)
         )
 
-    edit_target_used_entities = ""
+    edit_target_used_countries = ""
     edit_target_linked_warning = ""
     if edit_target is not None:
-        target_info = _catalog_master_link_info(edit_target, is_global, user_entity_ids)
+        target_info = _catalog_master_link_info(edit_target, is_global, user_country_ids)
         edit_target_linked_warning = target_info["warning_text"]
-        edit_target_used_entities = ",".join(
-            str(pk) for pk in sorted(target_info["used_entity_ids"], key=str)
+        edit_target_used_countries = ",".join(
+            str(pk) for pk in sorted(target_info["used_country_ids"], key=str)
         )
     ctx.update(
         {
             "catalog_tab": active_tab,
             "items_list": items_list,
-            "assignable_entities": assignable_entities,
-            "show_legal_entities": show_legal_entities,
-            "master_form": form or form_cls(entity_queryset=assignable_entities),
+            "assignable_countries": assignable_countries,
+            "show_countries": show_countries,
+            "master_form": form or form_cls(country_queryset=assignable_countries),
             "open_modal": open_modal,
             "edit_action": edit_action,
             "edit_target": edit_target,
-            "edit_target_used_entities": edit_target_used_entities,
+            "edit_target_used_countries": edit_target_used_countries,
             "edit_target_linked_warning": edit_target_linked_warning,
             "confirm_linked_warning": confirm_linked_warning,
             "search_query": search_query,
@@ -3460,28 +3517,28 @@ def _handle_catalog_master_save(
     instance=None,
 ):
     """Shared create/update handler for ProductCategory and ProductPackaging."""
-    assignable_entities = _assignable_legal_entities_queryset(request.user)
     is_global = _is_global_scope(request.user)
-    user_entity_ids = set(assignable_entities.values_list("pk", flat=True))
+    assignable_countries = _user_assignable_countries(request.user, is_global=is_global)
+    user_country_ids = set(assignable_countries.values_list("pk", flat=True))
     form = form_cls(
         request.POST,
         instance=instance,
-        entity_queryset=assignable_entities,
+        country_queryset=assignable_countries,
     )
     if instance is not None and model_cls is ProductCategory and form.is_valid():
-        old_entity_ids = set(instance.legal_entities.values_list("pk", flat=True))
-        new_entity_ids = {le.pk for le in form.cleaned_data["legal_entities"]}
-        removed_entity_ids = old_entity_ids - new_entity_ids
-        if removed_entity_ids:
+        old_country_ids = set(instance.countries.values_list("pk", flat=True))
+        new_country_ids = {c.pk for c in form.cleaned_data["countries"]}
+        removed_country_ids = old_country_ids - new_country_ids
+        if removed_country_ids:
             blocking_products = [
-                prod.product_code
-                for prod in instance.products.prefetch_related("legal_entities")
-                if set(prod.legal_entities.values_list("pk", flat=True)) & removed_entity_ids
+                prod.name
+                for prod in instance.products.prefetch_related("countries")
+                if set(prod.countries.values_list("pk", flat=True)) & removed_country_ids
             ]
             if blocking_products:
                 form.add_error(
-                    "legal_entities",
-                    f"Cannot remove legal entity access while product(s) {', '.join(sorted(blocking_products)[:5])} depend on this {label}.",
+                    "countries",
+                    f"Cannot remove country access while product(s) {', '.join(sorted(blocking_products)[:5])} depend on this {label}.",
                 )
 
     if not form.is_valid():
@@ -3502,7 +3559,7 @@ def _handle_catalog_master_save(
 
     if instance is not None:
         linked_warning = _catalog_master_edit_warning(
-            instance, form.cleaned_data, is_global, user_entity_ids
+            instance, form.cleaned_data, is_global, user_country_ids
         )
         if linked_warning and request.POST.get("confirm_linked_edit") != "1":
             return render(
@@ -3539,13 +3596,13 @@ def _handle_catalog_master_save(
         obj.save()
         verb = "Updated"
 
-    obj.legal_entities.set(form.cleaned_data["legal_entities"])
+    obj.countries.set(form.cleaned_data["countries"])
     messages.success(request, f"{verb} {label} {obj.name} ({obj.code}).")
-    return _catalog_master_redirect(url_name, request.POST.get("entity", "all"))
+    return _catalog_master_redirect(url_name, request.POST.get("country", "all"))
 
 
 def _handle_catalog_master_delete(request, model_cls, obj_id, url_name, label):
-    """Shared delete handler for entity-scoped master records."""
+    """Shared delete handler for country-scoped master records."""
     is_global = _is_global_scope(request.user)
     scoped = _scoped_master_queryset(model_cls, request.user, is_global, "all")
     obj = get_object_or_404(scoped, pk=obj_id)
@@ -3558,7 +3615,7 @@ def _handle_catalog_master_delete(request, model_cls, obj_id, url_name, label):
             request,
             f"Cannot delete {display} while products or documents are linked to it.",
         )
-    return _catalog_master_redirect(url_name, request.POST.get("entity", "all"))
+    return _catalog_master_redirect(url_name, request.POST.get("country", "all"))
 
 
 @login_required
@@ -3660,14 +3717,10 @@ def product_packaging_detail_view(request, slug):
             request.user,
             ctx["is_global"],
             "all",
-            active_only=not (
-                request.user.is_superuser
-                or request.user.has_perm("portal.change_product")
-                or request.user.has_perm("portal.add_product")
-            ),
+            active_only=not _can_manage_catalog_visibility(request.user),
         )
         packaging = (
-            ProductPackaging.objects.prefetch_related("legal_entities")
+            ProductPackaging.objects.prefetch_related("countries", "countries__legal_entity")
             .filter(slug=slug, products__in=visible_products)
             .distinct()
             .first()
@@ -3692,31 +3745,17 @@ def product_packaging_detail_view(request, slug):
     linked_docs = Document.objects.none()
     if ctx["can_view_documents"]:
         scoped_docs = _scoped_documents_queryset(
-            request.user, ctx["is_global"], ctx["selected_entity_id"]
+            request.user, ctx["is_global"], ctx["selected_country_code"]
         )
         linked_docs = scoped_docs.filter(package=packaging).distinct()
 
-    if ctx["is_global"]:
-        available_countries = Country.objects.order_by("name")
-        if ctx["selected_entity_id"] != "all":
-            available_countries = available_countries.filter(
-                legal_entity_id=ctx["selected_entity_id"]
-            )
-        show_country = (
-            ctx["legal_entities"].count() > 1
-            or available_countries.count() > 1
-        )
-    else:
-        available_countries = request.user.countries.order_by("name")
-        show_country = (
-            request.user.legal_entities.count() > 1
-            or available_countries.count() > 1
-        )
+    available_countries = _user_assignable_countries(request.user, is_global=ctx["is_global"])
+    show_country = available_countries.count() > 1
 
     ctx.update(
         {
             "packaging": packaging,
-            "packaging_entities": packaging.legal_entities.all().order_by("name"),
+            "packaging_countries": packaging.countries.select_related("legal_entity").order_by("name"),
             "linked_documents": linked_docs,
             "back_product": back_product,
             "can_see_non_published": can_see_non_published,
@@ -3775,26 +3814,84 @@ def product_packaging_delete_view(request, packaging_id):
 
 
 def _product_form_querysets(user):
-    """Return legal-entity-scoped querysets for ProductForm."""
+    """Return country-scoped querysets for ProductForm."""
     is_global = _is_global_scope(user)
     return (
-        _assignable_legal_entities_queryset(user),
+        _user_assignable_countries(user, is_global=is_global),
         _scoped_master_queryset(ProductCategory, user, is_global, "all"),
         _scoped_master_queryset(ProductPackaging, user, is_global, "all"),
     )
 
 
-def _product_form_entity_maps(categories_qs, packaging_qs):
-    """Map category and packaging UUID strings to allowed LegalEntity UUID lists for UI filtering."""
-    category_entity_map = {
-        str(cat.pk): [str(le.pk) for le in cat.legal_entities.all()]
+def _product_form_country_maps(categories_qs, packaging_qs):
+    """Map category and packaging UUID strings to allowed Country UUID lists for UI filtering."""
+    category_country_map = {
+        str(cat.pk): [str(c.pk) for c in cat.countries.all()]
         for cat in categories_qs
     }
-    packaging_entity_map = {
-        str(pkg.pk): [str(le.pk) for le in pkg.legal_entities.all()]
+    packaging_country_map = {
+        str(pkg.pk): [str(c.pk) for c in pkg.countries.all()]
         for pkg in packaging_qs
     }
-    return category_entity_map, packaging_entity_map
+    return category_country_map, packaging_country_map
+
+
+def _product_form_country_rows(form):
+    """Pair each country checkbox with its per-country publish toggle state."""
+    selected_raw = form["countries"].value() or []
+    published_raw = form["published_countries"].value() or []
+    selected_ids = {str(getattr(v, "value", v)) for v in selected_raw}
+    published_ids = {str(getattr(v, "value", v)) for v in published_raw}
+    rows = []
+    for cb in form["countries"]:
+        raw_val = cb.data.get("value")
+        country_id = str(getattr(raw_val, "value", raw_val))
+        is_selected = country_id in selected_ids
+        is_published = is_selected and (country_id in published_ids)
+        rows.append(
+            {
+                "cb": cb,
+                "country_id": country_id,
+                "pub_id": f"id_pub_{country_id}",
+                "is_selected": is_selected,
+                "is_published": is_published,
+            }
+        )
+    return rows
+
+
+def _sync_product_countries(
+    product, selected_countries, published_countries, actor, scoped_country_ids=None
+):
+    """Sync ProductCountry mappings and per-country publish visibility."""
+    selected_ids = {c.pk for c in selected_countries}
+    published_ids = {c.pk for c in (published_countries or [])} & selected_ids
+
+    stale_qs = ProductCountry.objects.filter(product=product).exclude(
+        country_id__in=selected_ids
+    )
+    if scoped_country_ids is not None:
+        stale_qs = stale_qs.filter(country_id__in=scoped_country_ids)
+    stale_qs.delete()
+
+    existing = {
+        m.country_id: m for m in ProductCountry.objects.filter(product=product)
+    }
+    for country in selected_countries:
+        should_publish = country.pk in published_ids
+        mapping = existing.get(country.pk)
+        if mapping is None:
+            ProductCountry.objects.create(
+                product=product,
+                country=country,
+                is_published=should_publish,
+                created_by=actor,
+                updated_by=actor,
+            )
+        elif mapping.is_published != should_publish:
+            mapping.is_published = should_publish
+            mapping.updated_by = actor
+            mapping.save(update_fields=["is_published", "updated_by", "updated_at"])
 
 
 @login_required
@@ -3802,42 +3899,49 @@ def _product_form_entity_maps(categories_qs, packaging_qs):
 def product_create_view(request):
     """Create a new Product in the catalog."""
     ctx = _shell_context(request, "products")
-    entities_qs, categories_qs, packaging_qs = _product_form_querysets(request.user)
+    countries_qs, categories_qs, packaging_qs = _product_form_querysets(request.user)
 
     form = ProductForm(
         request.POST or None,
         request.FILES or None,
-        entity_queryset=entities_qs,
+        country_queryset=countries_qs,
         category_queryset=categories_qs,
         packaging_queryset=packaging_qs,
     )
 
     if request.method == "POST" and form.is_valid():
-        product = Product.objects.create(
-            product_code=form.cleaned_data["product_code"],
-            name=form.cleaned_data["name"],
-            category=form.cleaned_data["category"],
-            short_description=form.cleaned_data.get("short_description", "").strip(),
-            description=form.cleaned_data.get("description", "").strip(),
-            usage_instructions=form.cleaned_data.get("usage_instructions", "").strip(),
-            image=form.cleaned_data.get("image") or None,
-            is_active=bool(form.cleaned_data.get("is_active")),
-            created_by=request.user,
-            updated_by=request.user,
-        )
-        product.legal_entities.set(form.cleaned_data["legal_entities"])
-        product.packaging.set(form.cleaned_data.get("packaging") or [])
-        messages.success(request, f"Created product {product.name} ({product.product_code}).")
+        selected_countries = list(form.cleaned_data["countries"])
+        published_countries = list(form.cleaned_data.get("published_countries") or [])
+        with transaction.atomic():
+            product = Product.objects.create(
+                name=form.cleaned_data["name"],
+                category=form.cleaned_data["category"],
+                description=form.cleaned_data.get("description", "").strip(),
+                usage_instructions=form.cleaned_data.get("usage_instructions", "").strip(),
+                image=form.cleaned_data.get("image") or None,
+                is_active=bool(published_countries),
+                created_by=request.user,
+                updated_by=request.user,
+            )
+            _sync_product_countries(
+                product,
+                selected_countries,
+                published_countries,
+                request.user,
+            )
+            product.packaging.set(form.cleaned_data.get("packaging") or [])
+        messages.success(request, f"Created product {product.name}.")
         return redirect("product_detail", slug=product.slug)
 
-    cat_map, pkg_map = _product_form_entity_maps(categories_qs, packaging_qs)
+    cat_map, pkg_map = _product_form_country_maps(categories_qs, packaging_qs)
     ctx.update(
         {
             "form": form,
+            "country_rows": _product_form_country_rows(form),
             "product": None,
             "is_edit": False,
-            "category_entity_map": cat_map,
-            "packaging_entity_map": pkg_map,
+            "category_country_map": cat_map,
+            "packaging_country_map": pkg_map,
         }
     )
     return render(request, "portal/product_form.html", ctx)
@@ -3846,24 +3950,29 @@ def product_create_view(request):
 @login_required
 @permission_required("portal.change_product", raise_exception=True)
 def product_edit_view(request, slug):
-    """Edit an existing Product or update its active/archived visibility."""
+    """Edit an existing Product or update its per-country published visibility."""
     ctx = _shell_context(request, "products")
     scoped_products = _scoped_products_queryset(
         request.user, ctx["is_global"], "all", active_only=False
     )
     product = get_object_or_404(scoped_products, slug=slug)
-    entities_qs, categories_qs, packaging_qs = _product_form_querysets(request.user)
+    countries_qs, categories_qs, packaging_qs = _product_form_querysets(request.user)
+    scoped_country_ids = (
+        None if ctx["is_global"] else set(countries_qs.values_list("pk", flat=True))
+    )
 
     initial = {
-        "product_code": product.product_code,
         "name": product.name,
         "category": product.category_id,
-        "legal_entities": list(product.legal_entities.values_list("pk", flat=True)),
+        "countries": list(product.countries.values_list("pk", flat=True)),
+        "published_countries": list(
+            product.country_mappings.filter(is_published=True).values_list(
+                "country_id", flat=True
+            )
+        ),
         "packaging": list(product.packaging.values_list("pk", flat=True)),
-        "short_description": product.short_description,
         "description": product.description,
         "usage_instructions": product.usage_instructions,
-        "is_active": product.is_active,
     }
 
     form = ProductForm(
@@ -3871,39 +3980,48 @@ def product_edit_view(request, slug):
         request.FILES or None,
         initial=initial,
         instance=product,
-        entity_queryset=entities_qs,
+        country_queryset=countries_qs,
         category_queryset=categories_qs,
         packaging_queryset=packaging_qs,
     )
 
     if request.method == "POST" and form.is_valid():
-        product.product_code = form.cleaned_data["product_code"]
-        product.name = form.cleaned_data["name"]
-        product.category = form.cleaned_data["category"]
-        product.short_description = form.cleaned_data.get("short_description", "").strip()
-        product.description = form.cleaned_data.get("description", "").strip()
-        product.usage_instructions = form.cleaned_data.get("usage_instructions", "").strip()
-        product.is_active = bool(form.cleaned_data.get("is_active"))
-        if request.POST.get("clear_image") == "1":
-            product.image = None
-        elif form.cleaned_data.get("image"):
-            product.image = form.cleaned_data["image"]
-        product.updated_by = request.user
-        product.save()
+        selected_countries = list(form.cleaned_data["countries"])
+        published_countries = list(form.cleaned_data.get("published_countries") or [])
+        with transaction.atomic():
+            product.name = form.cleaned_data["name"]
+            product.category = form.cleaned_data["category"]
+            product.description = form.cleaned_data.get("description", "").strip()
+            product.usage_instructions = form.cleaned_data.get("usage_instructions", "").strip()
+            if request.POST.get("clear_image") == "1":
+                product.image = None
+            elif form.cleaned_data.get("image"):
+                product.image = form.cleaned_data["image"]
+            if published_countries:
+                product.is_active = True
+            product.updated_by = request.user
+            product.save()
 
-        product.legal_entities.set(form.cleaned_data["legal_entities"])
-        product.packaging.set(form.cleaned_data.get("packaging") or [])
-        messages.success(request, f"Updated product {product.name} ({product.product_code}).")
+            _sync_product_countries(
+                product,
+                selected_countries,
+                published_countries,
+                request.user,
+                scoped_country_ids=scoped_country_ids,
+            )
+            product.packaging.set(form.cleaned_data.get("packaging") or [])
+        messages.success(request, f"Updated product {product.name}.")
         return redirect("product_detail", slug=product.slug)
 
-    cat_map, pkg_map = _product_form_entity_maps(categories_qs, packaging_qs)
+    cat_map, pkg_map = _product_form_country_maps(categories_qs, packaging_qs)
     ctx.update(
         {
             "form": form,
+            "country_rows": _product_form_country_rows(form),
             "product": product,
             "is_edit": True,
-            "category_entity_map": cat_map,
-            "packaging_entity_map": pkg_map,
+            "category_country_map": cat_map,
+            "packaging_country_map": pkg_map,
         }
     )
     return render(request, "portal/product_form.html", ctx)
@@ -3913,16 +4031,29 @@ def product_edit_view(request, slug):
 @require_POST
 @permission_required("portal.change_product", raise_exception=True)
 def product_toggle_active_view(request, product_id):
-    """Archive or publish (activate) a Product in the catalog."""
+    """
+    Publish or unpublish the main Product status.
+
+    Unpublishing turns all Country Visibility mappings to Unpublished as well;
+    publishing only enables the main Product status without auto-publishing countries.
+    """
     is_global = _is_global_scope(request.user)
     scoped_products = _scoped_products_queryset(
         request.user, is_global, "all", active_only=False
     )
     product = get_object_or_404(scoped_products, pk=product_id)
-    product.is_active = not product.is_active
-    product.updated_by = request.user
-    product.save()
-    state_label = "Published" if product.is_active else "Archived"
+    with transaction.atomic():
+        product.is_active = not product.is_active
+        product.updated_by = request.user
+        product.save(update_fields=["is_active", "updated_by", "updated_at"])
+        if not product.is_active:
+            product.country_mappings.update(
+                is_published=False,
+                updated_by=request.user,
+                updated_at=timezone.now(),
+            )
+
+    state_label = "Published" if product.is_active else "Unpublished"
     messages.success(request, f"{state_label} {product}.")
 
     next_url = request.POST.get("next", "")
@@ -3935,9 +4066,51 @@ def product_toggle_active_view(request, product_id):
 
 @login_required
 @require_POST
+def product_country_toggle_view(request, slug, country_code):
+    """Publish or unpublish a Product for a single scoped Country."""
+    if not (
+        request.user.is_superuser
+        or request.user.has_perm("portal.change_productcountry")
+        or request.user.has_perm("portal.change_product")
+    ):
+        raise PermissionDenied
+    is_global = _is_global_scope(request.user)
+    scoped_products = _scoped_products_queryset(
+        request.user, is_global, "all", active_only=False
+    )
+    product = get_object_or_404(scoped_products, slug=slug)
+    if not is_global and not request.user.countries.filter(code=country_code).exists():
+        raise PermissionDenied
+
+    mapping = get_object_or_404(
+        ProductCountry.objects.select_related("country", "product"),
+        product=product,
+        country__code=country_code,
+    )
+    mapping.is_published = not mapping.is_published
+    mapping.updated_by = request.user
+    mapping.save()
+    product.updated_by = request.user
+    product.save(update_fields=["updated_by", "updated_at"])
+
+    state_label = "Published" if mapping.is_published else "Unpublished"
+    messages.success(
+        request,
+        f"{state_label} {product.name} for {mapping.country.name} ({mapping.country.code}).",
+    )
+    next_url = request.POST.get("next", "")
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return redirect(next_url)
+    return redirect("product_detail", slug=product.slug)
+
+
+@login_required
+@require_POST
 @permission_required("portal.delete_product", raise_exception=True)
 def product_delete_view(request, product_id):
-    """Delete an unreferenced Product or advise archiving when protected."""
+    """Delete an unreferenced Product or advise unpublishing when protected."""
     is_global = _is_global_scope(request.user)
     scoped_products = _scoped_products_queryset(
         request.user, is_global, "all", active_only=False
@@ -3950,7 +4123,7 @@ def product_delete_view(request, product_id):
     except ProtectedError:
         messages.error(
             request,
-            f"Cannot delete {label} because batches are linked to it. Archive it instead.",
+            f"Cannot delete {label} because batches or documents are linked to it. Unpublish it instead.",
         )
     return redirect("products")
 

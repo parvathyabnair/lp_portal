@@ -34,25 +34,28 @@
         </div>
       </div>
 
-      <!-- Workspace Entity Switcher (Global Admin) -->
-      {% if is_global %}
+      <!-- Workspace Country Switcher -->
+      {% if show_country_workspace %}
       <div class="px-4 pt-4 pb-3 border-b border-slate-100">
         <form method="get"
-          action="{% if active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'permissions' %}{% url 'permissions_matrix' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% elif active_section == 'activity' %}{% url 'activity_log' %}{% else %}{% url 'dashboard' %}{% endif %}"
+          action="{% if request.resolver_match.url_name == 'product_categories' %}{% url 'product_categories' %}{% elif request.resolver_match.url_name == 'product_packaging' %}{% url 'product_packaging' %}{% elif request.resolver_match.url_name == 'product_packaging_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'product_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'document_types' %}{% url 'document_types' %}{% elif active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'permissions' %}{% url 'permissions_matrix' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% elif active_section == 'activity' %}{% url 'activity_log' %}{% elif active_section == 'search' %}{% url 'global_search' %}{% else %}{% url 'dashboard' %}{% endif %}"
           class="space-y-2">
           {% if active_section == 'users' and status_tab %}
           <input type="hidden" name="status" value="{{ status_tab }}">
           {% endif %}
-          <label for="id_entity_workspace" class="block text-[11px] font-medium text-slate-500">
-            Entity Workspace
+          {% if active_section == 'search' and request.GET.q %}
+          <input type="hidden" name="q" value="{{ request.GET.q }}">
+          {% endif %}
+          <label for="id_country_workspace" class="block text-[11px] font-medium text-slate-500">
+            Country Workspace
           </label>
           <div class="flex items-center gap-1.5">
-            <select id="id_entity_workspace" name="entity"
+            <select id="id_country_workspace" name="country" onchange="this.form.submit()"
               class="flex-1 min-w-0 px-2.5 py-2 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
-              <option value="all" {% if selected_entity_id == "all" %}selected{% endif %}>All legal entities</option>
-              {% for le in legal_entities %}
-              <option value="{{ le.id }}" {% if selected_entity_id == le.id|stringformat:"s" %}selected{% endif %}>
-                {{ le.name }}
+              <option value="all" {% if selected_country_code == "all" %}selected{% endif %}>All countries</option>
+              {% for c in workspace_countries %}
+              <option value="{{ c.code }}" {% if selected_country_code == c.code %}selected{% endif %}>
+                {{ c.name }} ({{ c.code }})
               </option>
               {% endfor %}
             </select>
@@ -68,7 +71,7 @@
       <!-- Navigation Links -->
       <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-1" aria-label="Primary">
         {% if can_view_dashboard %}
-        <a href="{% url 'dashboard' %}" {% if active_section == "dashboard" %}aria-current="page"{% endif %}
+        <a href="{% url 'dashboard' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "dashboard" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'dashboard' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
           <svg
             class="w-4 h-4 shrink-0 {% if active_section == 'dashboard' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
@@ -84,7 +87,7 @@
         {% endif %}
 
         {% if can_view_products %}
-        <a href="{% url 'products' %}" {% if active_section == "products" %}aria-current="page"{% endif %}
+        <a href="{% url 'products' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "products" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'products' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
           <svg
             class="w-4 h-4 shrink-0 {% if active_section == 'products' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
@@ -101,7 +104,7 @@
         {% endif %}
 
         {% if can_view_documents or perms.portal.add_document %}
-        <a href="{% if can_view_documents %}{% url 'documents' %}{% else %}{% url 'document_upload' %}{% endif %}" {% if active_section == "documents" %}aria-current="page"{% endif %}
+        <a href="{% if can_view_documents %}{% url 'documents' %}{% else %}{% url 'document_upload' %}{% endif %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "documents" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'documents' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
           <svg
             class="w-4 h-4 shrink-0 {% if active_section == 'documents' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
@@ -118,7 +121,7 @@
         {% endif %}
 
         {% if can_view_batches %}
-        <a href="{% url 'batches' %}" {% if active_section == "batches" %}aria-current="page"{% endif %}
+        <a href="{% url 'batches' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "batches" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'batches' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
           <svg
             class="w-4 h-4 shrink-0 {% if active_section == 'batches' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
@@ -134,7 +137,7 @@
         {% endif %}
 
         {% if perms.portal.view_legalentity or perms.portal.view_country %}
-        <a href="{% url 'entities' %}" {% if active_section == "entities" %}aria-current="page"{% endif %}
+        <a href="{% url 'entities' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "entities" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'entities' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
           <svg
             class="w-4 h-4 shrink-0 {% if active_section == 'entities' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
@@ -167,7 +170,7 @@
         {% endif %}
 
         {% if perms.portal.view_user %}
-        <a href="{% url 'users' %}" {% if active_section == "users" %}aria-current="page"{% endif %}
+        <a href="{% url 'users' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "users" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'users' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
           <svg
             class="w-4 h-4 shrink-0 {% if active_section == 'users' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
@@ -196,7 +199,7 @@
         {% endif %}
 
         {% if perms.portal.view_activity_log %}
-        <a href="{% url 'activity_log' %}" {% if active_section == "activity" %}aria-current="page"{% endif %}
+        <a href="{% url 'activity_log' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "activity" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'activity' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
           <svg
             class="w-4 h-4 shrink-0 {% if active_section == 'activity' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
@@ -253,32 +256,32 @@
             class="m-0 p-2 w-64 rounded-xl border border-slate-200 bg-white shadow-lg">
             {% if can_view_dashboard %}
             <li>
-              <a href="{% url 'dashboard' %}" {% if active_section == 'dashboard' %}aria-current="page"{% endif %}
+              <a href="{% url 'dashboard' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'dashboard' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'dashboard' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Dashboard</a>
             </li>
             {% endif %}
             {% if can_view_products %}
             <li>
-              <a href="{% url 'products' %}" {% if active_section == 'products' %}aria-current="page"{% endif %}
+              <a href="{% url 'products' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'products' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'products' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Products</a>
             </li>
             {% endif %}
             {% if can_view_documents or perms.portal.add_document %}
             <li>
-              <a href="{% if can_view_documents %}{% url 'documents' %}{% else %}{% url 'document_upload' %}{% endif %}"
+              <a href="{% if can_view_documents %}{% url 'documents' %}{% else %}{% url 'document_upload' %}{% endif %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
                 {% if active_section == 'documents' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'documents' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Documents</a>
             </li>
             {% endif %}
             {% if can_view_batches %}
             <li>
-              <a href="{% url 'batches' %}" {% if active_section == 'batches' %}aria-current="page"{% endif %}
+              <a href="{% url 'batches' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'batches' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'batches' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Batches</a>
             </li>
             {% endif %}
             {% if perms.portal.view_legalentity or perms.portal.view_country %}
             <li>
-              <a href="{% url 'entities' %}" {% if active_section == 'entities' %}aria-current="page"{% endif %}
+              <a href="{% url 'entities' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'entities' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'entities' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Entities
                 &amp; Countries</a>
             </li>
@@ -292,7 +295,7 @@
             {% endif %}
             {% if perms.portal.view_user %}
             <li>
-              <a href="{% url 'users' %}" {% if active_section == 'users' %}aria-current="page"{% endif %}
+              <a href="{% url 'users' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'users' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'users' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Users
                 &amp; Approvals</a>
             </li>
@@ -305,7 +308,7 @@
             {% endif %}
             {% if perms.portal.view_activity_log %}
             <li>
-              <a href="{% url 'activity_log' %}" {% if active_section == 'activity' %}aria-current="page"{% endif %}
+              <a href="{% url 'activity_log' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'activity' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'activity' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Activity
                 Log</a>
             </li>
@@ -324,8 +327,8 @@
           <!-- Global Search Bar -->
           <search class="relative flex-1 max-w-xl">
             <form method="get" action="{% url 'global_search' %}" class="relative">
-              {% if selected_entity_id != "all" %}
-              <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+              {% if selected_country_code != "all" %}
+              <input type="hidden" name="country" value="{{ selected_country_code }}">
               {% endif %}
               <label for="id_global_search" class="sr-only">Global search</label>
               <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"

@@ -26,17 +26,17 @@
       const curCode = editCodeInput.value.trim().toUpperCase();
       const curName = editNameInput.value.trim();
 
-      const usedEntities = new Set(
-        (editForm.dataset.usedEntities || "").split(",").filter(Boolean)
+      const usedCountries = new Set(
+        (editForm.dataset.usedCountries || "").split(",").filter(Boolean)
       );
-      let removedUsedEntity = false;
-      document.querySelectorAll("#edit-master-entities input[type='checkbox']").forEach((cb) => {
-        if (usedEntities.has(cb.value) && !cb.checked) {
-          removedUsedEntity = true;
+      let removedUsedCountry = false;
+      document.querySelectorAll("#edit-master-countries input[type='checkbox']").forEach((cb) => {
+        if (usedCountries.has(cb.value) && !cb.checked) {
+          removedUsedCountry = true;
         }
       });
 
-      const needsConfirm = (curCode !== origCode) || (curName !== origName) || removedUsedEntity;
+      const needsConfirm = (curCode !== origCode) || (curName !== origName) || removedUsedCountry;
       if (needsConfirm) {
         if (editWarningText && (!editWarningText.textContent.trim() || editWarningText.dataset.fromServer !== "1")) {
           editWarningText.textContent = linkedWarning;
@@ -78,7 +78,7 @@
         editForm.dataset.origCode = codeVal.trim().toUpperCase();
         editForm.dataset.origName = nameVal.trim();
         editForm.dataset.linkedWarning = btn.getAttribute("data-linked-warning") || "";
-        editForm.dataset.usedEntities = btn.getAttribute("data-used-entities") || "";
+        editForm.dataset.usedCountries = btn.getAttribute("data-used-countries") || "";
         if (editWarningText) {
           editWarningText.dataset.fromServer = "0";
           editWarningText.textContent = editForm.dataset.linkedWarning;
@@ -86,8 +86,8 @@
         if (editConfirmCb) editConfirmCb.checked = false;
         if (editConfirmErr) editConfirmErr.classList.add("hidden");
 
-        const selected = new Set((btn.getAttribute("data-entities") || "").split(",").filter(Boolean));
-        document.querySelectorAll("#edit-master-entities input[type='checkbox']").forEach((cb) => {
+        const selected = new Set((btn.getAttribute("data-countries") || "").split(",").filter(Boolean));
+        document.querySelectorAll("#edit-master-countries input[type='checkbox']").forEach((cb) => {
           cb.checked = selected.has(cb.value);
         });
         syncLinkedEditConfirmation();
@@ -97,7 +97,7 @@
 
     if (editCodeInput) editCodeInput.addEventListener("input", syncLinkedEditConfirmation);
     if (editNameInput) editNameInput.addEventListener("input", syncLinkedEditConfirmation);
-    document.querySelectorAll("#edit-master-entities input[type='checkbox']").forEach((cb) => {
+    document.querySelectorAll("#edit-master-countries input[type='checkbox']").forEach((cb) => {
       cb.addEventListener("change", syncLinkedEditConfirmation);
     });
     if (editConfirmCb) {

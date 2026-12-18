@@ -233,7 +233,7 @@ def _normalize_token_key(text: str) -> str:
 
 
 def match_product(product_name: str) -> Product:
-    """Resolve an extracted product name or code to a unique active Product."""
+    """Resolve an extracted product name to a unique published Product."""
     clean = " ".join(product_name.split()).strip()
     candidates = [clean]
     if clean.lower().startswith("canna "):
@@ -253,10 +253,6 @@ def match_product(product_name: str) -> Product:
         if count > 1:
             raise QccValidationError(f"Ambiguous product match for '{product_name}'.")
 
-        code_qs = active_products.filter(product_code__iexact=candidate)
-        if code_qs.count() == 1:
-            return code_qs.first()
-
     # Fallback: punctuation/whitespace-normalized match (e.g. "COCO - A" vs "COCO A")
     target_keys = {_normalize_token_key(c) for c in candidates if _normalize_token_key(c)}
     normalized_matches = [
@@ -267,7 +263,7 @@ def match_product(product_name: str) -> Product:
     if len(normalized_matches) > 1:
         raise QccValidationError(f"Ambiguous product match for '{product_name}'.")
 
-    raise QccValidationError(f"Active product '{product_name}' not found in catalog.")
+    raise QccValidationError(f"Published product '{product_name}' not found in catalog.")
 
 
 def process_queue_item(queue_item: BatchUploadQueue) -> Batch:

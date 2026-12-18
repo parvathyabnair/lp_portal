@@ -26,6 +26,7 @@ from .models import (
     OutgoingMailConfig,
     Product,
     ProductCategory,
+    ProductCountry,
     ProductPackaging,
     User,
 )
@@ -417,29 +418,27 @@ class CustomerPortalViewsTests(TestCase):
         self.country_de = Country.objects.create(code="DE", name="Germany", legal_entity=self.entity_de)
 
         self.cat_base = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
-        self.cat_base.legal_entities.add(self.entity_ca, self.entity_de)
+        self.cat_base.countries.add(self.country_ca, self.country_de)
 
         self.pkg_1l = ProductPackaging.objects.create(code="1L", name="1 L Bottle")
-        self.pkg_1l.legal_entities.add(self.entity_ca)
+        self.pkg_1l.countries.add(self.country_ca)
 
         self.prod_ca = Product.objects.create(
             category=self.cat_base,
-            product_code="CN-TV-001",
             name="Terra Vega",
-            short_description="Vegetative nutrient",
+            description="Vegetative nutrient.",
             usage_instructions="Mix 50 ml per 10 L water.",
             is_active=True,
         )
-        self.prod_ca.legal_entities.add(self.entity_ca)
+        ProductCountry.objects.create(product=self.prod_ca, country=self.country_ca, is_published=True)
         self.prod_ca.packaging.add(self.pkg_1l)
 
         self.prod_de = Product.objects.create(
             category=self.cat_base,
-            product_code="CN-DE-999",
             name="Germany Exclusive",
             is_active=True,
         )
-        self.prod_de.legal_entities.add(self.entity_de)
+        ProductCountry.objects.create(product=self.prod_de, country=self.country_de, is_published=True)
 
         self.dt_sds = DocumentType.objects.create(
             code="SDS", name="Safety Data Sheet", has_country=True, has_product=True
@@ -543,6 +542,7 @@ class CustomerPortalViewsTests(TestCase):
 
         detail = self.client.get(reverse("product_detail", args=[self.prod_ca.slug]))
         self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, "Usage Instructions")
         self.assertContains(detail, "Mix 50 ml per 10 L water.")
         self.assertContains(detail, "1 L Bottle")
         self.assertContains(detail, "Terra Vega SDS Canada")
@@ -1116,6 +1116,106 @@ class SeedPortalAndPermissionsTests(TestCase):
             set(bu_grp.permissions.values_list("pk", flat=True)),
         )
 
+    def test_bu_role_legal_entity_assignment_and_country_customization(self):
+        call_command("seed_portal")
+        entity_intl = LegalEntity.objects.get(code="CANNA-INTL")
+        bu_grp = Group.objects.get(name="BU User")
+        dm_grp = Group.objects.get(name="DM Role")
+
+        self.client.force_login(self.superuser)
+        users_page = self.client.get(reverse("users"))
+        self.assertEqual(users_page.status_code, 200)
+        self.assertContains(users_page, f'data-bu-role="1"')
+        self.assertContains(users_page, 'data-bu-entity-wrap')
+        self.assertContains(users_page, entity_intl.name)
+
+        # Selecting BU role + Legal Entity auto-maps all countries for that entity
+        resp_default = self.client.post(
+            reverse("create_user"),
+            {
+                "first_name": "Intl",
+                "last_name": "BU",
+                "company_name": "CANNA International",
+                "email": "bu-intl-all@canna.com",
+                "role": str(bu_grp.pk),
+                "password": "Password123!",
+                "legal_entities": [str(entity_intl.pk)],
+            },
+        )
+        self.assertRedirects(resp_default, f"{reverse('users')}?status=active")
+        bu_all = User.objects.get(email="bu-intl-all@canna.com")
+        self.assertEqual(
+            set(bu_all.countries.values_list("code", flat=True)),
+            {"NL", "GB"},
+        )
+        self.assertEqual(
+            list(bu_all.legal_entities.values_list("code", flat=True)),
+            ["CANNA-INTL"],
+        )
+
+        # BU role preserves manually unchecked countries when customized (NL only, GB unchecked)
+        resp_custom = self.client.post(
+            reverse("create_user"),
+            {
+                "first_name": "NL",
+                "last_name": "BU",
+                "company_name": "CANNA NL",
+                "email": "bu-intl-nl@canna.com",
+                "role": str(bu_grp.pk),
+                "password": "Password123!",
+                "legal_entities": [str(entity_intl.pk)],
+                "countries": ["NL"],
+            },
+        )
+        self.assertRedirects(resp_custom, f"{reverse('users')}?status=active")
+        bu_nl = User.objects.get(email="bu-intl-nl@canna.com")
+        self.assertEqual(list(bu_nl.countries.values_list("code", flat=True)), ["NL"])
+
+        # Editing BU User also expands entity selection when countries aren't overridden,
+        # and respects customized countries when provided
+        self.client.post(
+            reverse("user_edit", args=[bu_nl.pk]),
+            {
+                "first_name": "NL",
+                "last_name": "BU",
+                "phone": "",
+                "role": str(bu_grp.pk),
+                "legal_entities": [str(entity_intl.pk)],
+            },
+        )
+        self.assertEqual(
+            set(bu_nl.countries.values_list("code", flat=True)),
+            {"NL", "GB"},
+        )
+        self.client.post(
+            reverse("user_edit", args=[bu_nl.pk]),
+            {
+                "first_name": "NL",
+                "last_name": "BU",
+                "phone": "",
+                "role": str(bu_grp.pk),
+                "legal_entities": [str(entity_intl.pk)],
+                "countries": ["GB"],
+            },
+        )
+        self.assertEqual(list(bu_nl.countries.values_list("code", flat=True)), ["GB"])
+
+        # Non-BU roles (e.g., DM Role) do not auto-assign countries from legal_entities
+        self.client.post(
+            reverse("create_user"),
+            {
+                "first_name": "DM",
+                "last_name": "CountryOnly",
+                "company_name": "CANNA DM",
+                "email": "dm-no-entity@canna.com",
+                "role": str(dm_grp.pk),
+                "password": "Password123!",
+                "legal_entities": [str(entity_intl.pk)],
+            },
+        )
+        dm_user = User.objects.get(email="dm-no-entity@canna.com")
+        self.assertEqual(dm_user.countries.count(), 0)
+
     def test_users_and_role_dropdown_visibility_for_global_admin_and_bu_user(self):
         call_command("seed_portal")
         ca = Country.objects.get(code="CA")
@@ -1163,15 +1263,30 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertContains(super_resp, self.superuser.email)
         self.assertContains(super_resp, f'<option value="{global_admin_grp.pk}"')
 
-        # Global Admin login: Global Admin hidden in dropdown, Superuser hidden in Active/All tabs
+        # Global Admin login: Global Admin hidden in dropdown, Superuser hidden in Active/All tabs.
+        # Also verify that even if a Global Admin's direct user_permissions lack newly added
+        # ProductCountry permissions, group-inherited Global Admin perms still expose DM & BU roles.
+        pc_perms = Permission.objects.filter(
+            content_type__app_label="portal",
+            codename__in=("view_productcountry", "change_productcountry"),
+        )
+        global_admin.user_permissions.remove(*pc_perms)
         self.client.force_login(global_admin)
         ga_resp = self.client.get(f"{reverse('users')}?status=active")
         self.assertEqual(ga_resp.status_code, 200)
         self.assertNotContains(ga_resp, self.superuser.email)
         self.assertContains(ga_resp, bu_actor.email)
         self.assertNotContains(ga_resp, f'value="{global_admin_grp.pk}"')
+        dm_grp = Group.objects.get(name="DM Role")
+        supplier_grp = Group.objects.get(name="Supplier")
         self.assertContains(ga_resp, f'value="{bu_grp.pk}"')
+        self.assertContains(ga_resp, f'value="{dm_grp.pk}"')
         self.assertContains(ga_resp, f'value="{customer_grp.pk}"')
+        self.assertContains(ga_resp, f'value="{supplier_grp.pk}"')
+
+        # Permissions Matrix includes Product Country Visibility so saving keeps it intact
+        matrix_resp = self.client.get(reverse("permissions_matrix"))
+        self.assertContains(matrix_resp, "Product Country Visibility")
 
         ga_all_resp = self.client.get(f"{reverse('users')}?status=all")
         self.assertNotContains(ga_all_resp, self.superuser.email)
@@ -1453,7 +1568,7 @@ class MasterDataAndCatalogManagementTests(TestCase):
         self.customer.user_permissions.set(cust_grp.permissions.all())
         self.customer.countries.set([self.country_ca])
 
-    def test_dm_can_crud_categories_and_packaging_scoped_to_entity(self):
+    def test_dm_can_crud_categories_and_packaging_scoped_to_country(self):
         self.client.force_login(self.dm_user)
 
         # Create Category
@@ -1463,12 +1578,12 @@ class MasterDataAndCatalogManagementTests(TestCase):
                 "code": "substrates",
                 "name": "Substrates",
                 "description": "Growing media",
-                "legal_entities": [str(self.entity_ca.pk)],
+                "countries": [str(self.country_ca.pk)],
             },
         )
         self.assertRedirects(cat_resp, reverse("product_categories"))
         cat = ProductCategory.objects.get(code="SUBSTRATES")
-        self.assertEqual(list(cat.legal_entities.all()), [self.entity_ca])
+        self.assertEqual(list(cat.countries.all()), [self.country_ca])
 
         # Edit Category
         edit_cat = self.client.post(
@@ -1477,7 +1592,7 @@ class MasterDataAndCatalogManagementTests(TestCase):
                 "code": "SUBSTRATES",
                 "name": "Substrates & Coco",
                 "description": "Updated",
-                "legal_entities": [str(self.entity_ca.pk)],
+                "countries": [str(self.country_ca.pk)],
             },
         )
         self.assertRedirects(edit_cat, reverse("product_categories"))
@@ -1491,7 +1606,7 @@ class MasterDataAndCatalogManagementTests(TestCase):
                 "code": "20l",
                 "name": "20 L Jerrycan",
                 "description": "20 L",
-                "legal_entities": [str(self.entity_ca.pk)],
+                "countries": [str(self.country_ca.pk)],
             },
         )
         self.assertRedirects(pkg_resp, reverse("product_packaging"))
@@ -1504,7 +1619,7 @@ class MasterDataAndCatalogManagementTests(TestCase):
                 "code": "20L",
                 "name": "20 L Canister",
                 "description": "Updated",
-                "legal_entities": [str(self.entity_ca.pk)],
+                "countries": [str(self.country_ca.pk)],
             },
         )
         self.assertRedirects(edit_pkg, reverse("product_packaging"))
@@ -1520,63 +1635,71 @@ class MasterDataAndCatalogManagementTests(TestCase):
             self.client.post(reverse("product_packaging_create"), {}).status_code, 403
         )
 
-    def test_products_crud_permissions_and_archive_visibility(self):
+    def test_products_crud_permissions_and_unpublish_visibility(self):
         cat = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
-        cat.legal_entities.add(self.entity_ca)
+        cat.countries.add(self.country_ca)
         pkg = ProductPackaging.objects.create(code="1L", name="1 L Bottle")
-        pkg.legal_entities.add(self.entity_ca)
+        pkg.countries.add(self.country_ca)
 
         # Customer gets 403 on create & edit
         self.client.force_login(self.customer)
         self.assertEqual(self.client.get(reverse("product_create")).status_code, 403)
 
-        # DM Role can create, edit, and archive product
+        # DM Role can create, edit, and unpublish product
         self.client.force_login(self.dm_user)
         self.assertEqual(self.client.get(reverse("product_create")).status_code, 200)
         create_resp = self.client.post(
             reverse("product_create"),
             {
-                "product_code": "cn-tv-001",
                 "name": "Terra Vega",
                 "category": str(cat.pk),
-                "legal_entities": [str(self.entity_ca.pk)],
+                "countries": [str(self.country_ca.pk)],
+                "published_countries": [str(self.country_ca.pk)],
                 "packaging": [str(pkg.pk)],
-                "short_description": "Vegetative nutrient",
                 "description": "Full description",
                 "usage_instructions": "Mix 50 ml per 10 L",
-                "is_active": "on",
             },
         )
-        prod = Product.objects.get(product_code="CN-TV-001")
+        prod = Product.objects.get(name="Terra Vega")
         self.assertRedirects(create_resp, reverse("product_detail", args=[prod.slug]))
         self.assertTrue(prod.is_active)
+        self.assertEqual(prod.usage_instructions, "Mix 50 ml per 10 L")
+        self.assertTrue(
+            ProductCountry.objects.filter(
+                product=prod, country=self.country_ca, is_published=True
+            ).exists()
+        )
 
         # Edit product
         edit_resp = self.client.post(
             reverse("product_edit", args=[prod.slug]),
             {
-                "product_code": "CN-TV-001",
                 "name": "Terra Vega Pro",
                 "category": str(cat.pk),
-                "legal_entities": [str(self.entity_ca.pk)],
+                "countries": [str(self.country_ca.pk)],
+                "published_countries": [str(self.country_ca.pk)],
                 "packaging": [str(pkg.pk)],
-                "short_description": "Updated",
                 "description": "Updated desc",
                 "usage_instructions": "Mix 40 ml per 10 L",
-                "is_active": "on",
             },
         )
         self.assertRedirects(edit_resp, reverse("product_detail", args=[prod.slug]))
         prod.refresh_from_db()
         self.assertEqual(prod.name, "Terra Vega Pro")
+        self.assertEqual(prod.usage_instructions, "Mix 40 ml per 10 L")
 
-        # Archive product via toggle-active
+        # Unpublish product via toggle-active sets both Product and Country Visibility to Unpublished
         toggle_resp = self.client.post(reverse("product_toggle_active", args=[prod.pk]))
         self.assertRedirects(toggle_resp, reverse("products"))
         prod.refresh_from_db()
         self.assertFalse(prod.is_active)
+        self.assertFalse(
+            ProductCountry.objects.get(
+                product=prod, country=self.country_ca
+            ).is_published
+        )
 
-        # Customer cannot view archived product; DM still can
+        # Customer cannot view unpublished product; DM still can
         self.assertEqual(
             self.client.get(reverse("product_detail", args=[prod.slug])).status_code, 200
         )
@@ -1654,27 +1777,25 @@ class DocumentUploadAndMappingTests(TestCase):
         self.country_de = Country.objects.get(code="DE")
 
         self.cat_base = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
-        self.cat_base.legal_entities.add(self.entity_ca, self.entity_de)
+        self.cat_base.countries.add(self.country_ca, self.country_de)
 
         self.pkg_1l = ProductPackaging.objects.create(code="1L", name="1 L Bottle")
-        self.pkg_1l.legal_entities.add(self.entity_ca)
+        self.pkg_1l.countries.add(self.country_ca)
 
         self.prod_ca = Product.objects.create(
             category=self.cat_base,
-            product_code="CN-TV-001",
             name="Terra Vega",
             is_active=True,
         )
-        self.prod_ca.legal_entities.add(self.entity_ca)
+        ProductCountry.objects.create(product=self.prod_ca, country=self.country_ca, is_published=True)
         self.prod_ca.packaging.add(self.pkg_1l)
 
         self.prod_de = Product.objects.create(
             category=self.cat_base,
-            product_code="CN-DE-002",
             name="Terra Flores DE",
             is_active=True,
         )
-        self.prod_de.legal_entities.add(self.entity_de)
+        ProductCountry.objects.create(product=self.prod_de, country=self.country_de, is_published=True)
 
         self.dt_sds = DocumentType.objects.get(code="SDS")
         self.dt_doc = DocumentType.objects.get(code="DOC")
@@ -2177,29 +2298,27 @@ class DocumentPublishingLifecycleTests(TestCase):
         self.country_de = Country.objects.get(code="DE")
 
         self.cat_base = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
-        self.cat_base.legal_entities.add(self.entity_ca, self.entity_de)
+        self.cat_base.countries.add(self.country_ca, self.country_de)
 
         self.pkg_1l = ProductPackaging.objects.create(code="1L", name="1 L Bottle")
-        self.pkg_1l.legal_entities.add(self.entity_ca)
+        self.pkg_1l.countries.add(self.country_ca)
         self.pkg_5l = ProductPackaging.objects.create(code="5L", name="5 L Canister")
-        self.pkg_5l.legal_entities.add(self.entity_ca)
+        self.pkg_5l.countries.add(self.country_ca)
 
         self.prod_ca = Product.objects.create(
             category=self.cat_base,
-            product_code="CN-TV-001",
             name="Terra Vega",
             is_active=True,
         )
-        self.prod_ca.legal_entities.add(self.entity_ca)
+        ProductCountry.objects.create(product=self.prod_ca, country=self.country_ca, is_published=True)
         self.prod_ca.packaging.add(self.pkg_1l, self.pkg_5l)
 
         self.prod_de = Product.objects.create(
             category=self.cat_base,
-            product_code="CN-DE-002",
             name="Terra Flores DE",
             is_active=True,
         )
-        self.prod_de.legal_entities.add(self.entity_de)
+        ProductCountry.objects.create(product=self.prod_de, country=self.country_de, is_published=True)
 
         self.dt_sds = DocumentType.objects.get(code="SDS")
         self.dt_doc = DocumentType.objects.get(code="DOC")
@@ -2510,23 +2629,21 @@ class ActivityLogTests(TestCase):
         self.country_de = Country.objects.get(code="DE")
 
         self.cat_base = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
-        self.cat_base.legal_entities.add(self.entity_ca, self.entity_de)
+        self.cat_base.countries.add(self.country_ca, self.country_de)
 
         self.prod_ca = Product.objects.create(
             category=self.cat_base,
-            product_code="CN-TV-001",
             name="Terra Vega",
             is_active=True,
         )
-        self.prod_ca.legal_entities.add(self.entity_ca)
+        ProductCountry.objects.create(product=self.prod_ca, country=self.country_ca, is_published=True)
 
         self.prod_de = Product.objects.create(
             category=self.cat_base,
-            product_code="CN-DE-002",
             name="Terra Flores DE",
             is_active=True,
         )
-        self.prod_de.legal_entities.add(self.entity_de)
+        ProductCountry.objects.create(product=self.prod_de, country=self.country_de, is_published=True)
 
         self.dt_sds = DocumentType.objects.get(code="SDS")
         self.dt_qcc = DocumentType.objects.get(code="QCC")
@@ -2632,7 +2749,7 @@ class ActivityLogTests(TestCase):
         self.client.force_login(self.customer_ca)
         self.assertEqual(self.client.get(reverse("activity_log")).status_code, 403)
 
-        # Global Admin sees both CA and DE events, and can switch entity filter
+        # Global Admin sees both CA and DE events, and can switch country filter
         self.client.force_login(self.global_admin)
         dash_ga = self.client.get(reverse("dashboard"))
         self.assertContains(dash_ga, "Full Log")
@@ -2642,7 +2759,7 @@ class ActivityLogTests(TestCase):
         self.assertContains(ga_all, "DE_Terra_Flores_SDS.pdf")
         self.assertContains(ga_all, "CA-24118")
 
-        ga_de = self.client.get(reverse("activity_log"), {"entity": str(self.entity_de.pk)})
+        ga_de = self.client.get(reverse("activity_log"), {"country": "DE"})
         self.assertContains(ga_de, "DE_Terra_Flores_SDS.pdf")
         self.assertNotContains(ga_de, "CA_Terra_Vega_SDS.pdf")
         self.assertNotContains(ga_de, "CA-24118")
@@ -2656,14 +2773,14 @@ class ActivityLogTests(TestCase):
             self.assertContains(resp, "CA-24118")
             self.assertNotContains(resp, "DE_Terra_Flores_SDS.pdf")
 
-            # Cannot bypass entity restriction via query param
-            blocked_entity = self.client.get(
+            # Cannot bypass country restriction via query param
+            blocked_country = self.client.get(
                 reverse("activity_log"),
-                {"entity": str(self.entity_de.pk)},
+                {"country": "DE"},
             )
-            self.assertEqual(blocked_entity.status_code, 200)
-            self.assertNotContains(blocked_entity, "DE_Terra_Flores_SDS.pdf")
-            self.assertContains(blocked_entity, "No audit events match your filters")
+            self.assertEqual(blocked_country.status_code, 200)
+            self.assertNotContains(blocked_country, "DE_Terra_Flores_SDS.pdf")
+            self.assertContains(blocked_country, "No audit events match your filters")
 
     def test_activity_log_filters_and_pagination(self):
         # Create 22 additional CA documents to span 2 pages (20 per page)
@@ -2739,14 +2856,13 @@ class SupplierBatchesMenuTests(TestCase):
         self.entity_ca = LegalEntity.objects.get(code="CANNA-CA")
         self.country_ca = Country.objects.get(code="CA")
         self.cat_base = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
-        self.cat_base.legal_entities.add(self.entity_ca)
+        self.cat_base.countries.add(self.country_ca)
         self.prod_ca = Product.objects.create(
             category=self.cat_base,
-            product_code="CN-TV-001",
             name="Terra Vega",
             is_active=True,
         )
-        self.prod_ca.legal_entities.add(self.entity_ca)
+        ProductCountry.objects.create(product=self.prod_ca, country=self.country_ca, is_published=True)
         self.dt_qcc = DocumentType.objects.get(code="QCC")
 
         ga_grp = Group.objects.get(name="Global Admin")
@@ -3102,7 +3218,7 @@ class SluggedUrlTests(TestCase):
             code="CA", name="Canada", legal_entity=self.entity
         )
         self.category = ProductCategory.objects.create(code="NUT", name="Nutrients")
-        self.category.legal_entities.add(self.entity)
+        self.category.countries.add(self.country)
         self.doc_type = DocumentType.objects.create(
             code="SDS", name="Safety Data Sheet", has_product=True, has_country=True
         )
@@ -3112,23 +3228,23 @@ class SluggedUrlTests(TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             with override_settings(MEDIA_ROOT=tmpdir):
                 reserved_prod = Product.objects.create(
-                    category=self.category, product_code="P-RES", name="create"
+                    category=self.category, name="create"
                 )
                 self.assertEqual(reserved_prod.slug, "create-item")
 
                 p1 = Product.objects.create(
-                    category=self.category, product_code="P-1", name="Terra Vega"
+                    category=self.category, name="Terra Vega"
                 )
                 p2 = Product.objects.create(
-                    category=self.category, product_code="P-2", name="Terra Vega"
+                    category=self.category, name="Terra Vega"
                 )
-                p1.legal_entities.add(self.entity)
+                ProductCountry.objects.create(product=p1, country=self.country, is_published=True)
                 self.assertEqual(p1.slug, "terra-vega")
                 self.assertEqual(p2.slug, "terra-vega-2")
 
                 pkg1 = ProductPackaging.objects.create(code="PKG-1L", name="1 L Bottle")
                 pkg2 = ProductPackaging.objects.create(code="PKG-1L-ALT", name="1 L Bottle")
-                pkg1.legal_entities.add(self.entity)
+                pkg1.countries.add(self.country)
                 p1.packaging.add(pkg1)
                 self.assertEqual(pkg1.slug, "1-l-bottle")
                 self.assertEqual(pkg2.slug, "1-l-bottle-2")
@@ -3177,17 +3293,17 @@ class GlobalSearchTests(TestCase):
             code="DE", name="Germany", legal_entity=self.entity_de
         )
         self.category = ProductCategory.objects.create(code="NUT", name="Nutrients")
-        self.category.legal_entities.add(self.entity_ca, self.entity_de)
+        self.category.countries.add(self.country_ca, self.country_de)
 
         self.prod_ca = Product.objects.create(
-            category=self.category, product_code="TV-CA", name="Terra Vega CA"
+            category=self.category, name="Terra Vega CA"
         )
-        self.prod_ca.legal_entities.add(self.entity_ca)
+        ProductCountry.objects.create(product=self.prod_ca, country=self.country_ca, is_published=True)
 
         self.prod_de = Product.objects.create(
-            category=self.category, product_code="TV-DE", name="Terra Vega DE"
+            category=self.category, name="Terra Vega DE"
         )
-        self.prod_de.legal_entities.add(self.entity_de)
+        ProductCountry.objects.create(product=self.prod_de, country=self.country_de, is_published=True)
 
         self.dt_sds = DocumentType.objects.create(
             code="SDS", name="Safety Data Sheet", has_product=True, has_country=True
@@ -3315,3 +3431,502 @@ class GlobalSearchTests(TestCase):
         self.assertEqual(ent_resp.status_code, 200)
         self.assertContains(ent_resp, "Entities &amp; Countries")
         self.assertContains(ent_resp, "CANNA Canada")
+
+
+class ProductCountryScopingAndMigrationTests(TestCase):
+    """Tests for country-scoped catalog records and per-country publish controls."""
+
+    def setUp(self):
+        call_command("seed_portal")
+        self.country_ca = Country.objects.get(code="CA")
+        self.country_de = Country.objects.get(code="DE")
+
+        self.cat_base = ProductCategory.objects.create(code="NUT", name="Nutrients")
+        self.cat_base.countries.add(self.country_ca, self.country_de)
+
+        self.pkg_1l = ProductPackaging.objects.create(code="1L", name="1 L Bottle")
+        self.pkg_1l.countries.add(self.country_ca, self.country_de)
+
+        self.product = Product.objects.create(
+            category=self.cat_base,
+            name="CANNA Coco A",
+            description="Dual-country nutrient",
+            is_active=True,
+        )
+        ProductCountry.objects.create(
+            product=self.product, country=self.country_ca, is_published=True
+        )
+        ProductCountry.objects.create(
+            product=self.product, country=self.country_de, is_published=True
+        )
+        self.product.packaging.add(self.pkg_1l)
+
+        bu_grp = Group.objects.get(name="BU User")
+        cust_grp = Group.objects.get(name="Customer (LP User)")
+
+        self.bu_de = User.objects.create_user(
+            email="bu.de@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.bu_de.groups.add(bu_grp)
+        self.bu_de.user_permissions.set(bu_grp.permissions.all())
+        self.bu_de.countries.set([self.country_de])
+
+        self.cust_ca = User.objects.create_user(
+            email="buyer.ca@northstar.ca",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.cust_ca.groups.add(cust_grp)
+        self.cust_ca.user_permissions.set(cust_grp.permissions.all())
+        self.cust_ca.countries.set([self.country_ca])
+
+        self.cust_de = User.objects.create_user(
+            email="buyer.de@hemp.de",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.cust_de.groups.add(cust_grp)
+        self.cust_de.user_permissions.set(cust_grp.permissions.all())
+        self.cust_de.countries.set([self.country_de])
+
+    def test_per_country_unpublish_hides_from_country_customer_but_keeps_scoped_bu_access(self):
+        # Both CA and DE customers see the product initially
+        self.client.force_login(self.cust_de)
+        self.assertContains(self.client.get(reverse("products")), "CANNA Coco A")
+        self.assertEqual(
+            self.client.get(reverse("product_detail", args=[self.product.slug])).status_code, 200
+        )
+
+        # BU DE unpublishes ONLY Germany
+        self.client.force_login(self.bu_de)
+        detail_bu = self.client.get(reverse("product_detail", args=[self.product.slug]))
+        self.assertEqual(detail_bu.status_code, 200)
+        self.assertContains(detail_bu, "Germany")
+        self.assertNotContains(detail_bu, "Canada (CA)")
+
+        # Out-of-scope country toggle for CA is forbidden for bu_de
+        self.assertEqual(
+            self.client.post(
+                reverse("product_country_toggle", args=[self.product.slug, "CA"])
+            ).status_code,
+            403,
+        )
+
+        # Toggle DE -> Unpublished
+        resp = self.client.post(
+            reverse("product_country_toggle", args=[self.product.slug, "DE"])
+        )
+        self.assertRedirects(resp, reverse("product_detail", args=[self.product.slug]))
+
+        de_map = ProductCountry.objects.get(product=self.product, country=self.country_de)
+        ca_map = ProductCountry.objects.get(product=self.product, country=self.country_ca)
+        self.assertFalse(de_map.is_published)
+        self.assertTrue(ca_map.is_published)
+
+        # Customer in DE no longer sees the product; Customer in CA still does
+        self.client.force_login(self.cust_de)
+        self.assertNotContains(self.client.get(reverse("products")), "CANNA Coco A")
+        self.assertEqual(
+            self.client.get(reverse("product_detail", args=[self.product.slug])).status_code, 404
+        )
+
+        self.client.force_login(self.cust_ca)
+        self.assertContains(self.client.get(reverse("products")), "CANNA Coco A")
+        self.assertEqual(
+            self.client.get(reverse("product_detail", args=[self.product.slug])).status_code, 200
+        )
+
+        # Scoped BU DE STILL sees the unpublished product in management views and can re-publish it
+        self.client.force_login(self.bu_de)
+        self.assertContains(self.client.get(reverse("products")), "CANNA Coco A")
+        self.assertEqual(
+            self.client.get(reverse("product_detail", args=[self.product.slug])).status_code, 200
+        )
+        self.client.post(reverse("product_country_toggle", args=[self.product.slug, "DE"]))
+        de_map.refresh_from_db()
+        self.assertTrue(de_map.is_published)
+
+        self.client.force_login(self.cust_de)
+        self.assertEqual(
+            self.client.get(reverse("product_detail", args=[self.product.slug])).status_code, 200
+        )
+
+    def test_migration_0007_backfill_helper_preserves_country_links_and_publish_state(self):
+        import importlib
+
+        mig = importlib.import_module("portal.migrations.0007_productcountry_and_more")
+
+        fake_cat = MagicMock()
+        fake_cat.legal_entities.values_list.return_value = [self.country_ca.legal_entity_id]
+
+        fake_pkg = MagicMock()
+        fake_pkg.legal_entities.values_list.return_value = [self.country_de.legal_entity_id]
+
+        fake_prod = MagicMock()
+        fake_prod.pk = self.product.pk
+        fake_prod.is_active = False
+        fake_prod.legal_entities.values_list.return_value = [self.country_ca.legal_entity_id]
+
+        fake_pc_mgr = MagicMock()
+        fake_country_model = MagicMock()
+        fake_country_model.objects.using.return_value.values_list.return_value = [
+            (self.country_ca.pk, self.country_ca.legal_entity_id),
+            (self.country_de.pk, self.country_de.legal_entity_id),
+        ]
+        fake_cat_model = MagicMock()
+        fake_cat_model.objects.using.return_value.all.return_value = [fake_cat]
+        fake_pkg_model = MagicMock()
+        fake_pkg_model.objects.using.return_value.all.return_value = [fake_pkg]
+        fake_prod_model = MagicMock()
+        fake_prod_model.objects.using.return_value.all.return_value = [fake_prod]
+        fake_pc_model = MagicMock()
+        fake_pc_model.objects.using.return_value = fake_pc_mgr
+
+        model_map = {
+            ("portal", "Country"): fake_country_model,
+            ("portal", "ProductCategory"): fake_cat_model,
+            ("portal", "ProductPackaging"): fake_pkg_model,
+            ("portal", "Product"): fake_prod_model,
+            ("portal", "ProductCountry"): fake_pc_model,
+        }
+        fake_apps = MagicMock()
+        fake_apps.get_model.side_effect = lambda app, name: model_map[(app, name)]
+        fake_schema_editor = MagicMock()
+        fake_schema_editor.connection.alias = "default"
+
+        mig._backfill_catalog_countries(fake_apps, fake_schema_editor)
+
+        fake_cat.countries.add.assert_called_once_with(self.country_ca.pk)
+        fake_pkg.countries.add.assert_called_once_with(self.country_de.pk)
+        fake_pc_mgr.get_or_create.assert_called_once_with(
+            product_id=self.product.pk,
+            country_id=self.country_ca.pk,
+            defaults={"is_published": False},
+        )
+
+    def test_country_workspace_switcher_filters_catalog_and_documents_and_enforces_country_access(self):
+        country_nl = Country.objects.get(code="NL")
+        country_gb = Country.objects.get(code="GB")
+
+        cat_nl = ProductCategory.objects.create(code="HYDRO", name="Hydroponics")
+        cat_nl.countries.add(country_nl)
+        cat_gb = ProductCategory.objects.create(code="BIO", name="Bio Line")
+        cat_gb.countries.add(country_gb)
+
+        pkg_nl = ProductPackaging.objects.create(code="10L-NL", name="10 L Dutch Jug")
+        pkg_nl.countries.add(country_nl)
+        pkg_gb = ProductPackaging.objects.create(code="25L-GB", name="25 L UK Barrel")
+        pkg_gb.countries.add(country_gb)
+
+        prod_nl = Product.objects.create(category=cat_nl, name="CANNA Aqua NL", is_active=True)
+        ProductCountry.objects.create(product=prod_nl, country=country_nl, is_published=True)
+        prod_nl.packaging.add(pkg_nl)
+
+        prod_gb = Product.objects.create(category=cat_gb, name="CANNA Bio GB", is_active=True)
+        ProductCountry.objects.create(product=prod_gb, country=country_gb, is_published=True)
+        prod_gb.packaging.add(pkg_gb)
+
+        dt_sds = DocumentType.objects.get(code="SDS")
+        doc_nl = Document.objects.create(
+            product=prod_nl,
+            country=country_nl,
+            doc_type=dt_sds,
+            title="Aqua NL SDS",
+            file=SimpleUploadedFile("aqua_nl.pdf", b"%PDF-1.4 NL", content_type="application/pdf"),
+            status=Document.Status.PUBLISHED,
+        )
+        doc_gb = Document.objects.create(
+            product=prod_gb,
+            country=country_gb,
+            doc_type=dt_sds,
+            title="Bio GB SDS",
+            file=SimpleUploadedFile("bio_gb.pdf", b"%PDF-1.4 GB", content_type="application/pdf"),
+            status=Document.Status.PUBLISHED,
+        )
+
+        # Global Admin sees Country Workspace switcher across all modules
+        ga = User.objects.create_superuser(email="ga-ws@canna.com", password="Password123!")
+        self.client.force_login(ga)
+
+        all_prods = self.client.get(reverse("products"))
+        self.assertContains(all_prods, "Country Workspace")
+        self.assertContains(all_prods, "All countries")
+        self.assertNotContains(all_prods, "Entity Workspace")
+        self.assertNotContains(all_prods, "All legal entities")
+        self.assertContains(all_prods, "CANNA Aqua NL")
+        self.assertContains(all_prods, "CANNA Bio GB")
+
+        nl_prods = self.client.get(reverse("products"), {"country": "NL"})
+        self.assertContains(nl_prods, "CANNA Aqua NL")
+        self.assertNotContains(nl_prods, "CANNA Bio GB")
+
+        nl_cats = self.client.get(reverse("product_categories"), {"country": "NL"})
+        self.assertContains(nl_cats, "Hydroponics")
+        self.assertNotContains(nl_cats, "Bio Line")
+
+        nl_pkgs = self.client.get(reverse("product_packaging"), {"country": "NL"})
+        self.assertContains(nl_pkgs, "10 L Dutch Jug")
+        self.assertNotContains(nl_pkgs, "25 L UK Barrel")
+
+        nl_docs = self.client.get(reverse("documents"), {"country": "NL"})
+        self.assertContains(nl_docs, "Aqua NL SDS")
+        self.assertNotContains(nl_docs, "Bio GB SDS")
+
+        # Switching back to "all" restores all records
+        all_docs = self.client.get(reverse("documents"), {"country": "all"})
+        self.assertContains(all_docs, "Aqua NL SDS")
+        self.assertContains(all_docs, "Bio GB SDS")
+
+        # Same-LegalEntity (CANNA-INTL) user assigned ONLY NL cannot access GB records
+        dm_grp = Group.objects.get(name="DM Role")
+        dm_nl = User.objects.create_user(
+            email="dm.nl@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        dm_nl.groups.add(dm_grp)
+        dm_nl.user_permissions.set(dm_grp.permissions.all())
+        dm_nl.countries.set([country_nl])
+
+        self.client.force_login(dm_nl)
+        dm_nl_prods = self.client.get(reverse("products"))
+        self.assertContains(dm_nl_prods, "CANNA Aqua NL")
+        self.assertNotContains(dm_nl_prods, "CANNA Bio GB")
+        self.assertNotContains(dm_nl_prods, "Country Workspace")
+        self.assertNotContains(self.client.get(reverse("product_categories")), "Bio Line")
+        self.assertNotContains(self.client.get(reverse("product_packaging")), "25 L UK Barrel")
+        self.assertNotContains(self.client.get(reverse("documents")), "Bio GB SDS")
+        # Attempting to force GB via query param yields empty (no leak)
+        self.assertNotContains(self.client.get(reverse("products"), {"country": "GB"}), "CANNA Bio GB")
+        self.assertNotContains(self.client.get(reverse("products"), {"country": "GB"}), "CANNA Aqua NL")
+        self.assertEqual(
+            self.client.get(reverse("product_detail", args=[prod_gb.slug])).status_code, 404
+        )
+        self.assertEqual(
+            self.client.get(reverse("document_preview", args=[doc_gb.slug])).status_code, 404
+        )
+
+        # Multi-country user [CA, NL] sees switcher with CA + NL and All countries, never GB
+        dm_multi = User.objects.create_user(
+            email="dm.multi@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        dm_multi.groups.add(dm_grp)
+        dm_multi.user_permissions.set(dm_grp.permissions.all())
+        dm_multi.countries.set([self.country_ca, country_nl])
+
+        self.client.force_login(dm_multi)
+        multi_all = self.client.get(reverse("products"))
+        self.assertContains(multi_all, "Country Workspace")
+        self.assertContains(multi_all, "CANNA Coco A")
+        self.assertContains(multi_all, "CANNA Aqua NL")
+        self.assertNotContains(multi_all, "CANNA Bio GB")
+        self.assertNotContains(multi_all, doc_gb.title)
+
+        multi_ca = self.client.get(reverse("products"), {"country": "CA"})
+        self.assertContains(multi_ca, "CANNA Coco A")
+        self.assertNotContains(multi_ca, "CANNA Aqua NL")
+        self.assertEqual(
+            self.client.get(reverse("document_download", args=[doc_nl.slug])).status_code, 200
+        )
+
+    def test_add_and_edit_product_per_country_publish_controls_and_toggle_independence(self):
+        admin_grp = Group.objects.get(name="Global Admin")
+        global_admin = User.objects.create_user(
+            email="admin.catalog@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        global_admin.groups.add(admin_grp)
+        global_admin.user_permissions.set(admin_grp.permissions.all())
+
+        # GET /products/create/ shows per-country toggles defaulted to unpublished and omits is_active
+        self.client.force_login(global_admin)
+        create_get = self.client.get(reverse("product_create"))
+        self.assertEqual(create_get.status_code, 200)
+        self.assertContains(create_get, 'name="published_countries"')
+        self.assertContains(create_get, "default to <strong>Unpublished</strong>")
+        self.assertNotContains(create_get, 'name="is_active"')
+        self.assertTrue(
+            all(not r["is_published"] for r in create_get.context["country_rows"])
+        )
+
+        # Create product leaving all countries Unpublished by default
+        self.client.post(
+            reverse("product_create"),
+            {
+                "name": "CANNA Coco HC A",
+                "category": str(self.cat_base.pk),
+                "countries": [str(self.country_ca.pk), str(self.country_de.pk)],
+                "packaging": [str(self.pkg_1l.pk)],
+                "description": "Created unpublished by default",
+            },
+            follow=True,
+        )
+        staged = Product.objects.get(name="CANNA Coco HC A")
+        self.assertFalse(staged.is_active)
+        self.assertFalse(
+            ProductCountry.objects.get(product=staged, country=self.country_ca).is_published
+        )
+        self.assertFalse(
+            ProductCountry.objects.get(product=staged, country=self.country_de).is_published
+        )
+
+        # Clicking Publish Product toggles main Product.is_active=True while keeping
+        # Country Visibility statuses Unpublished (untouched)
+        self.client.post(reverse("product_toggle_active", args=[staged.pk]), follow=True)
+        staged.refresh_from_db()
+        self.assertTrue(staged.is_active)
+        self.assertFalse(
+            ProductCountry.objects.get(product=staged, country=self.country_ca).is_published
+        )
+        self.assertFalse(
+            ProductCountry.objects.get(product=staged, country=self.country_de).is_published
+        )
+        detail_resp = self.client.get(reverse("product_detail", args=[staged.slug]))
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertContains(detail_resp, "Unpublish Product")
+        self.assertNotContains(detail_resp, reverse("product_country_toggle", args=[staged.slug, "CA"]))
+
+        # Neither CA nor DE customers see it while their Country Visibility is Unpublished
+        self.client.force_login(self.cust_ca)
+        self.assertNotContains(self.client.get(reverse("products")), "CANNA Coco HC A")
+        self.client.force_login(self.cust_de)
+        self.assertNotContains(self.client.get(reverse("products")), "CANNA Coco HC A")
+
+        # Edit to publish CA only; Unpublish Product pauses main switch without wiping CA
+        self.client.force_login(global_admin)
+        self.client.post(
+            reverse("product_edit", args=[staged.slug]),
+            {
+                "name": "CANNA Coco HC A",
+                "category": str(self.cat_base.pk),
+                "countries": [str(self.country_ca.pk), str(self.country_de.pk)],
+                "published_countries": [str(self.country_ca.pk)],
+                "packaging": [str(self.pkg_1l.pk)],
+            },
+            follow=True,
+        )
+        staged.refresh_from_db()
+        self.assertTrue(staged.is_active)
+        self.assertTrue(
+            ProductCountry.objects.get(product=staged, country=self.country_ca).is_published
+        )
+        self.assertFalse(
+            ProductCountry.objects.get(product=staged, country=self.country_de).is_published
+        )
+
+        # Unpublish Product turns main status AND all Country Visibility rows to Unpublished
+        self.client.post(reverse("product_toggle_active", args=[staged.pk]), follow=True)
+        staged.refresh_from_db()
+        self.assertFalse(staged.is_active)
+        self.assertFalse(
+            ProductCountry.objects.get(product=staged, country=self.country_ca).is_published
+        )
+        self.assertFalse(
+            ProductCountry.objects.get(product=staged, country=self.country_de).is_published
+        )
+        self.client.force_login(self.cust_ca)
+        self.assertEqual(
+            self.client.get(reverse("product_detail", args=[staged.slug])).status_code, 404
+        )
+
+        # Re-publishing main switch turns Product.is_active=True, NOT countries (stays Unpublished)
+        self.client.force_login(global_admin)
+        self.client.post(reverse("product_toggle_active", args=[staged.pk]), follow=True)
+        staged.refresh_from_db()
+        self.assertTrue(staged.is_active)
+        self.assertFalse(
+            ProductCountry.objects.get(product=staged, country=self.country_ca).is_published
+        )
+        self.assertFalse(
+            ProductCountry.objects.get(product=staged, country=self.country_de).is_published
+        )
+        self.client.force_login(self.cust_ca)
+        self.assertNotContains(self.client.get(reverse("products")), "CANNA Coco HC A")
+        self.client.force_login(self.cust_de)
+        self.assertNotContains(self.client.get(reverse("products")), "CANNA Coco HC A")
+
+        # Edit to publish CA when Product is Unpublished also ensures Product.is_active=True
+        self.client.force_login(global_admin)
+        self.client.post(reverse("product_toggle_active", args=[staged.pk]), follow=True)
+        staged.refresh_from_db()
+        self.assertFalse(staged.is_active)
+        self.client.post(
+            reverse("product_edit", args=[staged.slug]),
+            {
+                "name": "CANNA Coco HC A",
+                "category": str(self.cat_base.pk),
+                "countries": [str(self.country_ca.pk), str(self.country_de.pk)],
+                "published_countries": [str(self.country_ca.pk)],
+                "packaging": [str(self.pkg_1l.pk)],
+            },
+            follow=True,
+        )
+        staged.refresh_from_db()
+        self.assertTrue(staged.is_active)
+        self.assertTrue(
+            ProductCountry.objects.get(product=staged, country=self.country_ca).is_published
+        )
+        self.assertFalse(
+            ProductCountry.objects.get(product=staged, country=self.country_de).is_published
+        )
+        self.client.force_login(self.cust_ca)
+        self.assertContains(self.client.get(reverse("products")), "CANNA Coco HC A")
+
+        # Edit to unpublish all countries keeps main Product.is_active untouched
+        self.client.force_login(global_admin)
+        self.client.post(
+            reverse("product_edit", args=[staged.slug]),
+            {
+                "name": "CANNA Coco HC A",
+                "category": str(self.cat_base.pk),
+                "countries": [str(self.country_ca.pk), str(self.country_de.pk)],
+                "packaging": [str(self.pkg_1l.pk)],
+            },
+            follow=True,
+        )
+        staged.refresh_from_db()
+        self.assertTrue(staged.is_active)
+        self.assertFalse(
+            ProductCountry.objects.get(product=staged, country=self.country_ca).is_published
+        )
+        self.assertFalse(
+            ProductCountry.objects.get(product=staged, country=self.country_de).is_published
+        )
+
+        # Validation error on Add Product preserves per-country publish toggle state
+        invalid_resp = self.client.post(
+            reverse("product_create"),
+            {
+                "name": "",
+                "category": str(self.cat_base.pk),
+                "countries": [str(self.country_ca.pk), str(self.country_de.pk)],
+                "published_countries": [str(self.country_ca.pk)],
+            },
+        )
+        self.assertEqual(invalid_resp.status_code, 200)
+        invalid_rows = {r["country_id"]: r for r in invalid_resp.context["country_rows"]}
+        self.assertTrue(invalid_rows["CA"]["is_selected"])
+        self.assertTrue(invalid_rows["CA"]["is_published"])
+        self.assertTrue(invalid_rows["DE"]["is_selected"])
+        self.assertFalse(invalid_rows["DE"]["is_published"])
+
+        # Products page visibility filter filters by main Product.is_active
+        self.assertContains(
+            self.client.get(reverse("products"), {"visibility": "active"}),
+            "CANNA Coco HC A",
+        )
+        self.assertNotContains(
+            self.client.get(reverse("products"), {"visibility": "unpublished"}),
+            "CANNA Coco HC A",
+        )

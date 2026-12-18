@@ -57,6 +57,17 @@ def is_customer_role_group(group):
     return bool(group and group.name.strip().lower() == "customer (lp user)")
 
 
+def is_bu_role_group(group):
+    """Return True when the Role Template corresponds to Business Unit (BU)."""
+    if not group:
+        return False
+    return group.name.strip().lower() in (
+        "bu user",
+        "business unit",
+        "business unit (bu)",
+    )
+
+
 def _clean_required_company_name(value):
     """Normalize and enforce a non-empty company name."""
     cleaned = (value or "").strip()
@@ -378,6 +389,12 @@ class CreateUserForm(forms.Form):
     password = forms.CharField(
         label=_("Initial Password"), min_length=8, strip=False, required=True
     )
+    legal_entities = forms.ModelMultipleChoiceField(
+        label=_("Legal Entities"),
+        queryset=LegalEntity.objects.order_by("name"),
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+    )
     countries = forms.ModelMultipleChoiceField(
         label=_("Countries"),
         queryset=Country.objects.select_related("legal_entity").all(),
@@ -422,6 +439,12 @@ class CreateUserForm(forms.Form):
         cleaned = super().clean()
         role = cleaned.get("role")
         countries = cleaned.get("countries")
+        legal_entities = cleaned.get("legal_entities")
+        if role and is_bu_role_group(role) and (not countries or not countries.exists()) and legal_entities:
+            countries = self.fields["countries"].queryset.filter(
+                legal_entity__in=legal_entities
+            ).distinct()
+            cleaned["countries"] = countries
         if role and is_customer_role_group(role) and countries and countries.count() > 1:
             self.add_error(
                 "countries",
@@ -700,7 +723,7 @@ class GroupCreateForm(forms.Form):
             )
         return name
 
-class _EntityScopedCatalogMasterForm(forms.Form):
+class _CountryScopedCatalogMasterForm(forms.Form):
     """Shared base form for ProductCategory and ProductPackaging master data."""
 
     model_cls = None
@@ -713,19 +736,25 @@ class _EntityScopedCatalogMasterForm(forms.Form):
         required=False,
         widget=forms.Textarea(attrs={"rows": 3}),
     )
-    legal_entities = forms.ModelMultipleChoiceField(
-        label=_("Legal Entities"),
-        queryset=LegalEntity.objects.order_by("name"),
+    countries = forms.ModelMultipleChoiceField(
+        label=_("Countries"),
+        queryset=Country.objects.select_related("legal_entity").order_by("name"),
         required=True,
         widget=forms.CheckboxSelectMultiple,
-        error_messages={"required": _("Select at least one legal entity.")},
+        error_messages={"required": _("Select at least one country.")},
+    )
+    published_countries = forms.ModelMultipleChoiceField(
+        label=_("Published Countries"),
+        queryset=Country.objects.select_related("legal_entity").order_by("name"),
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
     )
 
-    def __init__(self, *args, instance=None, entity_queryset=None, **kwargs):
+    def __init__(self, *args, instance=None, country_queryset=None, **kwargs):
         self.instance = instance
         super().__init__(*args, **kwargs)
-        if entity_queryset is not None:
-            self.fields["legal_entities"].queryset = entity_queryset
+        if country_queryset is not None:
+            self.fields["countries"].queryset = country_queryset
         _apply_input_classes(self)
 
     def clean_code(self):
@@ -737,15 +766,15 @@ class _EntityScopedCatalogMasterForm(forms.Form):
         return self.cleaned_data["name"].strip()
 
 
-class ProductCategoryForm(_EntityScopedCatalogMasterForm):
-    """Create or update a ProductCategory scoped to legal entities."""
+class ProductCategoryForm(_CountryScopedCatalogMasterForm):
+    """Create or update a ProductCategory scoped to operating countries."""
 
     model_cls = ProductCategory
     entity_label = _("Product category")
 
 
-class ProductPackagingForm(_EntityScopedCatalogMasterForm):
-    """Create or update a ProductPackaging variant scoped to legal entities."""
+class ProductPackagingForm(_CountryScopedCatalogMasterForm):
+    """Create or update a ProductPackaging variant scoped to operating countries."""
 
     model_cls = ProductPackaging
     entity_label = _("Packaging variant")
@@ -754,12 +783,6 @@ class ProductPackagingForm(_EntityScopedCatalogMasterForm):
 class ProductForm(forms.Form):
     """Create or update a Product catalog entry and its visibility."""
 
-    product_code = forms.CharField(
-        label=_("Product Code"),
-        max_length=50,
-        required=False,
-        widget=forms.TextInput(attrs={"placeholder": "e.g., CN-TV-001"}),
-    )
     name = forms.CharField(
         label=_("Product Name"),
         max_length=255,
@@ -772,12 +795,18 @@ class ProductForm(forms.Form):
         required=True,
         empty_label=_("Select category"),
     )
-    legal_entities = forms.ModelMultipleChoiceField(
-        label=_("Legal Entities"),
-        queryset=LegalEntity.objects.order_by("name"),
+    countries = forms.ModelMultipleChoiceField(
+        label=_("Countries"),
+        queryset=Country.objects.select_related("legal_entity").order_by("name"),
         required=True,
         widget=forms.CheckboxSelectMultiple,
-        error_messages={"required": _("Select at least one legal entity.")},
+        error_messages={"required": _("Select at least one country.")},
+    )
+    published_countries = forms.ModelMultipleChoiceField(
+        label=_("Published Countries"),
+        queryset=Country.objects.select_related("legal_entity").order_by("name"),
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
     )
     packaging = forms.ModelMultipleChoiceField(
         label=_("Packaging Variants"),
@@ -785,14 +814,8 @@ class ProductForm(forms.Form):
         required=False,
         widget=forms.CheckboxSelectMultiple,
     )
-    short_description = forms.CharField(
-        label=_("Short Description"),
-        max_length=300,
-        required=False,
-        widget=forms.TextInput(attrs={"placeholder": "One-line catalog summary"}),
-    )
     description = forms.CharField(
-        label=_("Full Description"),
+        label=_("Description"),
         required=False,
         widget=forms.Textarea(attrs={"rows": 4}),
     )
@@ -805,25 +828,21 @@ class ProductForm(forms.Form):
         label=_("Product Image (.png, .jpg, .jpeg)"),
         required=False,
     )
-    is_active = forms.BooleanField(
-        label=_("Active (Published in Catalog)"),
-        required=False,
-        initial=True,
-    )
 
     def __init__(
         self,
         *args,
         instance=None,
-        entity_queryset=None,
+        country_queryset=None,
         category_queryset=None,
         packaging_queryset=None,
         **kwargs,
     ):
         self.instance = instance
         super().__init__(*args, **kwargs)
-        if entity_queryset is not None:
-            self.fields["legal_entities"].queryset = entity_queryset
+        if country_queryset is not None:
+            self.fields["countries"].queryset = country_queryset
+            self.fields["published_countries"].queryset = country_queryset
         if category_queryset is not None:
             self.fields["category"].queryset = category_queryset
         if packaging_queryset is not None:
@@ -833,36 +852,29 @@ class ProductForm(forms.Form):
             extra_classes={"category": "bg-white", "image": "bg-white"},
         )
 
-    def clean_product_code(self):
-        raw_code = (self.cleaned_data.get("product_code") or "").strip()
-        if not raw_code:
-            return ""
-        return _validate_unique_upper_code(
-            Product,
-            "product_code",
-            raw_code,
-            self.instance,
-            _("Product"),
-        )
-
     def clean_name(self):
         return self.cleaned_data["name"].strip()
 
     def clean(self):
         cleaned = super().clean()
-        selected_entities = cleaned.get("legal_entities")
+        selected_countries = cleaned.get("countries")
         category = cleaned.get("category")
         packaging_list = cleaned.get("packaging")
 
-        if not selected_entities:
+        if not selected_countries:
             return cleaned
 
-        selected_entity_ids = set(selected_entities.values_list("pk", flat=True))
-        selected_names = {le.pk: le.name for le in selected_entities}
+        selected_country_ids = set(selected_countries.values_list("pk", flat=True))
+        published_countries = cleaned.get("published_countries")
+        if published_countries is not None:
+            cleaned["published_countries"] = published_countries.filter(
+                pk__in=selected_country_ids
+            )
+        selected_names = {c.pk: f"{c.name} ({c.code})" for c in selected_countries}
 
         if category is not None:
-            cat_entity_ids = set(category.legal_entities.values_list("pk", flat=True))
-            missing_ids = selected_entity_ids - cat_entity_ids
+            cat_country_ids = set(category.countries.values_list("pk", flat=True))
+            missing_ids = selected_country_ids - cat_country_ids
             if missing_ids:
                 missing_labels = ", ".join(
                     sorted(selected_names[pk] for pk in missing_ids if pk in selected_names)
@@ -871,9 +883,9 @@ class ProductForm(forms.Form):
                     "category",
                     forms.ValidationError(
                         _(
-                            "Category '%(category)s' is not enabled for: %(entities)s."
+                            "Category '%(category)s' is not enabled for: %(countries)s."
                         ),
-                        params={"category": category.name, "entities": missing_labels},
+                        params={"category": category.name, "countries": missing_labels},
                     ),
                 )
 
@@ -881,14 +893,14 @@ class ProductForm(forms.Form):
             invalid_pkgs = [
                 pkg.name
                 for pkg in packaging_list
-                if not (set(pkg.legal_entities.values_list("pk", flat=True)) & selected_entity_ids)
+                if not (set(pkg.countries.values_list("pk", flat=True)) & selected_country_ids)
             ]
             if invalid_pkgs:
                 self.add_error(
                     "packaging",
                     forms.ValidationError(
                         _(
-                            "Packaging variant(s) %(pkgs)s do not share any Legal Entity selected for this product."
+                            "Packaging variant(s) %(pkgs)s do not share any Country selected for this product."
                         ),
                         params={"pkgs": ", ".join(invalid_pkgs)},
                     ),
@@ -1149,50 +1161,47 @@ class DocumentForm(forms.Form):
         country = cleaned.get("country")
 
         if country is not None:
-            country_le = country.legal_entity
             if (
                 product is not None
-                and not product.legal_entities.filter(pk=country_le.pk).exists()
+                and not product.countries.filter(pk=country.pk).exists()
             ):
                 self.add_error(
                     "country",
                     forms.ValidationError(
                         _(
-                            "Country %(country)s (%(entity)s) does not match any Legal Entity assigned to product '%(product)s'."
+                            "Country %(country)s is not assigned to product '%(product)s'."
                         ),
                         params={
                             "country": country.name,
-                            "entity": country_le.name,
                             "product": product.name,
                         },
                     ),
                 )
             if (
                 package is not None
-                and not package.legal_entities.filter(pk=country_le.pk).exists()
+                and not package.countries.filter(pk=country.pk).exists()
             ):
                 self.add_error(
                     "country",
                     forms.ValidationError(
                         _(
-                            "Country %(country)s (%(entity)s) does not match any Legal Entity assigned to packaging '%(package)s'."
+                            "Country %(country)s is not assigned to packaging '%(package)s'."
                         ),
                         params={
                             "country": country.name,
-                            "entity": country_le.name,
                             "package": package.name,
                         },
                     ),
                 )
         elif product is not None and package is not None:
-            prod_entities = set(product.legal_entities.values_list("pk", flat=True))
-            pkg_entities = set(package.legal_entities.values_list("pk", flat=True))
-            if not (prod_entities & pkg_entities):
+            prod_countries = set(product.countries.values_list("pk", flat=True))
+            pkg_countries = set(package.countries.values_list("pk", flat=True))
+            if not (prod_countries & pkg_countries):
                 self.add_error(
                     "package",
                     forms.ValidationError(
                         _(
-                            "Packaging '%(package)s' does not share any Legal Entity with product '%(product)s'."
+                            "Packaging '%(package)s' does not share any Country with product '%(product)s'."
                         ),
                         params={"package": package.name, "product": product.name},
                     ),

@@ -13,6 +13,7 @@ from .models import (
     OutgoingMailConfig,
     Product,
     ProductCategory,
+    ProductCountry,
     ProductPackaging,
     User,
 )
@@ -130,32 +131,46 @@ class DocumentTypeAdmin(admin.ModelAdmin):
 @admin.register(ProductCategory)
 class ProductCategoryAdmin(admin.ModelAdmin):
     list_display = ("code", "name", "created_at")
-    list_filter = ("legal_entities",)
+    list_filter = ("countries",)
     search_fields = ("code", "name")
-    filter_horizontal = ("legal_entities",)
+    filter_horizontal = ("countries",)
 
 
 @admin.register(ProductPackaging)
 class ProductPackagingAdmin(admin.ModelAdmin):
     list_display = ("code", "name", "created_at")
-    list_filter = ("legal_entities",)
+    list_filter = ("countries",)
     search_fields = ("code", "name")
-    filter_horizontal = ("legal_entities",)
+    filter_horizontal = ("countries",)
+
+
+class ProductCountryInline(admin.TabularInline):
+    model = ProductCountry
+    extra = 1
+    fields = ("country", "is_published")
 
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
-    list_display = ("product_code", "name", "category", "is_active", "created_at")
-    list_filter = ("category", "legal_entities", "is_active")
-    search_fields = ("product_code", "name")
-    filter_horizontal = ("legal_entities", "packaging")
+    list_display = ("name", "category", "is_active", "created_at")
+    list_filter = ("category", "countries", "is_active")
+    search_fields = ("name",)
+    filter_horizontal = ("packaging",)
+    inlines = [ProductCountryInline]
+
+
+@admin.register(ProductCountry)
+class ProductCountryAdmin(admin.ModelAdmin):
+    list_display = ("product", "country", "is_published", "updated_at")
+    list_filter = ("is_published", "country", "country__legal_entity")
+    search_fields = ("product__name", "country__name", "country__code")
 
 
 @admin.register(Document)
 class DocumentAdmin(admin.ModelAdmin):
     list_display = ("title", "doc_type", "product", "country", "batch_number", "status", "published_at")
     list_filter = ("status", "doc_type", "country")
-    search_fields = ("title", "batch_number", "product__name", "product__product_code")
+    search_fields = ("title", "batch_number", "product__name")
 
 
 @admin.register(Batch)
@@ -169,7 +184,7 @@ class BatchAdmin(admin.ModelAdmin):
         "expiry_date",
     )
     list_filter = ("status", "doc_type", "product")
-    search_fields = ("batch_number", "product__name", "product__product_code")
+    search_fields = ("batch_number", "product__name")
 
 
 @admin.register(BatchUploadQueue)

@@ -21,9 +21,9 @@
   <form method="get" action="{% url 'activity_log' %}"
     class="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
     <div class="lg:col-span-4">
-      <label for="id_activity_search" class="sr-only">Filter by actor, action, entity, or detail</label>
+      <label for="id_activity_search" class="sr-only">Filter by actor, action, country, or detail</label>
       <input id="id_activity_search" name="q" type="search" value="{{ search_query }}"
-        placeholder="Filter by actor, action, entity, or detail..."
+        placeholder="Filter by actor, action, country, or detail..."
         class="w-full min-h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-[#0f766e]">
     </div>
 
@@ -41,13 +41,13 @@
     </div>
 
     <div class="lg:col-span-2">
-      <label for="id_activity_entity" class="sr-only">Filter by legal entity</label>
-      <select id="id_activity_entity" name="entity"
+      <label for="id_activity_country" class="sr-only">Filter by country</label>
+      <select id="id_activity_country" name="country"
         class="w-full min-h-10 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-[#0f766e]">
-        <option value="all">{% if is_global %}All Legal Entities{% else %}All Assigned Entities{% endif %}</option>
-        {% for le in available_entities %}
-        <option value="{{ le.id }}" {% if selected_entity_id == le.id|stringformat:"s" %}selected{% endif %}>
-          {{ le.name }}
+        <option value="all">{% if is_global %}All Countries{% else %}All Assigned Countries{% endif %}</option>
+        {% for c in available_countries %}
+        <option value="{{ c.code }}" {% if selected_country_code == c.code %}selected{% endif %}>
+          {{ c.name }} ({{ c.code }})
         </option>
         {% endfor %}
       </select>
@@ -92,7 +92,7 @@
             <th scope="col" class="py-3 px-6">Timestamp</th>
             <th scope="col" class="py-3 px-4">Actor</th>
             <th scope="col" class="py-3 px-4">Action</th>
-            <th scope="col" class="py-3 px-4">Legal Entity</th>
+            <th scope="col" class="py-3 px-4">Country</th>
             <th scope="col" class="py-3 px-6">Details</th>
           </tr>
         </thead>
@@ -114,7 +114,7 @@
               </span>
             </td>
             <td class="py-3.5 px-4 text-xs text-slate-700">
-              {{ entry.entity_names }}
+              {{ entry.country_names }}
             </td>
             <td class="py-3.5 px-6 text-xs text-slate-700">
               {{ entry.details }}
