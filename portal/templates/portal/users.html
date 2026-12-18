@@ -66,8 +66,8 @@
   <form method="get" action="{% url 'users' %}"
     class="bg-white rounded-xl border border-slate-200 p-3 flex flex-col sm:flex-row gap-3">
     <input type="hidden" name="status" value="{{ status_tab }}">
-    {% if selected_entity_id != "all" %}
-    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+    {% if selected_country_code != "all" %}
+    <input type="hidden" name="country" value="{{ selected_country_code }}">
     {% endif %}
     <input name="q" type="search" value="{{ search_query }}" placeholder="Filter users by name, email, or company..."
       class="flex-1 px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:border-[#0f766e]">
@@ -75,7 +75,7 @@
       <button type="submit"
         class="px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white cursor-pointer">Filter</button>
       {% if search_query %}
-      <a href="{% url 'users' %}?status={{ status_tab }}{% if selected_entity_id != 'all' %}&amp;entity={{ selected_entity_id|urlencode }}{% endif %}"
+      <a href="{% url 'users' %}?status={{ status_tab }}{% if selected_country_code != 'all' %}&amp;country={{ selected_country_code|urlencode }}{% endif %}"
         class="px-3 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50">Reset</a>
       {% endif %}
     </div>
@@ -84,7 +84,7 @@
   <!-- Status Navigation Tabs -->
   <nav aria-label="User status filter" class="border-b border-slate-200 flex items-center gap-1 overflow-x-auto">
     {% for tab in tabs %}
-    <a href="{% url 'users' %}?status={{ tab.id }}{% if selected_entity_id != 'all' %}&entity={{ selected_entity_id }}{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
+    <a href="{% url 'users' %}?status={{ tab.id }}{% if selected_country_code != 'all' %}&country={{ selected_country_code|urlencode }}{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
       {% if status_tab == tab.id %}aria-current="page"{% endif %}
       class="px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap tabular-nums {% if status_tab == tab.id %}border-[#0f766e] text-[#0f766e] font-semibold{% else %}border-transparent text-slate-500 hover:text-slate-900{% endif %}">
       {{ tab.label }} ({{ tab.count }})
@@ -139,10 +139,14 @@
               <div class="text-xs font-mono text-slate-500">{{ u.email }}</div>
             </td>
             <td class="py-3.5 px-4 text-xs font-medium text-slate-700 whitespace-nowrap">
-              {% if u.status == "pending_approval" and not u.is_invited and not u.has_role_group %}
-              <span class="inline-flex items-center px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+              {% if not u.is_invited and not u.has_role_group %}
+                {% if u.status == "pending_approval" or u.status == "rejected" %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                  {{ u.display_role }}
+                </span>
+                {% else %}
                 {{ u.display_role }}
-              </span>
+                {% endif %}
               {% else %}
               {{ u.display_role }}
               {% endif %}
@@ -174,7 +178,7 @@
                     data-first-name="{{ u.first_name }}" data-last-name="{{ u.last_name }}" data-phone="{{ u.phone }}"
                     data-role-id="{% with g=u.groups.first %}{{ g.id|default:'' }}{% endwith %}"
                     data-can-edit-role="{% if request.user.is_superuser and u.id == request.user.id and not u.has_role_group %}0{% elif request.user.is_superuser or u.id != request.user.id %}1{% else %}0{% endif %}"
-                    data-pending-missing-role="{% if u.status == 'pending_approval' and not u.is_invited and not u.has_role_group %}1{% else %}0{% endif %}"
+                    data-pending-missing-role="{% if not u.is_invited and not u.has_role_group %}{% if u.status == 'pending_approval' or u.status == 'rejected' %}1{% else %}0{% endif %}{% else %}0{% endif %}"
                     data-countries="{% for c in u.countries.all %}{{ c.code }}{% if not forloop.last %},{% endif %}{% endfor %}"
                     class="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-md transition-colors whitespace-nowrap cursor-pointer">
                     Edit
@@ -184,7 +188,7 @@
                   {% if u.is_invited and perms.portal.invite_user %}
                   <form method="post" action="{% url 'user_resend_invite' u.id %}" class="inline">
                     {% csrf_token %}
-                    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+                    <input type="hidden" name="country" value="{{ selected_country_code }}">
                     <button type="submit"
                       class="px-2.5 py-1.5 text-xs font-semibold text-[#0f766e] hover:bg-teal-50 rounded-md transition-colors whitespace-nowrap cursor-pointer">
                       Resend Invite
@@ -195,7 +199,7 @@
                     <form method="post" action="{% url 'user_approve' u.id %}" class="inline">
                       {% csrf_token %}
                       <input type="hidden" name="status_tab" value="{{ status_tab }}">
-                      <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+                      <input type="hidden" name="country" value="{{ selected_country_code }}">
                       <button type="submit"
                         class="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d9488] rounded-md transition-colors whitespace-nowrap cursor-pointer">
                         Approve
@@ -213,12 +217,32 @@
                     class="px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-md transition-colors whitespace-nowrap cursor-pointer">
                     Reject
                   </button>
+                  {% elif u.status == "rejected" and not u.is_invited %}
+                    {% if perms.portal.approve_user or perms.portal.change_user %}
+                      {% if u.has_role_group %}
+                      <form method="post" action="{% if perms.portal.approve_user %}{% url 'user_approve' u.id %}{% else %}{% url 'user_toggle_status' u.id %}{% endif %}" class="inline">
+                        {% csrf_token %}
+                        <input type="hidden" name="status_tab" value="{{ status_tab }}">
+                        <input type="hidden" name="country" value="{{ selected_country_code }}">
+                        <button type="submit"
+                          class="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d9488] rounded-md transition-colors whitespace-nowrap cursor-pointer">
+                          Activate
+                        </button>
+                      </form>
+                      {% else %}
+                      <button type="button" disabled aria-disabled="true"
+                        title="Open Edit first and select a mandatory role template to enable Activate"
+                        class="px-2.5 py-1.5 text-xs font-semibold text-slate-400 bg-slate-200 rounded-md cursor-not-allowed whitespace-nowrap">
+                        Activate
+                      </button>
+                      {% endif %}
+                    {% endif %}
                   {% elif u.id != request.user.id and perms.portal.change_user %}
                   {% if u.status == "active" or u.status == "inactive" %}
                   <form method="post" action="{% url 'user_toggle_status' u.id %}" class="inline">
                     {% csrf_token %}
                     <input type="hidden" name="status_tab" value="{{ status_tab }}">
-                    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+                    <input type="hidden" name="country" value="{{ selected_country_code }}">
                     <button type="submit"
                       class="px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer {% if u.status == 'active' %}text-amber-700 hover:bg-amber-50{% else %}text-emerald-700 hover:bg-emerald-50{% endif %}">
                       {% if u.status == "active" %}Deactivate{% else %}Activate{% endif %}
@@ -228,9 +252,9 @@
                   {% endif %}
                 </div>
                 {% if u.status == "pending_approval" and not u.is_invited and perms.portal.approve_user and not u.has_role_group %}
-                <p class="text-[11px] font-medium text-amber-700 whitespace-nowrap">
+                <!-- <p class="text-[11px] font-medium text-amber-700 whitespace-nowrap">
                   Edit first: select mandatory role to enable Approve
-                </p>
+                </p> -->
                 {% endif %}
               </div>
             </td>
@@ -260,7 +284,7 @@
   <form method="post" action="{% url 'invite_user' %}" class="p-6 space-y-4">
     {% csrf_token %}
     <input type="hidden" name="status_tab" value="{{ status_tab }}">
-    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+    <input type="hidden" name="country" value="{{ selected_country_code }}">
 
     {% if invite_form.errors %}
     <div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
@@ -334,7 +358,7 @@
 
 <!-- Create User Modal -->
 <dialog id="create-dialog" aria-labelledby="create-dialog-title" closedby="any"
-  class="m-auto w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-2xl">
+  class="m-auto w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-0 shadow-2xl">
   <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
     <h1 id="create-dialog-title" class="text-base font-bold text-slate-900">Create User</h1>
     <button type="button" data-close-dialog="create-dialog" aria-label="Close Create User modal"
@@ -349,7 +373,7 @@
   <form method="post" action="{% url 'create_user' %}" class="p-6 space-y-4">
     {% csrf_token %}
     <input type="hidden" name="status_tab" value="{{ status_tab }}">
-    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+    <input type="hidden" name="country" value="{{ selected_country_code }}">
 
     {% if create_form.errors %}
     <div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
@@ -400,7 +424,7 @@
           class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:border-[#0f766e]">
           <option value="" disabled {% if not create_form.role.value %}selected{% endif %}>Select a role template</option>
           {% for g in role_groups %}
-          <option value="{{ g.id }}" data-single-country="{% if g.is_customer_role %}1{% else %}0{% endif %}" {% if create_form.role.value == g.id|stringformat:"s" %}selected{% endif %}>{{ g.name }}</option>
+          <option value="{{ g.id }}" data-single-country="{% if g.is_customer_role %}1{% else %}0{% endif %}" data-bu-role="{% if g.is_bu_role %}1{% else %}0{% endif %}" {% if create_form.role.value == g.id|stringformat:"s" %}selected{% endif %}>{{ g.name }}</option>
           {% endfor %}
         </select>
       </div>
@@ -422,7 +446,27 @@
       </div>
     </div>
 
-    <div id="create-country-group" data-country-group>
+    <div id="create-country-group" data-country-group class="space-y-3">
+      <div class="hidden" data-bu-entity-wrap>
+        <fieldset>
+          <legend class="block text-xs font-semibold text-slate-700 mb-1.5">
+            Legal Entities <span class="font-normal text-slate-500">(selecting checks all associated countries)</span>
+          </legend>
+          <div
+            class="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-36 overflow-y-auto">
+            {% for le in assignable_entities %}
+            <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input type="checkbox" name="legal_entities" value="{{ le.id }}" data-bu-entity-checkbox disabled
+                class="rounded border-slate-300">
+              <span>{{ le.name }}</span>
+            </label>
+            {% empty %}
+            <p class="text-xs text-slate-500 col-span-2">No legal entities configured yet.</p>
+            {% endfor %}
+          </div>
+        </fieldset>
+      </div>
+
       <div id="create-country-single" class="hidden">
         <label for="id_create_country_single" class="block text-xs font-semibold text-slate-700 mb-1.5">Country</label>
         <select id="id_create_country_single" name="countries" disabled
@@ -443,7 +487,9 @@
             class="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-40 overflow-y-auto">
             {% for c in assignable_countries %}
             <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-              <input type="checkbox" name="countries" value="{{ c.code }}" data-entity-name="{{ c.legal_entity.name }}"
+              <input type="checkbox" name="countries" value="{{ c.code }}"
+                data-entity-id="{{ c.legal_entity_id }}"
+                data-entity-name="{{ c.legal_entity.name }}"
                 {% if c.code in selected_create_countries %}checked{% endif %}
                 class="rounded border-slate-300">
               <span>{{ c.name }} ({{ c.code }})</span>
@@ -475,7 +521,7 @@
 
 <!-- Edit User Modal -->
 <dialog id="edit-dialog" aria-labelledby="edit-dialog-title" closedby="any"
-  class="m-auto w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-2xl">
+  class="m-auto w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-0 shadow-2xl">
   <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
     <h1 id="edit-dialog-title" class="text-base font-bold text-slate-900">Edit User</h1>
     <button type="button" data-close-dialog="edit-dialog" aria-label="Close Edit User modal"
@@ -490,7 +536,7 @@
   <form id="edit-user-form" method="post" action="#" class="p-6 space-y-4">
     {% csrf_token %}
     <input type="hidden" name="status_tab" value="{{ status_tab }}">
-    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+    <input type="hidden" name="country" value="{{ selected_country_code }}">
 
     <div id="edit-role-pending-notice" class="hidden rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
       Select a mandatory <strong>Role Template (Group)</strong> and click <strong>Save changes</strong> to enable the <strong>Approve</strong> button.
@@ -523,20 +569,42 @@
           class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:border-[#0f766e]">
           <option value="" disabled selected>Select a role template</option>
           {% for g in role_groups %}
-          <option value="{{ g.id }}">{{ g.name }}</option>
+          <option value="{{ g.id }}" data-bu-role="{% if g.is_bu_role %}1{% else %}0{% endif %}">{{ g.name }}</option>
           {% endfor %}
         </select>
       </div>
     </div>
 
-    <div data-country-group>
+    <div id="edit-country-group" data-country-group class="space-y-3">
+      <div class="hidden" data-bu-entity-wrap>
+        <fieldset>
+          <legend class="block text-xs font-semibold text-slate-700 mb-1.5">
+            Legal Entities <span class="font-normal text-slate-500">(selecting checks all associated countries)</span>
+          </legend>
+          <div
+            class="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-36 overflow-y-auto">
+            {% for le in assignable_entities %}
+            <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input type="checkbox" name="legal_entities" value="{{ le.id }}" data-bu-entity-checkbox disabled
+                class="rounded border-slate-300">
+              <span>{{ le.name }}</span>
+            </label>
+            {% empty %}
+            <p class="text-xs text-slate-500 col-span-2">No legal entities configured yet.</p>
+            {% endfor %}
+          </div>
+        </fieldset>
+      </div>
+
       <fieldset>
         <legend class="block text-xs font-semibold text-slate-700 mb-1.5">Operating Countries</legend>
         <div
           class="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-40 overflow-y-auto">
           {% for c in assignable_countries %}
           <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-            <input type="checkbox" name="countries" value="{{ c.code }}" data-entity-name="{{ c.legal_entity.name }}"
+            <input type="checkbox" name="countries" value="{{ c.code }}"
+              data-entity-id="{{ c.legal_entity_id }}"
+              data-entity-name="{{ c.legal_entity.name }}"
               class="rounded border-slate-300">
             <span>{{ c.name }} ({{ c.code }})</span>
           </label>
@@ -579,7 +647,7 @@
   <form id="reject-user-form" method="post" action="#" class="p-6 space-y-4">
     {% csrf_token %}
     <input type="hidden" name="status_tab" value="{{ status_tab }}">
-    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+    <input type="hidden" name="country" value="{{ selected_country_code }}">
     <p class="text-sm text-slate-600">
       Provide an optional reason for declining <strong id="reject-target-label"></strong>:
     </p>
@@ -619,34 +687,108 @@
     out.textContent = names.size ? Array.from(names).join(", ") : "—";
   }
 
-  // Show single-select Country for Customer (LP User), multi-select checkboxes for all other roles
+  function syncEntityCheckboxesFromCountries(group) {
+    const entityCbs = Array.from(group.querySelectorAll("[data-bu-entity-checkbox]"));
+    const countryCbs = Array.from(
+      group.querySelectorAll('input[type="checkbox"][name="countries"]:not(:disabled)')
+    );
+    entityCbs.forEach((entityCb) => {
+      const entityId = entityCb.value;
+      const matching = countryCbs.filter(
+        (cb) => cb.getAttribute("data-entity-id") === entityId
+      );
+      if (!matching.length) {
+        entityCb.checked = false;
+        entityCb.indeterminate = false;
+        return;
+      }
+      const checkedCount = matching.filter((cb) => cb.checked).length;
+      entityCb.checked = checkedCount > 0;
+      entityCb.indeterminate = checkedCount > 0 && checkedCount < matching.length;
+    });
+  }
+
+  function syncRoleCountryGroup(roleSelect, group, options = {}) {
+    if (!roleSelect || !group) return;
+    const selectedOpt = roleSelect.selectedOptions[0];
+    const isSingle = Boolean(options.hasSingleSelect) && selectedOpt?.getAttribute("data-single-country") === "1";
+    const isBu = selectedOpt?.getAttribute("data-bu-role") === "1";
+
+    if (options.singleWrap && options.multiWrap && options.singleSelect) {
+      options.singleWrap.classList.toggle("hidden", !isSingle);
+      options.multiWrap.classList.toggle("hidden", isSingle);
+      options.singleSelect.disabled = !isSingle;
+      options.multiWrap.querySelectorAll('input[type="checkbox"][name="countries"]').forEach((cb) => {
+        cb.disabled = isSingle;
+      });
+    }
+
+    const buEntityWrap = group.querySelector("[data-bu-entity-wrap]");
+    if (buEntityWrap) {
+      buEntityWrap.classList.toggle("hidden", !isBu);
+      buEntityWrap.querySelectorAll("[data-bu-entity-checkbox]").forEach((cb) => {
+        cb.disabled = !isBu;
+        if (!isBu) {
+          cb.checked = false;
+          cb.indeterminate = false;
+        }
+      });
+    }
+
+    if (isBu) {
+      syncEntityCheckboxesFromCountries(group);
+    }
+    updateDerivedEntities(group);
+  }
+
+  function setupRoleCountryGroup(roleSelect, group, options = {}) {
+    if (!roleSelect || !group) return;
+    roleSelect.addEventListener("change", () => syncRoleCountryGroup(roleSelect, group, options));
+
+    group.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target.matches("[data-bu-entity-checkbox]")) {
+        const entityId = target.value;
+        group
+          .querySelectorAll('input[type="checkbox"][name="countries"]:not(:disabled)')
+          .forEach((cb) => {
+            if (cb.getAttribute("data-entity-id") === entityId) {
+              cb.checked = target.checked;
+            }
+          });
+        target.indeterminate = false;
+        updateDerivedEntities(group);
+        return;
+      }
+      if (target.matches('input[type="checkbox"][name="countries"]')) {
+        if (roleSelect.selectedOptions[0]?.getAttribute("data-bu-role") === "1") {
+          syncEntityCheckboxesFromCountries(group);
+        }
+        updateDerivedEntities(group);
+        return;
+      }
+      updateDerivedEntities(group);
+    });
+
+    syncRoleCountryGroup(roleSelect, group, options);
+  }
+
   const createRoleSelect = document.getElementById("id_create_role");
   const createCountryGroup = document.getElementById("create-country-group");
-  const createCountrySingleWrap = document.getElementById("create-country-single");
-  const createCountryMultiWrap = document.getElementById("create-country-multi");
-  const createCountrySingleSelect = document.getElementById("id_create_country_single");
+  const createCountryOptions = {
+    hasSingleSelect: true,
+    singleWrap: document.getElementById("create-country-single"),
+    multiWrap: document.getElementById("create-country-multi"),
+    singleSelect: document.getElementById("id_create_country_single"),
+  };
+  setupRoleCountryGroup(createRoleSelect, createCountryGroup, createCountryOptions);
 
-  function syncCreateCountryMode() {
-    if (!createRoleSelect || !createCountryGroup || !createCountrySingleWrap || !createCountryMultiWrap || !createCountrySingleSelect) {
-      return;
-    }
-    const selectedOpt = createRoleSelect.selectedOptions[0];
-    const isSingle = selectedOpt?.getAttribute("data-single-country") === "1";
-    createCountrySingleWrap.classList.toggle("hidden", !isSingle);
-    createCountryMultiWrap.classList.toggle("hidden", isSingle);
-    createCountrySingleSelect.disabled = !isSingle;
-    createCountryMultiWrap.querySelectorAll('input[type="checkbox"][name="countries"]').forEach((cb) => {
-      cb.disabled = isSingle;
-    });
-    updateDerivedEntities(createCountryGroup);
-  }
-
-  if (createRoleSelect) {
-    createRoleSelect.addEventListener("change", syncCreateCountryMode);
-    syncCreateCountryMode();
-  }
+  const editRoleSelect = document.getElementById("id_edit_role");
+  const editCountryGroup = document.getElementById("edit-country-group");
+  setupRoleCountryGroup(editRoleSelect, editCountryGroup);
 
   document.querySelectorAll("[data-country-group]").forEach((group) => {
+    if (group === createCountryGroup || group === editCountryGroup) return;
     updateDerivedEntities(group);
     group.addEventListener("change", () => updateDerivedEntities(group));
   });
@@ -681,9 +823,11 @@
       if (roleSelect) {
         const canEditRole = btn.getAttribute("data-can-edit-role") !== "0";
         const roleId = btn.getAttribute("data-role-id") || "";
-        roleSelect.disabled = !canEditRole;
-        roleSelect.required = canEditRole;
-        if (roleId) {
+        const hasOption = Boolean(roleId) && Array.from(roleSelect.options).some((opt) => opt.value === roleId);
+        const allowRoleSelect = canEditRole && (!roleId || hasOption);
+        roleSelect.disabled = !allowRoleSelect;
+        roleSelect.required = allowRoleSelect;
+        if (hasOption) {
           roleSelect.value = roleId;
         } else {
           roleSelect.selectedIndex = 0;
@@ -695,7 +839,7 @@
       group.querySelectorAll('input[type="checkbox"][name="countries"]').forEach((cb) => {
         cb.checked = assigned.has(cb.value);
       });
-      updateDerivedEntities(group);
+      syncRoleCountryGroup(roleSelect, group);
       dialog.showModal();
     });
   });

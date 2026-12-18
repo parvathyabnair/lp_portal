@@ -53,6 +53,11 @@ urlpatterns = [
         name="product_toggle_active",
     ),
     path(
+        "products/<slug:slug>/countries/<str:country_code>/toggle/",
+        views.product_country_toggle_view,
+        name="product_country_toggle",
+    ),
+    path(
         "products/<uuid:product_id>/delete/",
         views.product_delete_view,
         name="product_delete",

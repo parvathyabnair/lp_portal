@@ -258,11 +258,11 @@ class DocumentType(AuditModel):
 
 
 class ProductCategory(AuditModel):
-    """Product classification categories owned/shared by LegalEntity records."""
+    """Product classification categories scoped to operating Country records."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    legal_entities = models.ManyToManyField(
-        LegalEntity,
+    countries = models.ManyToManyField(
+        Country,
         related_name="categories",
     )
     code = models.CharField(max_length=50, unique=True, db_index=True)
@@ -279,11 +279,11 @@ class ProductCategory(AuditModel):
 
 
 class ProductPackaging(AuditModel, SluggedModel):
-    """Product packaging variants (e.g., Volume or Size) owned/shared by LegalEntity records."""
+    """Product packaging variants (e.g., Volume or Size) scoped to operating Country records."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    legal_entities = models.ManyToManyField(
-        LegalEntity,
+    countries = models.ManyToManyField(
+        Country,
         related_name="packagings",
     )
     code = models.CharField(max_length=50, unique=True, db_index=True)
@@ -304,11 +304,12 @@ class ProductPackaging(AuditModel, SluggedModel):
 
 
 class Product(AuditModel, SluggedModel):
-    """Master product catalog owned by one or more LegalEntity records."""
+    """Master product catalog scoped to Country records with per-country publish visibility."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    legal_entities = models.ManyToManyField(
-        LegalEntity,
+    countries = models.ManyToManyField(
+        Country,
+        through="ProductCountry",
         related_name="products",
     )
     category = models.ForeignKey(
@@ -321,9 +322,7 @@ class Product(AuditModel, SluggedModel):
         blank=True,
         related_name="products",
     )
-    product_code = models.CharField(max_length=50, blank=True, default="", db_index=True)
     name = models.CharField(max_length=255)
-    short_description = models.CharField(max_length=300, blank=True)
     description = models.TextField(blank=True)
     usage_instructions = models.TextField(blank=True)
     image = models.ImageField(upload_to="products/", null=True, blank=True)
@@ -333,19 +332,43 @@ class Product(AuditModel, SluggedModel):
     class Meta:
         db_table = "products"
         ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+    def get_slug_source(self):
+        return self.name
+
+
+class ProductCountry(AuditModel):
+    """Per-country mapping and publish visibility state for a Product."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="country_mappings",
+    )
+    country = models.ForeignKey(
+        Country,
+        on_delete=models.PROTECT,
+        related_name="product_mappings",
+    )
+    is_published = models.BooleanField(default=True, db_index=True)
+
+    class Meta:
+        db_table = "product_countries"
+        ordering = ["country__name"]
         constraints = [
             models.UniqueConstraint(
-                fields=["product_code"],
-                condition=~models.Q(product_code=""),
-                name="uniq_non_empty_product_code",
+                fields=["product", "country"],
+                name="uniq_product_country",
             )
         ]
 
     def __str__(self):
-        return f"{self.name} ({self.product_code})" if self.product_code else self.name
-
-    def get_slug_source(self):
-        return self.name or self.product_code
+        state = "Published" if self.is_published else "Unpublished"
+        return f"{self.product.name} — {self.country.code} ({state})"
 
 
 class Document(AuditModel, SluggedModel):

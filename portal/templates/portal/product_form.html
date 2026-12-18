@@ -14,7 +14,7 @@
       {% if is_edit %}Edit Product: {{ product.name }}{% else %}Add Product{% endif %}
     </h1>
     <p class="text-sm text-slate-500 mt-1">
-      Configure product formulation details, governing legal entities, packaging variants, and catalog visibility.
+      Configure product details, assigned operating countries, packaging variants, and catalog publish status.
     </p>
   </div>
 
@@ -39,16 +39,6 @@
       </div>
 
       <div>
-        <label for="{{ form.product_code.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
-          {{ form.product_code.label }}
-        </label>
-        {{ form.product_code }}
-        {% if form.product_code.errors %}
-        <p id="id_product_code_error" class="mt-1 text-xs text-red-600">{{ form.product_code.errors|join:", " }}</p>
-        {% endif %}
-      </div>
-
-      <div>
         <label for="{{ form.category.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
           {{ form.category.label }} <span class="text-red-600">*</span>
         </label>
@@ -57,31 +47,65 @@
         <p id="id_category_error" class="mt-1 text-xs text-red-600">{{ form.category.errors|join:", " }}</p>
         {% endif %}
       </div>
-
-      <div class="flex items-end pb-2">
-        <label for="{{ form.is_active.id_for_label }}" class="inline-flex items-center gap-2 text-sm font-medium text-slate-800 cursor-pointer">
-          {{ form.is_active }}
-          <span>{{ form.is_active.label }}</span>
-        </label>
-      </div>
     </div>
 
     <fieldset>
-      <legend class="block text-xs font-semibold text-slate-700 mb-1.5">
-        {{ form.legal_entities.label }} <span class="text-red-600">*</span>
-      </legend>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-40 overflow-y-auto">
-        {% for cb in form.legal_entities %}
-        <label for="{{ cb.id_for_label }}" class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-          {{ cb.tag }}
-          <span>{{ cb.choice_label }}</span>
-        </label>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-1">
+        <legend class="block text-xs font-semibold text-slate-700">
+          {{ form.countries.label }} &amp; Publish Status <span class="text-red-600">*</span>
+        </legend>
+        {% if country_rows %}
+        <div class="flex items-center gap-2.5 text-[11px] font-semibold text-slate-500">
+          <button type="button" id="countries-select-all" class="hover:text-[#0f766e] cursor-pointer">
+            Select all
+          </button>
+          <span aria-hidden="true" class="text-slate-300">|</span>
+          <button type="button" id="countries-publish-all" class="hover:text-[#0f766e] cursor-pointer">
+            Publish selected
+          </button>
+          <span aria-hidden="true" class="text-slate-300">|</span>
+          <button type="button" id="countries-unpublish-all" class="hover:text-amber-700 cursor-pointer">
+            Unpublish selected
+          </button>
+        </div>
+        {% endif %}
+      </div>
+      <p class="text-[11px] text-slate-500 mb-2">
+        Selected countries default to <strong>Unpublished</strong>. Toggle any country to <strong>Published</strong> when it is ready for customers.
+      </p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-60 overflow-y-auto">
+        {% for row in country_rows %}
+        <div class="country-row flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-white border border-slate-200 transition-colors">
+          <label for="{{ row.cb.id_for_label }}" class="flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer flex-1 min-w-0">
+            {{ row.cb.tag }}
+            <span class="truncate">{{ row.cb.choice_label }}</span>
+          </label>
+          <label for="{{ row.pub_id }}"
+            class="inline-flex items-center gap-2 shrink-0 select-none {% if row.is_selected %}cursor-pointer{% else %}cursor-not-allowed{% endif %}"
+            data-pub-label>
+            <input type="checkbox"
+              name="published_countries"
+              id="{{ row.pub_id }}"
+              value="{{ row.country_id }}"
+              aria-label="Publish in {{ row.cb.choice_label }}"
+              data-pub-toggle
+              {% if row.is_published %}checked{% endif %}
+              {% if not row.is_selected %}disabled{% endif %}
+              class="sr-only peer">
+            <span aria-hidden="true"
+              class="relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors duration-150 ease-in-out bg-slate-300 peer-checked:bg-[#0f766e] peer-disabled:bg-slate-200 peer-disabled:opacity-60 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[#0f766e] after:content-[''] after:inline-block after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-xs after:transition-transform after:duration-150 peer-checked:after:translate-x-4"></span>
+            <span data-pub-status
+              class="min-w-[4.75rem] text-right text-[11px] font-semibold {% if not row.is_selected %}text-slate-400{% elif row.is_published %}text-emerald-700{% else %}text-amber-700{% endif %}">
+              {% if not row.is_selected %}Not mapped{% elif row.is_published %}Published{% else %}Unpublished{% endif %}
+            </span>
+          </label>
+        </div>
         {% empty %}
-        <p class="text-xs text-slate-500">No legal entities available in your scope.</p>
+        <p class="text-xs text-slate-500">No countries available in your scope.</p>
         {% endfor %}
       </div>
-      {% if form.legal_entities.errors %}
-      <p id="id_legal_entities_error" class="mt-1 text-xs text-red-600">{{ form.legal_entities.errors|join:", " }}</p>
+      {% if form.countries.errors %}
+      <p id="id_countries_error" class="mt-1 text-xs text-red-600">{{ form.countries.errors|join:", " }}</p>
       {% endif %}
     </fieldset>
 
@@ -103,16 +127,6 @@
       <p id="id_packaging_error" class="mt-1 text-xs text-red-600">{{ form.packaging.errors|join:", " }}</p>
       {% endif %}
     </fieldset>
-
-    <div>
-      <label for="{{ form.short_description.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
-        {{ form.short_description.label }}
-      </label>
-      {{ form.short_description }}
-      {% if form.short_description.errors %}
-      <p id="id_short_description_error" class="mt-1 text-xs text-red-600">{{ form.short_description.errors|join:", " }}</p>
-      {% endif %}
-    </div>
 
     <div>
       <label for="{{ form.description.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
@@ -160,28 +174,66 @@
   </form>
 </div>
 
-{{ category_entity_map|json_script:"category-entity-map" }}
-{{ packaging_entity_map|json_script:"packaging-entity-map" }}
+{{ category_country_map|json_script:"category-country-map" }}
+{{ packaging_country_map|json_script:"packaging-country-map" }}
 
 <script>
   (() => {
-    const catMapEl = document.getElementById("category-entity-map");
-    const pkgMapEl = document.getElementById("packaging-entity-map");
+    const catMapEl = document.getElementById("category-country-map");
+    const pkgMapEl = document.getElementById("packaging-country-map");
     if (!catMapEl || !pkgMapEl) return;
 
-    const categoryEntityMap = JSON.parse(catMapEl.textContent || "{}");
-    const packagingEntityMap = JSON.parse(pkgMapEl.textContent || "{}");
-    const entityCheckboxes = Array.from(document.querySelectorAll('input[name="legal_entities"]'));
+    const categoryCountryMap = JSON.parse(catMapEl.textContent || "{}");
+    const packagingCountryMap = JSON.parse(pkgMapEl.textContent || "{}");
+    const countryRows = Array.from(document.querySelectorAll(".country-row"));
+    const countryCheckboxes = Array.from(document.querySelectorAll('input[name="countries"]'));
     const categorySelect = document.querySelector('select[name="category"]');
     const packagingCheckboxes = Array.from(document.querySelectorAll('input[name="packaging"]'));
+    const selectAllBtn = document.getElementById("countries-select-all");
+    const publishAllBtn = document.getElementById("countries-publish-all");
+    const unpublishAllBtn = document.getElementById("countries-unpublish-all");
 
-    function syncEntityConstraints() {
-      const selected = entityCheckboxes.filter((cb) => cb.checked).map((cb) => cb.value);
+    function updateRowPublishUI(row) {
+      const countryCb = row.querySelector('input[name="countries"]');
+      const pubToggle = row.querySelector("[data-pub-toggle]");
+      const pubLabel = row.querySelector("[data-pub-label]");
+      const pubStatus = row.querySelector("[data-pub-status]");
+      if (!countryCb || !pubToggle || !pubStatus) return;
+
+      const selected = countryCb.checked;
+      pubToggle.disabled = !selected;
+      if (!selected) {
+        pubToggle.checked = false;
+      }
+
+      if (pubLabel) {
+        pubLabel.classList.toggle("cursor-pointer", selected);
+        pubLabel.classList.toggle("cursor-not-allowed", !selected);
+      }
+
+      row.classList.toggle("border-teal-200", selected);
+      row.classList.toggle("border-slate-200", !selected);
+
+      pubStatus.classList.remove("text-slate-400", "text-emerald-700", "text-amber-700");
+      if (!selected) {
+        pubStatus.textContent = "Not mapped";
+        pubStatus.classList.add("text-slate-400");
+      } else if (pubToggle.checked) {
+        pubStatus.textContent = "Published";
+        pubStatus.classList.add("text-emerald-700");
+      } else {
+        pubStatus.textContent = "Unpublished";
+        pubStatus.classList.add("text-amber-700");
+      }
+    }
+
+    function syncCountryConstraints() {
+      const selected = countryCheckboxes.filter((cb) => cb.checked).map((cb) => cb.value);
 
       if (categorySelect) {
         Array.from(categorySelect.options).forEach((opt) => {
           if (!opt.value) return;
-          const allowed = categoryEntityMap[opt.value] || [];
+          const allowed = categoryCountryMap[opt.value] || [];
           const valid = selected.length === 0 || selected.every((id) => allowed.includes(id));
           opt.disabled = !valid;
           if (!valid && opt.selected) {
@@ -191,7 +243,7 @@
       }
 
       packagingCheckboxes.forEach((cb) => {
-        const allowed = packagingEntityMap[cb.value] || [];
+        const allowed = packagingCountryMap[cb.value] || [];
         const valid = selected.length === 0 || selected.some((id) => allowed.includes(id));
         cb.disabled = !valid;
         if (!valid) cb.checked = false;
@@ -204,8 +256,66 @@
       });
     }
 
-    entityCheckboxes.forEach((cb) => cb.addEventListener("change", syncEntityConstraints));
-    syncEntityConstraints();
+    countryRows.forEach((row) => {
+      const countryCb = row.querySelector('input[name="countries"]');
+      const pubToggle = row.querySelector("[data-pub-toggle]");
+      if (countryCb) {
+        countryCb.addEventListener("change", () => {
+          if (countryCb.checked && pubToggle) {
+            pubToggle.checked = false;
+          }
+          updateRowPublishUI(row);
+          syncCountryConstraints();
+        });
+      }
+      if (pubToggle) {
+        pubToggle.addEventListener("change", () => updateRowPublishUI(row));
+      }
+      updateRowPublishUI(row);
+    });
+
+    if (selectAllBtn) {
+      selectAllBtn.addEventListener("click", () => {
+        countryRows.forEach((row) => {
+          const countryCb = row.querySelector('input[name="countries"]');
+          const pubToggle = row.querySelector("[data-pub-toggle]");
+          if (countryCb && !countryCb.checked) {
+            countryCb.checked = true;
+            if (pubToggle) pubToggle.checked = false;
+          }
+          updateRowPublishUI(row);
+        });
+        syncCountryConstraints();
+      });
+    }
+
+    if (publishAllBtn) {
+      publishAllBtn.addEventListener("click", () => {
+        countryRows.forEach((row) => {
+          const countryCb = row.querySelector('input[name="countries"]');
+          const pubToggle = row.querySelector("[data-pub-toggle]");
+          if (countryCb && countryCb.checked && pubToggle) {
+            pubToggle.checked = true;
+            updateRowPublishUI(row);
+          }
+        });
+      });
+    }
+
+    if (unpublishAllBtn) {
+      unpublishAllBtn.addEventListener("click", () => {
+        countryRows.forEach((row) => {
+          const countryCb = row.querySelector('input[name="countries"]');
+          const pubToggle = row.querySelector("[data-pub-toggle]");
+          if (countryCb && countryCb.checked && pubToggle) {
+            pubToggle.checked = false;
+            updateRowPublishUI(row);
+          }
+        });
+      });
+    }
+
+    syncCountryConstraints();
   })();
 </script>
 {% endblock %}

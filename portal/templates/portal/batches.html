@@ -69,7 +69,7 @@
             </span>
           </div>
           <div class="text-sm font-medium text-slate-800">
-            {{ matched_batch.product.name }}{% if matched_batch.product.product_code %} <span class="font-mono text-xs text-slate-500">({{ matched_batch.product.product_code }})</span>{% endif %}
+            {{ matched_batch.product.name }}
           </div>
           <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
             <span>Type: <strong>{{ matched_batch.doc_type.code }}</strong></span>
@@ -112,14 +112,14 @@
     <div class="px-6 pt-4 border-b border-slate-200 flex items-center justify-between gap-4 flex-wrap">
       <nav class="flex items-center gap-6 -mb-px" aria-label="Batch sections">
         {% if can_view_batch_documents %}
-        <a href="?tab=documents{% if batch_query %}&batch={{ batch_query|urlencode }}{% endif %}{% if selected_entity_id and selected_entity_id != 'all' %}&entity={{ selected_entity_id|urlencode }}{% endif %}"
+        <a href="?tab=documents{% if batch_query %}&batch={{ batch_query|urlencode }}{% endif %}{% if selected_country_code and selected_country_code != 'all' %}&country={{ selected_country_code|urlencode }}{% endif %}"
           aria-current="{% if active_tab == 'documents' %}page{% else %}false{% endif %}"
           class="pb-3 text-sm font-semibold border-b-2 transition-colors {% if active_tab == 'documents' %}border-[#0f766e] text-[#0f766e]{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
           Batch Documents
         </a>
         {% endif %}
         {% if can_view_batch_logs %}
-        <a href="?tab=logs{% if batch_query %}&batch={{ batch_query|urlencode }}{% endif %}{% if selected_entity_id and selected_entity_id != 'all' %}&entity={{ selected_entity_id|urlencode }}{% endif %}"
+        <a href="?tab=logs{% if batch_query %}&batch={{ batch_query|urlencode }}{% endif %}{% if selected_country_code and selected_country_code != 'all' %}&country={{ selected_country_code|urlencode }}{% endif %}"
           aria-current="{% if active_tab == 'logs' %}page{% else %}false{% endif %}"
           class="pb-3 text-sm font-semibold border-b-2 transition-colors {% if active_tab == 'logs' %}border-[#0f766e] text-[#0f766e]{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
           Batch Document Logs
@@ -168,7 +168,7 @@
           <tr class="hover:bg-slate-50/80">
             <td class="py-3 px-6 font-mono font-semibold text-slate-900">{{ batch.batch_number }}</td>
             <td class="py-3 px-4 text-xs text-slate-700">
-              {{ batch.product.name }}{% if batch.product.product_code %} <span class="font-mono text-slate-400">({{ batch.product.product_code }})</span>{% endif %}
+              {{ batch.product.name }}
             </td>
             <td class="py-3 px-4 text-xs text-slate-600">{% if batch.doc_type %}{{ batch.doc_type.code }}{% else %}—{% endif %}</td>
             <td class="py-3 px-4 font-mono text-xs text-slate-600">{% if batch.production_date %}{{ batch.production_date|date:"M d, Y" }}{% else %}—{% endif %}</td>
@@ -197,8 +197,8 @@
         {% if batch_query %}
         <input type="hidden" name="batch" value="{{ batch_query }}">
         {% endif %}
-        {% if selected_entity_id and selected_entity_id != 'all' %}
-        <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+        {% if selected_country_code and selected_country_code != 'all' %}
+        <input type="hidden" name="country" value="{{ selected_country_code }}">
         {% endif %}
         <select id="id_log_status_filter" name="status" onchange="this.form.submit()"
           class="min-h-9 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-[#0f766e]">

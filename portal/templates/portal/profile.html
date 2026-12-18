@@ -7,10 +7,15 @@
   <div>
     <h1 class="text-2xl font-bold text-slate-900 tracking-tight">My Profile</h1>
     <p class="text-sm text-slate-500 mt-1">
+      {% if is_customer_profile %}
+      Review your account details, update your contact information, or change your password.
+      {% else %}
       Review your assigned operating scope, update your contact information, or change your password.
+      {% endif %}
     </p>
   </div>
 
+  {% if not is_customer_profile %}
   <!-- Account Scope Summary -->
   <section class="bg-white rounded-xl border border-slate-200 p-6">
     <h2 class="text-base font-semibold text-slate-900 mb-4">Account &amp; Scope</h2>
@@ -37,11 +42,26 @@
       </div>
     </dl>
   </section>
+  {% endif %}
 
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     <!-- Contact Details Form -->
     <section class="bg-white rounded-xl border border-slate-200 p-6">
       <h2 class="text-base font-semibold text-slate-900 mb-4">Contact Information</h2>
+      {% if is_customer_profile %}
+      <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 pb-4 mb-4 border-b border-slate-200 text-sm">
+        <div>
+          <dt class="text-xs font-semibold uppercase tracking-wider text-slate-400">Work Email</dt>
+          <dd class="mt-1 font-medium text-slate-900">{{ request.user.email }}</dd>
+        </div>
+        <div>
+          <dt class="text-xs font-semibold uppercase tracking-wider text-slate-400">Country</dt>
+          <dd class="mt-1 text-slate-700">
+            {% for c in user_countries %}{{ c.name }} ({{ c.code }}){% if not forloop.last %}, {% endif %}{% empty %}None assigned{% endfor %}
+          </dd>
+        </div>
+      </dl>
+      {% endif %}
       <form method="post" action="{% url 'profile' %}" class="space-y-4">
         {% csrf_token %}
         <input type="hidden" name="action" value="update_profile">
