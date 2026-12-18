@@ -385,7 +385,7 @@ def _user_display_role(user):
         return groups[0].name
     if user.is_superuser:
         return "Superuser"
-    if user.status == User.Status.PENDING_APPROVAL:
+    if user.status in (User.Status.PENDING_APPROVAL, User.Status.REJECTED):
         return "Role required"
     return "Custom Permissions"
 
@@ -418,15 +418,28 @@ def _assignable_permissions_queryset(user):
 def _assignable_groups_queryset(user, assignable_perms):
     """
     Return Group templates this user is allowed to select.
-    Non-superusers can only pick templates whose managed permissions are a subset of theirs.
+    - Superusers see all role templates.
+    - Global Admins do not see the Global Admin template.
+    - Non-global users (e.g., BU User / BUM) do not see Admin or BU User / own role templates.
     """
     all_groups = Group.objects.prefetch_related("permissions__content_type").order_by("name")
     if user.is_superuser:
         return all_groups
 
+    is_global_actor = _is_global_scope(user)
+    actor_group_ids = set(user.groups.values_list("pk", flat=True))
     allowed_ids = set(assignable_perms.values_list("pk", flat=True))
     permitted_group_ids = []
     for g in all_groups:
+        name_lower = g.name.strip().lower()
+        if name_lower == "global admin":
+            continue
+        if not is_global_actor and (
+            name_lower == "bu user"
+            or g.pk in actor_group_ids
+            or "admin" in name_lower
+        ):
+            continue
         group_managed_perm_ids = {
             p.pk
             for p in g.permissions.all()
@@ -693,13 +706,26 @@ def _send_approval_email(request, approved_user):
 
 
 def _scoped_users_queryset(request, is_global, selected_entity_id):
-    """Return User queryset scoped to the current user's entity/country visibility."""
+    """Return User queryset scoped to entity/country and role hierarchy visibility."""
     qs = User.objects.prefetch_related(
         "countries", "legal_entities", "groups", "user_permissions"
     ).order_by("-created_at")
+    if not request.user.is_superuser:
+        qs = qs.filter(is_superuser=False)
     if is_global and selected_entity_id != "all":
         qs = qs.filter(legal_entities__pk=selected_entity_id).distinct()
     elif not is_global:
+        qs = qs.exclude(
+            Q(groups__name__iexact="Global Admin")
+            | Q(
+                user_permissions__codename="view_all_entities",
+                user_permissions__content_type__app_label="portal",
+            )
+            | Q(
+                groups__permissions__codename="view_all_entities",
+                groups__permissions__content_type__app_label="portal",
+            )
+        )
         user_entity_ids = list(request.user.legal_entities.values_list("pk", flat=True))
         user_country_codes = list(request.user.countries.values_list("code", flat=True))
         qs = qs.filter(
@@ -820,7 +846,7 @@ def _build_users_context(
     pending_missing_role = any(
         not u.has_role_group
         for u in filtered_users
-        if u.status == User.Status.PENDING_APPROVAL and not u.is_invited
+        if u.status in (User.Status.PENDING_APPROVAL, User.Status.REJECTED) and not u.is_invited
     )
 
     last_invite = request.session.pop("last_invite_link", None)
@@ -1837,28 +1863,14 @@ def user_edit_view(request, user_id):
     )
 
 
-@login_required
-@require_POST
-@permission_required("portal.approve_user", raise_exception=True)
-def user_approve_view(request, user_id):
-    """Approve and activate a pending user."""
-    is_global = _is_global_scope(request.user)
-    target = get_object_or_404(_scoped_users_queryset(request, is_global, "all"), pk=user_id)
-    if not target.groups.exists():
-        messages.error(
-            request,
-            f"Please open Edit first and select a mandatory Role Template before approving {target.email}.",
-        )
-        return _users_redirect(
-            request.POST.get("status_tab", "pending_approval"),
-            request.POST.get("entity", "all"),
-        )
+def _activate_approved_user(request, target, actor):
+    """Activate an approved user, apply fallback permissions if needed, and email login info."""
     was_already_active = target.status == User.Status.ACTIVE and target.is_active
     target.status = User.Status.ACTIVE
     target.is_active = True
-    target.approved_by = request.user
+    target.approved_by = actor
     target.approved_at = timezone.now()
-    target.updated_by = request.user
+    target.updated_by = actor
     target.save()
 
     if not target.user_permissions.exists():
@@ -1870,6 +1882,25 @@ def user_approve_view(request, user_id):
 
     if not was_already_active:
         _send_approval_email(request, target)
+
+
+@login_required
+@require_POST
+@permission_required("portal.approve_user", raise_exception=True)
+def user_approve_view(request, user_id):
+    """Approve and activate a pending or rejected user."""
+    is_global = _is_global_scope(request.user)
+    target = get_object_or_404(_scoped_users_queryset(request, is_global, "all"), pk=user_id)
+    if not target.groups.exists():
+        messages.error(
+            request,
+            f"Please open Edit first and select a mandatory Role Template before approving {target.email}.",
+        )
+        return _users_redirect(
+            request.POST.get("status_tab", "pending_approval"),
+            request.POST.get("entity", "all"),
+        )
+    _activate_approved_user(request, target, request.user)
 
     messages.success(request, f"Approved and activated {target.email}.")
     return _users_redirect(
@@ -1902,7 +1933,7 @@ def user_reject_view(request, user_id):
 @require_POST
 @permission_required("portal.change_user", raise_exception=True)
 def user_toggle_status_view(request, user_id):
-    """Activate or deactivate a user account."""
+    """Activate or deactivate a user account (sending approval email when activating rejected users)."""
     is_global = _is_global_scope(request.user)
     target = get_object_or_404(_scoped_users_queryset(request, is_global, "all"), pk=user_id)
     if target.pk == request.user.pk:
@@ -1913,6 +1944,18 @@ def user_toggle_status_view(request, user_id):
         target.updated_by = request.user
         target.save()
         messages.success(request, f"Deactivated {target.email}.")
+    elif target.status == User.Status.REJECTED:
+        if not target.groups.exists():
+            messages.error(
+                request,
+                f"Please open Edit first and select a mandatory Role Template before activating {target.email}.",
+            )
+            return _users_redirect(
+                request.POST.get("status_tab", "rejected"),
+                request.POST.get("entity", "all"),
+            )
+        _activate_approved_user(request, target, request.user)
+        messages.success(request, f"Approved and activated {target.email}.")
     else:
         target.status = User.Status.ACTIVE
         target.is_active = True
@@ -2853,10 +2896,17 @@ def profile_view(request):
         profile_form = ProfileUpdateForm(initial=profile_initial)
         password_form = CustomerPasswordChangeForm(user)
 
+    is_customer_profile = (
+        not user.is_superuser
+        and not user.is_staff
+        and (is_customer_role_group(user.groups.first()) or not _can_view_dashboard(user))
+    )
+
     ctx.update(
         {
             "profile_form": profile_form,
             "password_form": password_form,
+            "is_customer_profile": is_customer_profile,
         }
     )
     return render(request, "portal/profile.html", ctx)

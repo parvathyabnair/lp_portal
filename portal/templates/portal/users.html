@@ -139,10 +139,14 @@
               <div class="text-xs font-mono text-slate-500">{{ u.email }}</div>
             </td>
             <td class="py-3.5 px-4 text-xs font-medium text-slate-700 whitespace-nowrap">
-              {% if u.status == "pending_approval" and not u.is_invited and not u.has_role_group %}
-              <span class="inline-flex items-center px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+              {% if not u.is_invited and not u.has_role_group %}
+                {% if u.status == "pending_approval" or u.status == "rejected" %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                  {{ u.display_role }}
+                </span>
+                {% else %}
                 {{ u.display_role }}
-              </span>
+                {% endif %}
               {% else %}
               {{ u.display_role }}
               {% endif %}
@@ -174,7 +178,7 @@
                     data-first-name="{{ u.first_name }}" data-last-name="{{ u.last_name }}" data-phone="{{ u.phone }}"
                     data-role-id="{% with g=u.groups.first %}{{ g.id|default:'' }}{% endwith %}"
                     data-can-edit-role="{% if request.user.is_superuser and u.id == request.user.id and not u.has_role_group %}0{% elif request.user.is_superuser or u.id != request.user.id %}1{% else %}0{% endif %}"
-                    data-pending-missing-role="{% if u.status == 'pending_approval' and not u.is_invited and not u.has_role_group %}1{% else %}0{% endif %}"
+                    data-pending-missing-role="{% if not u.is_invited and not u.has_role_group %}{% if u.status == 'pending_approval' or u.status == 'rejected' %}1{% else %}0{% endif %}{% else %}0{% endif %}"
                     data-countries="{% for c in u.countries.all %}{{ c.code }}{% if not forloop.last %},{% endif %}{% endfor %}"
                     class="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-md transition-colors whitespace-nowrap cursor-pointer">
                     Edit
@@ -213,6 +217,26 @@
                     class="px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-md transition-colors whitespace-nowrap cursor-pointer">
                     Reject
                   </button>
+                  {% elif u.status == "rejected" and not u.is_invited %}
+                    {% if perms.portal.approve_user or perms.portal.change_user %}
+                      {% if u.has_role_group %}
+                      <form method="post" action="{% if perms.portal.approve_user %}{% url 'user_approve' u.id %}{% else %}{% url 'user_toggle_status' u.id %}{% endif %}" class="inline">
+                        {% csrf_token %}
+                        <input type="hidden" name="status_tab" value="{{ status_tab }}">
+                        <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+                        <button type="submit"
+                          class="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d9488] rounded-md transition-colors whitespace-nowrap cursor-pointer">
+                          Activate
+                        </button>
+                      </form>
+                      {% else %}
+                      <button type="button" disabled aria-disabled="true"
+                        title="Open Edit first and select a mandatory role template to enable Activate"
+                        class="px-2.5 py-1.5 text-xs font-semibold text-slate-400 bg-slate-200 rounded-md cursor-not-allowed whitespace-nowrap">
+                        Activate
+                      </button>
+                      {% endif %}
+                    {% endif %}
                   {% elif u.id != request.user.id and perms.portal.change_user %}
                   {% if u.status == "active" or u.status == "inactive" %}
                   <form method="post" action="{% url 'user_toggle_status' u.id %}" class="inline">
@@ -228,9 +252,9 @@
                   {% endif %}
                 </div>
                 {% if u.status == "pending_approval" and not u.is_invited and perms.portal.approve_user and not u.has_role_group %}
-                <p class="text-[11px] font-medium text-amber-700 whitespace-nowrap">
+                <!-- <p class="text-[11px] font-medium text-amber-700 whitespace-nowrap">
                   Edit first: select mandatory role to enable Approve
-                </p>
+                </p> -->
                 {% endif %}
               </div>
             </td>
@@ -681,9 +705,11 @@
       if (roleSelect) {
         const canEditRole = btn.getAttribute("data-can-edit-role") !== "0";
         const roleId = btn.getAttribute("data-role-id") || "";
-        roleSelect.disabled = !canEditRole;
-        roleSelect.required = canEditRole;
-        if (roleId) {
+        const hasOption = Boolean(roleId) && Array.from(roleSelect.options).some((opt) => opt.value === roleId);
+        const allowRoleSelect = canEditRole && (!roleId || hasOption);
+        roleSelect.disabled = !allowRoleSelect;
+        roleSelect.required = allowRoleSelect;
+        if (hasOption) {
           roleSelect.value = roleId;
         } else {
           roleSelect.selectedIndex = 0;

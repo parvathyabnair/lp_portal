@@ -294,7 +294,8 @@ class PasswordResetTests(TestCase):
         response = self.client.get(reverse("login"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, reverse("password_reset"))
-        self.assertContains(response, "Reset Password")
+        self.assertContains(response, "Forgot password?")
+        self.assertNotContains(response, "Reset Password")
 
     def test_password_reset_full_flow_updates_password_and_invalidates_token(self):
         reset_get = self.client.get(reverse("password_reset"))
@@ -617,6 +618,16 @@ class CustomerPortalViewsTests(TestCase):
         self.assertIn("attachment", cert["Content-Disposition"])
 
     def test_profile_update_and_password_change(self):
+        profile_get = self.client.get(reverse("profile"))
+        self.assertEqual(profile_get.status_code, 200)
+        # Customer profile removes top Account & Scope block and merges Work Email + Country
+        self.assertContains(profile_get, "Work Email")
+        self.assertContains(profile_get, "Country")
+        self.assertNotContains(profile_get, "Account &amp; Scope")
+        self.assertNotContains(profile_get, "Account Status &amp; Role")
+        self.assertNotContains(profile_get, "Assigned Countries")
+        self.assertNotContains(profile_get, "Governing Legal Entities")
+
         resp = self.client.post(
             reverse("profile"),
             {
@@ -644,6 +655,18 @@ class CustomerPortalViewsTests(TestCase):
         self.assertRedirects(pw_resp, reverse("profile"))
         self.customer.refresh_from_db()
         self.assertTrue(self.customer.check_password("NewStrongPassword99!"))
+
+        # Non-customer roles retain Account & Scope summary
+        admin = User.objects.create_superuser(
+            email="profile-admin@canna.com",
+            password="AdminPassword123!",
+        )
+        self.client.force_login(admin)
+        admin_profile = self.client.get(reverse("profile"))
+        self.assertContains(admin_profile, "Account &amp; Scope")
+        self.assertContains(admin_profile, "Account Status &amp; Role")
+        self.assertContains(admin_profile, "Assigned Countries")
+        self.assertContains(admin_profile, "Governing Legal Entities")
 
 
 class EntitiesAndCountriesTests(TestCase):
@@ -1092,6 +1115,194 @@ class SeedPortalAndPermissionsTests(TestCase):
             set(bu_user.user_permissions.values_list("pk", flat=True)),
             set(bu_grp.permissions.values_list("pk", flat=True)),
         )
+
+    def test_users_and_role_dropdown_visibility_for_global_admin_and_bu_user(self):
+        call_command("seed_portal")
+        ca = Country.objects.get(code="CA")
+        global_admin_grp = Group.objects.get(name="Global Admin")
+        bu_grp = Group.objects.get(name="BU User")
+        customer_grp = Group.objects.get(name="Customer (LP User)")
+
+        global_admin = User.objects.create_user(
+            email="ga_actor@canna.com",
+            password="Password123!",
+            company_name="CANNA Global",
+            status=User.Status.ACTIVE,
+            is_active=True,
+            is_superuser=False,
+        )
+        global_admin.groups.add(global_admin_grp)
+        global_admin.user_permissions.set(global_admin_grp.permissions.all())
+        global_admin.countries.set([ca])
+
+        bu_actor = User.objects.create_user(
+            email="bu_actor@canna.com",
+            password="Password123!",
+            company_name="CANNA CA",
+            status=User.Status.ACTIVE,
+            is_active=True,
+            is_superuser=False,
+        )
+        bu_actor.groups.add(bu_grp)
+        bu_actor.user_permissions.set(bu_grp.permissions.all())
+        bu_actor.countries.set([ca])
+
+        cust_user = User.objects.create_user(
+            email="ca_lp@northstar.ca",
+            password="Password123!",
+            company_name="NorthStar LP",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        cust_user.groups.add(customer_grp)
+        cust_user.countries.set([ca])
+
+        # Superuser sees superuser account and Global Admin dropdown option
+        self.client.force_login(self.superuser)
+        super_resp = self.client.get(f"{reverse('users')}?status=active")
+        self.assertContains(super_resp, self.superuser.email)
+        self.assertContains(super_resp, f'<option value="{global_admin_grp.pk}"')
+
+        # Global Admin login: Global Admin hidden in dropdown, Superuser hidden in Active/All tabs
+        self.client.force_login(global_admin)
+        ga_resp = self.client.get(f"{reverse('users')}?status=active")
+        self.assertEqual(ga_resp.status_code, 200)
+        self.assertNotContains(ga_resp, self.superuser.email)
+        self.assertContains(ga_resp, bu_actor.email)
+        self.assertNotContains(ga_resp, f'value="{global_admin_grp.pk}"')
+        self.assertContains(ga_resp, f'value="{bu_grp.pk}"')
+        self.assertContains(ga_resp, f'value="{customer_grp.pk}"')
+
+        ga_all_resp = self.client.get(f"{reverse('users')}?status=all")
+        self.assertNotContains(ga_all_resp, self.superuser.email)
+
+        # Global Admin cannot create a user with Global Admin role via POST
+        ga_create_admin = self.client.post(
+            reverse("create_user"),
+            {
+                "company_name": "Escalated Co",
+                "email": "escalated-ga@canna.com",
+                "role": str(global_admin_grp.pk),
+                "password": "Password123!",
+            },
+        )
+        self.assertEqual(ga_create_admin.status_code, 200)
+        self.assertFalse(User.objects.filter(email="escalated-ga@canna.com").exists())
+
+        # BU User (BUM) with add_user permission: BU User & Admin roles hidden in Create/Edit dropdown;
+        # Superuser & Global Admin hidden in Active/All tabs
+        add_user_perm = Permission.objects.get(
+            content_type__app_label="portal", codename="add_user"
+        )
+        bu_actor.user_permissions.add(add_user_perm)
+        self.client.force_login(bu_actor)
+        bu_resp = self.client.get(f"{reverse('users')}?status=active")
+        self.assertEqual(bu_resp.status_code, 200)
+        self.assertContains(bu_resp, "+ Create User")
+        self.assertNotContains(bu_resp, self.superuser.email)
+        self.assertNotContains(bu_resp, global_admin.email)
+        self.assertContains(bu_resp, cust_user.email)
+        self.assertNotContains(bu_resp, f'value="{global_admin_grp.pk}"')
+        self.assertNotContains(bu_resp, f'value="{bu_grp.pk}"')
+        self.assertContains(bu_resp, f'value="{customer_grp.pk}"')
+
+        bu_all_resp = self.client.get(f"{reverse('users')}?status=all")
+        self.assertNotContains(bu_all_resp, self.superuser.email)
+        self.assertNotContains(bu_all_resp, global_admin.email)
+
+        # BU User cannot create a user with BU User or Global Admin role via POST
+        for forbidden_grp in (global_admin_grp, bu_grp):
+            bu_create_forbidden = self.client.post(
+                reverse("create_user"),
+                {
+                    "company_name": "Blocked Role Co",
+                    "email": f"blocked-{forbidden_grp.pk}@canna.com",
+                    "role": str(forbidden_grp.pk),
+                    "password": "Password123!",
+                },
+            )
+            self.assertEqual(bu_create_forbidden.status_code, 200)
+            self.assertFalse(
+                User.objects.filter(email=f"blocked-{forbidden_grp.pk}@canna.com").exists()
+            )
+
+    def test_rejected_user_can_be_activated_with_role_and_triggers_approval_email(self):
+        call_command("seed_portal")
+        ca = Country.objects.get(code="CA")
+        customer_grp = Group.objects.get(name="Customer (LP User)")
+        rejected_user = User.objects.create_user(
+            email="rejected-lp@northstar.ca",
+            password="Password123!",
+            first_name="Rejected",
+            company_name="NorthStar Rejected LP",
+            status=User.Status.REJECTED,
+            is_active=True,
+        )
+        rejected_user.countries.set([ca])
+
+        self.client.force_login(self.superuser)
+
+        # Rejected user without a role shows disabled Activate and blocks direct activation
+        rej_tab = self.client.get(f"{reverse('users')}?status=rejected")
+        self.assertEqual(rej_tab.status_code, 200)
+        self.assertContains(rej_tab, "Role required")
+        self.assertContains(rej_tab, "Activate")
+        self.assertContains(rej_tab, 'type="button" disabled aria-disabled="true"')
+
+        self.client.post(reverse("user_approve", args=[rejected_user.pk]), {"status_tab": "rejected"})
+        rejected_user.refresh_from_db()
+        self.assertEqual(rejected_user.status, User.Status.REJECTED)
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Assigning role via Edit enables Activate on Rejected tab
+        self.client.post(
+            reverse("user_edit", args=[rejected_user.pk]),
+            {
+                "first_name": "Rejected",
+                "last_name": "Customer",
+                "phone": "",
+                "role": str(customer_grp.pk),
+                "countries": [ca.code],
+                "status_tab": "rejected",
+            },
+        )
+        rej_after_role = self.client.get(f"{reverse('users')}?status=rejected")
+        self.assertContains(
+            rej_after_role,
+            f'action="{reverse("user_approve", args=[rejected_user.pk])}"',
+        )
+
+        # Activating via user_approve sets Active and sends approval email
+        activate_resp = self.client.post(
+            reverse("user_approve", args=[rejected_user.pk]),
+            {"status_tab": "rejected"},
+        )
+        self.assertRedirects(activate_resp, f"{reverse('users')}?status=rejected")
+        rejected_user.refresh_from_db()
+        self.assertEqual(rejected_user.status, User.Status.ACTIVE)
+        self.assertTrue(rejected_user.is_active)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [rejected_user.email])
+        self.assertIn("Your CANNA LP Portal account has been approved", mail.outbox[0].subject)
+        self.assertIn(f"http://testserver{reverse('login')}", mail.outbox[0].body)
+
+        # Reject again and verify user_toggle_status also activates + emails approval
+        self.client.post(
+            reverse("user_reject", args=[rejected_user.pk]),
+            {"rejection_reason": "Needs re-review"},
+        )
+        rejected_user.refresh_from_db()
+        self.assertEqual(rejected_user.status, User.Status.REJECTED)
+
+        toggle_resp = self.client.post(
+            reverse("user_toggle_status", args=[rejected_user.pk]),
+            {"status_tab": "rejected"},
+        )
+        self.assertRedirects(toggle_resp, f"{reverse('users')}?status=rejected")
+        rejected_user.refresh_from_db()
+        self.assertEqual(rejected_user.status, User.Status.ACTIVE)
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(mail.outbox[1].to, [rejected_user.email])
 
     def test_only_superuser_can_create_groups_and_map_permissions(self):
         call_command("seed_portal")
