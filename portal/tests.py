@@ -472,7 +472,7 @@ class CustomerPortalViewsTests(TestCase):
             doc_type=self.dt_doc,
             title="Unpublished Draft CA",
             file=SimpleUploadedFile("draft_ca.pdf", b"%PDF-1.4 DRAFT", content_type="application/pdf"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
         )
         self.doc_de_pub = Document.objects.create(
             product=self.prod_de,
@@ -598,6 +598,10 @@ class CustomerPortalViewsTests(TestCase):
         self.assertContains(resp, "1L Bottle DoC Canada")
         self.assertNotContains(resp, "Unpublished Draft CA")
         self.assertNotContains(resp, "Germany SDS")
+        self.assertContains(resp, 'id="pdf-viewer-dialog"')
+        self.assertContains(resp, "vendor/pdfjs/pdf.min.mjs")
+        self.assertContains(resp, "data-pdf-viewer")
+        self.assertNotContains(resp, 'target="_blank"')
 
         # Preview inline & download allowed for published CA doc
         preview = self.client.get(reverse("document_preview", args=[self.doc_ca_pub.slug]))
@@ -658,13 +662,18 @@ class CustomerPortalViewsTests(TestCase):
     def test_profile_update_and_password_change(self):
         profile_get = self.client.get(reverse("profile"))
         self.assertEqual(profile_get.status_code, 200)
-        # Customer profile removes top Account & Scope block and merges Work Email + Country
+        # Customer profile removes top Account & Scope block and splits Contact Information and Change Password inside one section card
+        profile_html = profile_get.content.decode()
         self.assertContains(profile_get, "Work Email")
         self.assertContains(profile_get, "Country")
         self.assertNotContains(profile_get, "Account &amp; Scope")
         self.assertNotContains(profile_get, "Account Status &amp; Role")
         self.assertNotContains(profile_get, "Assigned Countries")
         self.assertNotContains(profile_get, "Governing Legal Entities")
+        self.assertEqual(profile_html.count("<section"), 1)
+        self.assertContains(profile_get, "Contact Information")
+        self.assertContains(profile_get, "Change Password")
+        self.assertContains(profile_get, "lg:grid-cols-2")
 
         resp = self.client.post(
             reverse("profile"),
@@ -2072,7 +2081,7 @@ class DocumentUploadAndMappingTests(TestCase):
         )
         self.assertRedirects(ok_resp, reverse("documents"))
         doc = Document.objects.get(title="Valid Uppercase PDF")
-        self.assertEqual(doc.status, Document.Status.PENDING_REVIEW)
+        self.assertEqual(doc.status, Document.Status.UNPUBLISHED)
         self.assertIsNone(doc.published_at)
         self.assertIsNone(doc.reviewed_by)
         self.assertEqual(doc.created_by, self.supplier1)
@@ -2092,6 +2101,9 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertIn("opacity: 0", upload_html)
         self.assertNotIn("Document Mapping Tags", upload_html)
         self.assertNotIn("dynamic-tags-hint", upload_html)
+        self.assertNotIn("Maximum 15 MB.", upload_html)
+        self.assertNotIn("%PDF-</span> header", upload_html)
+        self.assertIn("Uploads default to <strong class=\"text-slate-900\">unpublished</strong> until reviewed and published by CANNA Regulatory or Business Unit teams.", upload_html)
         self.assertIn('id="dynamic-tag-fields"', upload_html)
         self.assertLess(upload_html.index('id="pdf-dropzone"'), upload_html.index('id="id_doc_type"'))
         self.assertLess(upload_html.index('id="pdf-dropzone"'), upload_html.index('id="id_title"'))
@@ -2144,7 +2156,7 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertIsNone(doc_obj.product)
         self.assertEqual(doc_obj.package, self.pkg_1l)
         self.assertEqual(doc_obj.country, self.country_ca)
-        self.assertEqual(doc_obj.status, Document.Status.PENDING_REVIEW)
+        self.assertEqual(doc_obj.status, Document.Status.UNPUBLISHED)
 
         # QCC requires batch_number & product, not country
         missing_qcc = self.client.post(
@@ -2174,7 +2186,7 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertEqual(qcc_obj.batch_number, "CA-24118")
         self.assertEqual(qcc_obj.product, self.prod_ca)
         self.assertIsNone(qcc_obj.country)
-        self.assertEqual(qcc_obj.status, Document.Status.PENDING_REVIEW)
+        self.assertEqual(qcc_obj.status, Document.Status.UNPUBLISHED)
 
         # Custom DocumentType with all booleans False needs no mapping tags
         valid_policy = self.client.post(
@@ -2199,7 +2211,7 @@ class DocumentUploadAndMappingTests(TestCase):
             doc_type=self.dt_sds,
             title="Supplier 1 Pending SDS",
             file=self._pdf("s1_sds.pdf"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             created_by=self.supplier1,
         )
         doc_s2 = Document.objects.create(
@@ -2209,7 +2221,7 @@ class DocumentUploadAndMappingTests(TestCase):
             package=self.pkg_1l,
             title="Supplier 2 Pending DoC",
             file=self._pdf("s2_doc.pdf"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             created_by=self.supplier2,
         )
         doc_pub_ca = Document.objects.create(
@@ -2227,7 +2239,7 @@ class DocumentUploadAndMappingTests(TestCase):
             doc_type=self.dt_sds,
             title="Germany Pending SDS",
             file=self._pdf("de_sds.pdf"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             created_by=self.admin,
         )
 
@@ -2299,7 +2311,7 @@ class DocumentUploadAndMappingTests(TestCase):
             doc_type=self.dt_sds,
             title="Initial Supplier Upload",
             file=self._pdf("initial.pdf", b"%PDF-1.4 INITIAL"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             created_by=self.supplier1,
         )
         doc_de = Document.objects.create(
@@ -2308,7 +2320,7 @@ class DocumentUploadAndMappingTests(TestCase):
             doc_type=self.dt_sds,
             title="Germany SDS",
             file=self._pdf("de.pdf"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             created_by=self.admin,
         )
 
@@ -2343,7 +2355,7 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertEqual(bad_replace.status_code, 200)
         self.assertContains(bad_replace, "valid PDF header (%PDF-)")
 
-        # Valid metadata update without uploading new file preserves existing PDF and PENDING_REVIEW status
+        # Valid metadata update without uploading new file preserves existing PDF and UNPUBLISHED status
         edit_post = self.client.post(
             reverse("document_edit", args=[doc_s1.slug]),
             {
@@ -2359,7 +2371,7 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertEqual(doc_s1.doc_type, self.dt_qcc)
         self.assertEqual(doc_s1.batch_number, "CA-24999")
         self.assertIsNone(doc_s1.country)
-        self.assertEqual(doc_s1.status, Document.Status.PENDING_REVIEW)
+        self.assertEqual(doc_s1.status, Document.Status.UNPUBLISHED)
         self.assertEqual(doc_s1.updated_by, self.dm_ca)
         with doc_s1.file.open("rb") as fh:
             self.assertEqual(fh.read(), b"%PDF-1.4 INITIAL")
@@ -2517,7 +2529,7 @@ class DocumentPublishingLifecycleTests(TestCase):
             doc_type=self.dt_sds,
             title="Terra Vega SDS CA v1",
             file=self._pdf("tv_sds_ca.pdf"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             created_by=self.supplier_ca,
         )
         doc_de = Document.objects.create(
@@ -2526,7 +2538,7 @@ class DocumentPublishingLifecycleTests(TestCase):
             doc_type=self.dt_sds,
             title="Terra Flores SDS DE",
             file=self._pdf("tf_sds_de.pdf"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             created_by=self.admin,
         )
 
@@ -2576,15 +2588,22 @@ class DocumentPublishingLifecycleTests(TestCase):
         self.client.force_login(self.customer_ca)
         self.assertNotContains(self.client.get(reverse("documents")), "Terra Vega SDS CA v1")
 
-        # DM Role moves document back to PENDING_REVIEW
+        # Documents list shows Uploaded Date + Not Published, and hides Mark Pending Review / Pending Review
         self.client.force_login(self.dm_ca)
-        pending_resp = self.client.post(
+        dm_docs = self.client.get(reverse("documents"))
+        self.assertContains(dm_docs, "Uploaded Date")
+        self.assertContains(dm_docs, "Not Published")
+        self.assertNotContains(dm_docs, "Mark Pending Review")
+        self.assertNotContains(dm_docs, "Pending Review")
+
+        # Legacy pending_review status value is rejected cleanly
+        invalid_resp = self.client.post(
             reverse("document_status", args=[doc_ca.pk]),
             {"status": "pending_review"},
         )
-        self.assertRedirects(pending_resp, reverse("documents"))
+        self.assertRedirects(invalid_resp, reverse("documents"))
         doc_ca.refresh_from_db()
-        self.assertEqual(doc_ca.status, Document.Status.PENDING_REVIEW)
+        self.assertEqual(doc_ca.status, Document.Status.UNPUBLISHED)
 
     def test_publishing_new_version_atomically_unpublishes_previous_doc_for_same_mapping(self):
         doc_v1 = Document.objects.create(
@@ -2602,7 +2621,7 @@ class DocumentPublishingLifecycleTests(TestCase):
             doc_type=self.dt_sds,
             title="Terra Vega SDS CA v2",
             file=self._pdf("sds_v2.pdf"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             created_by=self.supplier_ca,
         )
 
@@ -2651,7 +2670,7 @@ class DocumentPublishingLifecycleTests(TestCase):
             doc_type=self.dt_doc,
             title="5L DoC CA",
             file=self._pdf("doc_5l.pdf"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             created_by=self.supplier_ca,
         )
         self.client.force_login(self.dm_ca)
@@ -2677,7 +2696,7 @@ class DocumentPublishingLifecycleTests(TestCase):
             doc_type=self.dt_sds,
             title="Draft SDS v2",
             file=self._pdf("v2.pdf"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             created_by=self.supplier_ca,
         )
         doc_de = Document.objects.create(
@@ -2686,7 +2705,7 @@ class DocumentPublishingLifecycleTests(TestCase):
             doc_type=self.dt_sds,
             title="Germany SDS",
             file=self._pdf("de.pdf"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             created_by=self.admin,
         )
 
@@ -2863,7 +2882,7 @@ class ActivityLogTests(TestCase):
             doc_type=self.dt_sds,
             title="DE_Terra_Flores_SDS.pdf",
             file=SimpleUploadedFile("de_sds.pdf", b"%PDF-1.4 DE", content_type="application/pdf"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             created_by=self.global_admin,
             updated_by=self.global_admin,
         )
@@ -2876,6 +2895,18 @@ class ActivityLogTests(TestCase):
             updated_by=self.dm_ca,
         )
 
+        self.bu_action_user = User.objects.create_user(
+            email="bu_approved@northstar.ca",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+            created_by=self.bu_ca,
+            updated_by=self.bu_ca,
+            approved_by=self.bu_ca,
+            approved_at=timezone.now(),
+        )
+        self.bu_action_user.countries.set([self.country_ca])
+
     def test_activity_log_permissions_and_entity_scoping(self):
         # Supplier & Customer get 403
         self.client.force_login(self.supplier_ca)
@@ -2884,38 +2915,66 @@ class ActivityLogTests(TestCase):
         self.client.force_login(self.customer_ca)
         self.assertEqual(self.client.get(reverse("activity_log")).status_code, 403)
 
-        # Global Admin sees both CA and DE events, and can switch country filter
+        # Global Admin sees all users' CA and DE events, Action/Country filters, and Date Range
         self.client.force_login(self.global_admin)
         dash_ga = self.client.get(reverse("dashboard"))
         self.assertContains(dash_ga, "Full Log")
         ga_all = self.client.get(reverse("activity_log"))
         self.assertEqual(ga_all.status_code, 200)
+        self.assertContains(ga_all, 'id="id_activity_action"')
+        self.assertContains(ga_all, 'id="id_activity_country"')
+        self.assertContains(ga_all, 'id="id_activity_date_from"')
+        self.assertContains(ga_all, 'id="id_activity_date_to"')
+        self.assertContains(ga_all, "Date Range")
         self.assertContains(ga_all, "CA_Terra_Vega_SDS.pdf")
         self.assertContains(ga_all, "DE_Terra_Flores_SDS.pdf")
         self.assertContains(ga_all, "CA-24118")
+        self.assertContains(ga_all, "bu_approved@northstar.ca")
 
         ga_de = self.client.get(reverse("activity_log"), {"country": "DE"})
         self.assertContains(ga_de, "DE_Terra_Flores_SDS.pdf")
         self.assertNotContains(ga_de, "CA_Terra_Vega_SDS.pdf")
         self.assertNotContains(ga_de, "CA-24118")
 
-        # DM Role (CA) and BU User (CA) see CA events only, never DE events
-        for user in (self.dm_ca, self.bu_ca):
-            self.client.force_login(user)
-            resp = self.client.get(reverse("activity_log"))
-            self.assertEqual(resp.status_code, 200)
-            self.assertContains(resp, "CA_Terra_Vega_SDS.pdf")
-            self.assertContains(resp, "CA-24118")
-            self.assertNotContains(resp, "DE_Terra_Flores_SDS.pdf")
+        # Non-admin users (DM Role and BU User) only see their own events and do not see Action/Country filters
+        self.client.force_login(self.dm_ca)
+        dm_resp = self.client.get(reverse("activity_log"))
+        self.assertEqual(dm_resp.status_code, 200)
+        self.assertNotContains(dm_resp, 'id="id_activity_action"')
+        self.assertNotContains(dm_resp, 'id="id_activity_country"')
+        self.assertContains(dm_resp, "Date Range")
+        self.assertContains(dm_resp, "CA_Terra_Vega_SDS.pdf")
+        self.assertContains(dm_resp, "CA-24118")
+        self.assertNotContains(dm_resp, "bu_approved@northstar.ca")
+        self.assertNotContains(dm_resp, "DE_Terra_Flores_SDS.pdf")
 
-            # Cannot bypass country restriction via query param
-            blocked_country = self.client.get(
-                reverse("activity_log"),
-                {"country": "DE"},
-            )
-            self.assertEqual(blocked_country.status_code, 200)
-            self.assertNotContains(blocked_country, "DE_Terra_Flores_SDS.pdf")
-            self.assertContains(blocked_country, "No audit events match your filters")
+        # Direct action query parameter is ignored for non-admin users
+        dm_action_bypass = self.client.get(
+            reverse("activity_log"),
+            {"action": "BATCH_RELEASED"},
+        )
+        self.assertContains(dm_action_bypass, "CA_Terra_Vega_SDS.pdf")
+
+        # BU User sees only BU User's own events (never DM's docs/batches or Admin's DE docs)
+        self.client.force_login(self.bu_ca)
+        bu_resp = self.client.get(reverse("activity_log"))
+        self.assertEqual(bu_resp.status_code, 200)
+        self.assertNotContains(bu_resp, 'id="id_activity_action"')
+        self.assertNotContains(bu_resp, 'id="id_activity_country"')
+        self.assertContains(bu_resp, "Date Range")
+        self.assertContains(bu_resp, "bu_approved@northstar.ca")
+        self.assertNotContains(bu_resp, "CA_Terra_Vega_SDS.pdf")
+        self.assertNotContains(bu_resp, "CA-24118")
+        self.assertNotContains(bu_resp, "DE_Terra_Flores_SDS.pdf")
+
+        # Cannot bypass country restriction via query param
+        blocked_country = self.client.get(
+            reverse("activity_log"),
+            {"country": "DE"},
+        )
+        self.assertEqual(blocked_country.status_code, 200)
+        self.assertNotContains(blocked_country, "DE_Terra_Flores_SDS.pdf")
+        self.assertContains(blocked_country, "No audit events match your filters")
 
     def test_activity_log_filters_and_pagination(self):
         # Create 22 additional CA documents to span 2 pages (20 per page)
@@ -2926,14 +2985,14 @@ class ActivityLogTests(TestCase):
                 doc_type=self.dt_sds,
                 title=f"Bulk_Upload_Doc_{i:02d}.pdf",
                 file=SimpleUploadedFile(f"bulk_{i}.pdf", b"%PDF-1.4", content_type="application/pdf"),
-                status=Document.Status.PENDING_REVIEW,
-                created_by=self.supplier_ca,
-                updated_by=self.supplier_ca,
+                status=Document.Status.UNPUBLISHED,
+                created_by=self.dm_ca,
+                updated_by=self.dm_ca,
             )
 
-        self.client.force_login(self.bu_ca)
+        # Global Admin filters by Action, Search, Date Range, and paginates
+        self.client.force_login(self.global_admin)
 
-        # Page 1 and Page 2 pagination
         p1 = self.client.get(reverse("activity_log"))
         self.assertEqual(p1.status_code, 200)
         self.assertEqual(len(p1.context["activity_entries"]), 20)
@@ -2943,38 +3002,55 @@ class ActivityLogTests(TestCase):
         self.assertEqual(p2.status_code, 200)
         self.assertGreater(len(p2.context["activity_entries"]), 0)
 
-        # Action filter
+        # Action filter (Admin only)
         pub_only = self.client.get(reverse("activity_log"), {"action": "DOCUMENT_PUBLISHED"})
         self.assertContains(pub_only, "CA_Terra_Vega_SDS.pdf")
         self.assertNotContains(pub_only, "CA-24118")
         self.assertNotContains(pub_only, "Bulk_Upload_Doc_00.pdf")
 
-        # Action + pagination preserved across pages
+        # Action + pagination preserved across pages (22 CA + 1 DE = 23 uploaded docs)
         uploaded_p2 = self.client.get(
             reverse("activity_log"),
             {"action": "DOCUMENT_UPLOADED", "page": 2},
         )
         self.assertEqual(uploaded_p2.status_code, 200)
-        self.assertEqual(len(uploaded_p2.context["activity_entries"]), 2)
+        self.assertEqual(len(uploaded_p2.context["activity_entries"]), 3)
         self.assertIn("action=DOCUMENT_UPLOADED", uploaded_p2.context["pagination_query"])
+
+        uploaded_ca_p2 = self.client.get(
+            reverse("activity_log"),
+            {"country": "CA", "action": "DOCUMENT_UPLOADED", "page": 2},
+        )
+        self.assertEqual(uploaded_ca_p2.status_code, 200)
+        self.assertEqual(len(uploaded_ca_p2.context["activity_entries"]), 2)
 
         # Search query filter
         q_resp = self.client.get(reverse("activity_log"), {"q": "CA-24118"})
         self.assertContains(q_resp, "CA-24118")
         self.assertNotContains(q_resp, "CA_Terra_Vega_SDS.pdf")
 
-        # Date range filter
+        # Date range filter (also works for non-admin users, including inverted bounds)
+        self.client.force_login(self.dm_ca)
         today_local = timezone.localdate()
         future_day = (today_local + timedelta(days=5)).isoformat()
         empty_date = self.client.get(reverse("activity_log"), {"date_from": future_day})
         self.assertContains(empty_date, "No audit events match your filters")
 
         today_str = today_local.isoformat()
+        yesterday_str = (today_local - timedelta(days=1)).isoformat()
         today_resp = self.client.get(
             reverse("activity_log"),
-            {"date_from": today_str, "date_to": today_str},
+            {"date_from": today_str, "date_to": yesterday_str},
         )
-        self.assertGreater(today_resp.context["total_events"], 0)
+        self.assertGreater(today_resp.context["total_events"], 20)
+        self.assertEqual(today_resp.context["date_from"], yesterday_str)
+        self.assertEqual(today_resp.context["date_to"], today_str)
+
+        # Dashboard Recent Activity for bu_ca still shows bu_ca's own event even with >8 dm_ca docs
+        self.client.force_login(self.bu_ca)
+        bu_dash = self.client.get(reverse("dashboard"))
+        self.assertContains(bu_dash, "bu_approved@northstar.ca")
+        self.assertNotContains(bu_dash, "Bulk_Upload_Doc_")
 
     def test_activity_log_shows_rejection_reason_when_provided(self):
         with_reason = User.objects.create_user(
@@ -3124,6 +3200,16 @@ class SupplierBatchesMenuTests(TestCase):
         )
 
     def test_supplier_sees_batches_menu_and_only_own_queue_and_released_batches(self):
+        Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_qcc,
+            title="Supplier 1 Uploaded Doc",
+            file=SimpleUploadedFile("s1.pdf", b"%PDF-1.4 S1", content_type="application/pdf"),
+            status=Document.Status.UNPUBLISHED,
+            created_by=self.supplier1,
+            updated_by=self.supplier1,
+        )
         self.client.force_login(self.supplier1)
 
         dash = self.client.get(reverse("dashboard"))
@@ -3131,6 +3217,9 @@ class SupplierBatchesMenuTests(TestCase):
         self.assertContains(dash, reverse("batches"))
         self.assertContains(dash, "QCC_CA-24118_Supplier1.pdf")
         self.assertContains(dash, "QCC_CA-24119_Supplier2.pdf")
+        self.assertContains(dash, "Recent Activity")
+        self.assertContains(dash, "Supplier 1 Uploaded Doc")
+        self.assertNotContains(dash, "Full Log")
 
         batches_page = self.client.get(reverse("batches"))
         self.assertEqual(batches_page.status_code, 200)
@@ -3234,6 +3323,21 @@ class SupplierBatchesMenuTests(TestCase):
         self.assertContains(resp_logs_only, "QCC_CA-24118_Supplier1.pdf")
 
     def test_batch_logs_status_filter(self):
+        queue_failed = BatchUploadQueue.objects.create(
+            filename="QCC_CA-BAD_Validation.pdf",
+            file=SimpleUploadedFile("qbad.pdf", b"%PDF-1.4", content_type="application/pdf"),
+            status=BatchUploadQueue.Status.FAILED,
+            failure_reason="Duplicate file",
+            created_by=self.supplier1,
+        )
+        queue_error = BatchUploadQueue.objects.create(
+            filename="QCC_CA-ERR_System.pdf",
+            file=SimpleUploadedFile("qerr.pdf", b"%PDF-1.4", content_type="application/pdf"),
+            status=BatchUploadQueue.Status.ERROR,
+            failure_reason="Unexpected storage exception",
+            created_by=self.supplier1,
+        )
+
         self.client.force_login(self.global_admin)
 
         processed_resp = self.client.get(
@@ -3254,7 +3358,16 @@ class SupplierBatchesMenuTests(TestCase):
             reverse("batches"), {"tab": "logs", "status": "failed"}
         )
         self.assertEqual(failed_resp.status_code, 200)
-        self.assertContains(failed_resp, "No batch document logs match the selected status.")
+        self.assertContains(failed_resp, queue_failed.filename)
+        self.assertNotContains(failed_resp, queue_error.filename)
+
+        error_resp = self.client.get(
+            reverse("batches"), {"tab": "logs", "status": "error"}
+        )
+        self.assertEqual(error_resp.status_code, 200)
+        self.assertContains(error_resp, queue_error.filename)
+        self.assertContains(error_resp, "Error")
+        self.assertNotContains(error_resp, queue_failed.filename)
 
         invalid_resp = self.client.get(
             reverse("batches"), {"tab": "logs", "status": "unknown"}
@@ -3262,6 +3375,24 @@ class SupplierBatchesMenuTests(TestCase):
         self.assertEqual(invalid_resp.status_code, 200)
         self.assertContains(invalid_resp, "QCC_CA-24118_Supplier1.pdf")
         self.assertContains(invalid_resp, "QCC_CA-24119_Supplier2.pdf")
+        self.assertContains(invalid_resp, queue_failed.filename)
+        self.assertContains(invalid_resp, queue_error.filename)
+
+        # process_queue_item records ERROR for non-QccValidationError exceptions
+        from portal.qcc_processor import process_queue_item
+
+        unexpected_item = BatchUploadQueue.objects.create(
+            filename="QCC_Crash.pdf",
+            file=SimpleUploadedFile("qcrash.pdf", b"%PDF-1.4", content_type="application/pdf"),
+            status=BatchUploadQueue.Status.PENDING,
+            created_by=self.supplier1,
+        )
+        with patch("portal.qcc_processor.parse_with_templates", side_effect=RuntimeError("Disk I/O crash")):
+            with self.assertRaises(RuntimeError):
+                process_queue_item(unexpected_item)
+        unexpected_item.refresh_from_db()
+        self.assertEqual(unexpected_item.status, BatchUploadQueue.Status.ERROR)
+        self.assertIn("Disk I/O crash", unexpected_item.failure_reason)
 
 
 class MailConfigConnectionTests(TestCase):
@@ -3573,7 +3704,7 @@ class GlobalSearchTests(TestCase):
             doc_type=self.dt_sds,
             title="Terra Vega SDS Pending",
             file=SimpleUploadedFile("ca_pend.pdf", b"%PDF-1.4", content_type="application/pdf"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
         )
         self.doc_de_pub = Document.objects.create(
             product=self.prod_de,

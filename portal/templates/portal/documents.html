@@ -9,7 +9,7 @@
       <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Documents</h1>
       <p class="text-sm text-slate-500 mt-1">
         {% if is_uploader_only %}
-        Your uploaded regulatory PDFs. Uploads remain Pending Review until CANNA reviews and publishes them.
+        Your uploaded regulatory PDFs. Uploads remain Not Published until CANNA reviews and publishes them.
         {% elif can_see_non_published %}
         Manage, review, and filter regulatory PDFs scoped to your assigned countries.
         {% else %}
@@ -169,7 +169,7 @@
             <th scope="col" class="py-3 px-4">Uploaded By</th>
             <th scope="col" class="py-3 px-4">{% if perms.portal.publish_document %}Published{% else %}Status{% endif %}</th>
             {% endif %}
-            <th scope="col" class="py-3 px-4">{% if can_see_non_published %}Date{% else %}Published{% endif %}</th>
+            <th scope="col" class="py-3 px-4">{% if can_see_non_published %}Uploaded Date{% else %}Published{% endif %}</th>
             <th scope="col" class="py-3 px-6 text-right">Actions</th>
           </tr>
         </thead>
@@ -216,10 +216,13 @@
             </td>
             {% endif %}
             <td class="py-3 px-4 text-xs font-mono tabular-nums text-slate-500">
-              {{ doc.published_at|default:doc.created_at|date:"M d, Y" }}
+              {% if can_see_non_published %}{{ doc.created_at|date:"M d, Y" }}{% else %}{{ doc.published_at|default:doc.created_at|date:"M d, Y" }}{% endif %}
             </td>
             <td class="py-3 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
-              <a href="{% url 'document_preview' doc.slug %}" target="_blank" rel="noopener"
+              <a href="{% url 'document_preview' doc.slug %}"
+                data-pdf-viewer
+                data-pdf-title="{{ doc.title }}"
+                data-pdf-download="{% url 'document_download' doc.slug %}"
                 class="text-[#0f766e] hover:underline">Preview</a>
               <a href="{% url 'document_download' doc.slug %}"
                 class="text-slate-700 hover:underline">Download</a>

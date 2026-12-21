@@ -381,9 +381,8 @@ class Document(AuditModel, SluggedModel):
     """
 
     class Status(models.TextChoices):
-        PENDING_REVIEW = "pending_review", _("Pending Review")
         PUBLISHED = "published", _("Published")
-        UNPUBLISHED = "unpublished", _("Unpublished")
+        UNPUBLISHED = "unpublished", _("Not Published")
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     product = models.ForeignKey(
@@ -419,7 +418,7 @@ class Document(AuditModel, SluggedModel):
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
-        default=Status.PENDING_REVIEW,
+        default=Status.UNPUBLISHED,
         db_index=True,
     )
     published_at = models.DateTimeField(null=True, blank=True)
@@ -512,6 +511,7 @@ class BatchUploadQueue(AuditModel):
         PARSED = "parsed", _("Parsed")
         PROCESSED = "processed", _("Processed")
         FAILED = "failed", _("Failed")
+        ERROR = "error", _("Error")
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     filename = models.CharField(max_length=255)

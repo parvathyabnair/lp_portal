@@ -373,8 +373,24 @@ def process_queue_item(queue_item: BatchUploadQueue) -> Batch:
 
         return batch
 
-    except Exception as exc:
+    except QccValidationError as exc:
         queue_item.status = BatchUploadQueue.Status.FAILED
+        queue_item.failure_reason = str(exc)
+        queue_item.save(
+            update_fields=[
+                "file_hash",
+                "extracted_batch_number",
+                "matched_product",
+                "doc_type",
+                "matched_batch",
+                "status",
+                "failure_reason",
+                "updated_at",
+            ]
+        )
+        raise
+    except Exception as exc:
+        queue_item.status = BatchUploadQueue.Status.ERROR
         queue_item.failure_reason = str(exc)
         queue_item.save(
             update_fields=[

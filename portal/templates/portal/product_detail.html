@@ -244,7 +244,10 @@
             </td>
             {% endif %}
             <td class="py-3 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
-              <a href="{% url 'document_preview' doc.slug %}" target="_blank" rel="noopener"
+              <a href="{% url 'document_preview' doc.slug %}"
+                data-pdf-viewer
+                data-pdf-title="{{ doc.title }}"
+                data-pdf-download="{% url 'document_download' doc.slug %}"
                 class="text-[#0f766e] hover:underline">Preview Inline</a>
               <a href="{% url 'document_download' doc.slug %}" class="text-slate-700 hover:underline">Download PDF</a>
               {% if perms.portal.change_document %}
