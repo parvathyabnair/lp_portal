@@ -1990,7 +1990,7 @@ class DocumentUploadAndMappingTests(TestCase):
             },
         )
         self.assertEqual(missing_doc.status_code, 200)
-        self.assertContains(missing_doc, "Packaging variant is required for DOC documents.")
+        self.assertContains(missing_doc, "Packaging is required for DOC documents.")
         self.assertContains(missing_doc, "Country is required for DOC documents.")
 
         valid_doc = self.client.post(
@@ -2841,6 +2841,63 @@ class ActivityLogTests(TestCase):
         )
         self.assertGreater(today_resp.context["total_events"], 0)
 
+    def test_activity_log_shows_rejection_reason_when_provided(self):
+        with_reason = User.objects.create_user(
+            email="rejected_with_reason@northstar.ca",
+            password="Password123!",
+            status=User.Status.PENDING_APPROVAL,
+            is_active=True,
+        )
+        with_reason.countries.set([self.country_ca])
+
+        without_reason = User.objects.create_user(
+            email="rejected_blank_reason@northstar.ca",
+            password="Password123!",
+            status=User.Status.PENDING_APPROVAL,
+            is_active=True,
+        )
+        without_reason.countries.set([self.country_ca])
+
+        self.client.force_login(self.global_admin)
+        self.client.post(
+            reverse("user_reject", args=[with_reason.pk]),
+            {"rejection_reason": "Missing LP license\nverification document"},
+        )
+        self.client.post(
+            reverse("user_reject", args=[without_reason.pk]),
+            {"rejection_reason": "   "},
+        )
+
+        log_resp = self.client.get(reverse("activity_log"), {"action": "LP_USER_REJECTED"})
+        self.assertEqual(log_resp.status_code, 200)
+        self.assertContains(
+            log_resp,
+            "Rejected registration for rejected_with_reason@northstar.ca — Reason: Missing LP license verification document",
+        )
+        self.assertContains(
+            log_resp,
+            "Rejected registration for rejected_blank_reason@northstar.ca",
+        )
+        self.assertNotContains(
+            log_resp,
+            "Rejected registration for rejected_blank_reason@northstar.ca — Reason:",
+        )
+
+        # Search filter in /activity/ matches rejection reason details as well
+        search_resp = self.client.get(
+            reverse("activity_log"),
+            {"q": "Missing LP license"},
+        )
+        self.assertContains(search_resp, "rejected_with_reason@northstar.ca")
+        self.assertNotContains(search_resp, "rejected_blank_reason@northstar.ca")
+
+        # Dashboard Recent Activity shares the same rejection detail formatting
+        dash_resp = self.client.get(reverse("dashboard"))
+        self.assertContains(
+            dash_resp,
+            "Rejected registration for rejected_with_reason@northstar.ca — Reason: Missing LP license verification document",
+        )
+
 
 class SupplierBatchesMenuTests(TestCase):
     """Tests for Supplier Batches menu visibility, queue scoping, and QCC release guard."""
@@ -3265,6 +3322,33 @@ class SluggedUrlTests(TestCase):
                 self.assertEqual(resp.status_code, 200)
                 self.assertContains(resp, reverse("product_detail", args=[p1.slug]))
                 self.assertContains(resp, reverse("document_preview", args=[doc.slug]))
+
+                pkg_direct = self.client.get(pkg_url)
+                self.assertEqual(pkg_direct.status_code, 200)
+                self.assertContains(pkg_direct, reverse("product_packaging"))
+                self.assertContains(pkg_direct, "<span>Back</span>")
+                self.assertNotContains(pkg_direct, "Back to Products")
+                self.assertNotContains(pkg_direct, "Packaging Variant")
+
+                prod_detail = self.client.get(reverse("product_detail", args=[p1.slug]))
+                self.assertEqual(prod_detail.status_code, 200)
+                self.assertContains(prod_detail, "Assigned Packaging")
+                self.assertNotContains(prod_detail, "Assigned Packaging Variants")
+                self.assertNotContains(prod_detail, "+ Upload PDF")
+                self.assertNotContains(
+                    prod_detail,
+                    "Includes mapped SDS, TDS/PDS, Registration Certificates",
+                )
+
+                for list_url in (
+                    reverse("products"),
+                    reverse("product_packaging"),
+                    reverse("product_categories"),
+                    reverse("document_types"),
+                ):
+                    list_resp = self.client.get(list_url)
+                    self.assertNotContains(list_resp, "Packaging (Variants)")
+                    self.assertNotContains(list_resp, "Packaging Variant")
 
                 # ZIP fallback when doc_ids is sent alongside product_id and no file exists on disk
                 zip_resp = self.client.post(

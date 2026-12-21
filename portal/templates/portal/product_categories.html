@@ -9,7 +9,7 @@
     <div>
       <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Products</h1>
       <p class="text-sm text-slate-500 mt-1">
-        Manage product formulations, categories, country availability, and packaging variants.
+        Manage product formulations, categories, country availability, and packaging.
       </p>
     </div>
 
@@ -32,7 +32,7 @@
     {% if perms.portal.view_productpackaging or perms.portal.add_productpackaging or perms.portal.change_productpackaging %}
     <a href="{% url 'product_packaging' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
       class="px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">
-      Packaging (Variants)
+      Packaging
     </a>
     {% endif %}
     <a href="{% url 'product_categories' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"

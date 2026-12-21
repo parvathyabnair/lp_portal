@@ -14,7 +14,7 @@
       {% if is_edit %}Edit Product: {{ product.name }}{% else %}Add Product{% endif %}
     </h1>
     <p class="text-sm text-slate-500 mt-1">
-      Configure product details, assigned operating countries, packaging variants, and catalog publish status.
+      Configure product details, assigned operating countries, packaging, and catalog publish status.
     </p>
   </div>
 
@@ -120,7 +120,7 @@
           <span>{{ cb.choice_label }}</span>
         </label>
         {% empty %}
-        <p class="text-xs text-slate-500 col-span-2">No packaging variants configured yet.</p>
+        <p class="text-xs text-slate-500 col-span-2">No packaging configured yet.</p>
         {% endfor %}
       </div>
       {% if form.packaging.errors %}

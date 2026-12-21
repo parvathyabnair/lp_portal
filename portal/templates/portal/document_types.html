@@ -66,7 +66,7 @@
             <th scope="col" class="py-3 px-3 text-center">Batch No</th>
             <th scope="col" class="py-3 px-3 text-center">Country</th>
             <th scope="col" class="py-3 px-3 text-center">Product</th>
-            <th scope="col" class="py-3 px-3 text-center">Packaging (Variant)</th>
+            <th scope="col" class="py-3 px-3 text-center">Packaging</th>
             {% if perms.portal.change_documenttype or perms.portal.delete_documenttype %}
             <th scope="col" class="py-3 px-6 text-right">Actions</th>
             {% endif %}
@@ -193,7 +193,7 @@
         </label>
         <label class="inline-flex items-center gap-2 cursor-pointer">
           <input type="checkbox" name="has_packaging" {% if open_modal == 'create' and doc_type_form.has_packaging.value %}checked{% endif %} class="h-4 w-4 rounded border-slate-300">
-          <span>Packaging Variant</span>
+          <span>Packaging</span>
         </label>
       </div>
     </fieldset>
@@ -272,7 +272,7 @@
         </label>
         <label class="inline-flex items-center gap-2 cursor-pointer">
           <input id="id_edit_dt_packaging" type="checkbox" name="has_packaging" class="h-4 w-4 rounded border-slate-300">
-          <span>Packaging Variant</span>
+          <span>Packaging</span>
         </label>
       </div>
     </fieldset>
