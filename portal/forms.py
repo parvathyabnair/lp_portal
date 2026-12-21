@@ -780,7 +780,7 @@ class ProductPackagingForm(_CountryScopedCatalogMasterForm):
     """Create or update a ProductPackaging variant scoped to operating countries."""
 
     model_cls = ProductPackaging
-    entity_label = _("Packaging variant")
+    entity_label = _("Packaging")
 
 
 class ProductForm(forms.Form):
@@ -812,7 +812,7 @@ class ProductForm(forms.Form):
         widget=forms.CheckboxSelectMultiple,
     )
     packaging = forms.ModelMultipleChoiceField(
-        label=_("Packaging Variants"),
+        label=_("Packaging"),
         queryset=ProductPackaging.objects.order_by("name"),
         required=False,
         widget=forms.CheckboxSelectMultiple,
@@ -903,7 +903,7 @@ class ProductForm(forms.Form):
                     "packaging",
                     forms.ValidationError(
                         _(
-                            "Packaging variant(s) %(pkgs)s do not share any Country selected for this product."
+                            "Packaging %(pkgs)s do not share any Country selected for this product."
                         ),
                         params={"pkgs": ", ".join(invalid_pkgs)},
                     ),
@@ -935,7 +935,7 @@ class DocumentTypeForm(forms.Form):
     has_batch_no = forms.BooleanField(label=_("Requires Batch No"), required=False)
     has_country = forms.BooleanField(label=_("Requires Country"), required=False)
     has_product = forms.BooleanField(label=_("Requires Product"), required=False)
-    has_packaging = forms.BooleanField(label=_("Requires Packaging Variant"), required=False)
+    has_packaging = forms.BooleanField(label=_("Requires Packaging"), required=False)
 
     def __init__(self, *args, instance=None, **kwargs):
         self.instance = instance
@@ -1010,10 +1010,10 @@ class DocumentForm(forms.Form):
         empty_label=_("Select product"),
     )
     package = forms.ModelChoiceField(
-        label=_("Packaging (Variant)"),
+        label=_("Packaging"),
         queryset=ProductPackaging.objects.order_by("name"),
         required=False,
-        empty_label=_("Select packaging variant"),
+        empty_label=_("Select packaging"),
     )
     country = forms.ModelChoiceField(
         label=_("Country"),
@@ -1125,7 +1125,7 @@ class DocumentForm(forms.Form):
                 self.add_error(
                     "package",
                     forms.ValidationError(
-                        _("Packaging variant is required for %(code)s documents."),
+                        _("Packaging is required for %(code)s documents."),
                         params={"code": doc_type.code},
                     ),
                 )

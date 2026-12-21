@@ -1,6 +1,6 @@
 {% extends "portal/app_base.html" %}
 
-{% block title %}Packaging Variants — CANNA LP Portal{% endblock %}
+{% block title %}Packaging — CANNA LP Portal{% endblock %}
 
 {% block content %}
 <div class="space-y-6">
@@ -9,14 +9,14 @@
     <div>
       <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Products</h1>
       <p class="text-sm text-slate-500 mt-1">
-        Manage product formulations, categories, country availability, and packaging variants.
+        Manage product formulations, categories, country availability, and packaging.
       </p>
     </div>
 
     {% if perms.portal.add_productpackaging %}
     <button type="button" data-open-dialog="create-master-dialog"
       class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white shrink-0 cursor-pointer">
-      + Add Packaging Variant
+      + Add Packaging
     </button>
     {% endif %}
   </div>
@@ -32,7 +32,7 @@
     <a href="{% url 'product_packaging' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
       aria-current="page"
       class="px-4 py-3 text-sm font-semibold border-b-2 border-[#0f766e] text-[#0f766e] whitespace-nowrap">
-      Packaging (Variants)
+      Packaging
     </a>
     {% if perms.portal.view_productcategory or perms.portal.add_productcategory or perms.portal.change_productcategory %}
     <a href="{% url 'product_categories' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
@@ -42,11 +42,11 @@
     {% endif %}
   </nav>
 
-  <!-- Packaging Variants Table -->
+  <!-- Packaging Table -->
   <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
     <div class="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div>
-        <h2 class="text-base font-semibold text-slate-900">Product Packaging (Variant) Master</h2>
+        <h2 class="text-base font-semibold text-slate-900">Product Packaging Master</h2>
         <p class="text-xs text-slate-500 mt-0.5">Standardized container sizes linked to products and Declarations of
           Conformity.</p>
       </div>
@@ -59,7 +59,7 @@
 
     {% if not items_list %}
     <div class="px-6 py-12 text-center text-sm text-slate-500">
-      No packaging variants configured in your scope yet.
+      No packaging configured in your scope yet.
     </div>
     {% else %}
     <div class="overflow-x-auto">
@@ -118,7 +118,7 @@
               {% endif %}
               {% if perms.portal.delete_productpackaging %}
               <button type="button" data-delete-master data-action="{% url 'product_packaging_delete' item.pk %}"
-                data-label="packaging variant {{ item.name }} ({{ item.code }})"
+                data-label="packaging {{ item.name }} ({{ item.code }})"
                 class="text-red-600 hover:text-red-800 hover:underline cursor-pointer">
                 Delete
               </button>
@@ -134,7 +134,7 @@
   </section>
 </div>
 
-<!-- Create Packaging Variant Dialog -->
+<!-- Create Packaging Dialog -->
 {% if perms.portal.add_productpackaging %}
 <dialog id="create-master-dialog"
   class="m-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
@@ -142,7 +142,7 @@
     {% csrf_token %}
     <input type="hidden" name="country" value="{{ selected_country_code }}">
     <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-      <h2 class="text-base font-bold text-slate-900">Add Packaging Variant</h2>
+      <h2 class="text-base font-bold text-slate-900">Add Packaging</h2>
       <button type="button" data-close-dialog="create-master-dialog"
         class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer"
         aria-label="Close">&times;</button>
@@ -150,7 +150,7 @@
 
     <div>
       <label for="id_create_code" class="block text-xs font-semibold text-slate-700 mb-1">
-        Variant Code <span class="text-red-600">*</span>
+        Packaging Code <span class="text-red-600">*</span>
       </label>
       <input id="id_create_code" name="code" type="text" required maxlength="50"
         value="{% if open_modal == 'create' %}{{ master_form.code.value|default:'' }}{% endif %}"
@@ -163,7 +163,7 @@
 
     <div>
       <label for="id_create_name" class="block text-xs font-semibold text-slate-700 mb-1">
-        Variant Name <span class="text-red-600">*</span>
+        Packaging Name <span class="text-red-600">*</span>
       </label>
       <input id="id_create_name" name="name" type="text" required maxlength="100"
         value="{% if open_modal == 'create' %}{{ master_form.name.value|default:'' }}{% endif %}"
@@ -208,14 +208,14 @@
       </button>
       <button type="submit"
         class="px-4 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg cursor-pointer">
-        Save Variant
+        Save Packaging
       </button>
     </div>
   </form>
 </dialog>
 {% endif %}
 
-<!-- Edit Packaging Variant Dialog -->
+<!-- Edit Packaging Dialog -->
 {% if perms.portal.change_productpackaging %}
 <dialog id="edit-master-dialog" class="m-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
   <form id="edit-master-form" method="post" action="{{ edit_action }}"
@@ -227,7 +227,7 @@
     {% csrf_token %}
     <input type="hidden" name="country" value="{{ selected_country_code }}">
     <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-      <h2 class="text-base font-bold text-slate-900">Edit Packaging Variant</h2>
+      <h2 class="text-base font-bold text-slate-900">Edit Packaging</h2>
       <button type="button" data-close-dialog="edit-master-dialog"
         class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer"
         aria-label="Close">&times;</button>
@@ -235,7 +235,7 @@
 
     <div>
       <label for="id_edit_code" class="block text-xs font-semibold text-slate-700 mb-1">
-        Variant Code <span class="text-red-600">*</span>
+        Packaging Code <span class="text-red-600">*</span>
       </label>
       <input id="id_edit_code" name="code" type="text" required maxlength="50"
         value="{% if open_modal == 'edit' %}{{ master_form.code.value|default:'' }}{% endif %}"
@@ -247,7 +247,7 @@
 
     <div>
       <label for="id_edit_name" class="block text-xs font-semibold text-slate-700 mb-1">
-        Variant Name <span class="text-red-600">*</span>
+        Packaging Name <span class="text-red-600">*</span>
       </label>
       <input id="id_edit_name" name="name" type="text" required maxlength="100"
         value="{% if open_modal == 'edit' %}{{ master_form.name.value|default:'' }}{% endif %}"
@@ -290,9 +290,9 @@
         class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
         Cancel
       </button>
-      <button id="edit-master-submit-btn" type="submit" data-default-label="Update Variant"
+      <button id="edit-master-submit-btn" type="submit" data-default-label="Update Packaging"
         class="px-4 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg cursor-pointer">
-        Update Variant
+        Update Packaging
       </button>
     </div>
   </form>

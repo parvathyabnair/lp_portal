@@ -1445,7 +1445,12 @@ def _collect_activity_events(user, is_global, selected_country_code, per_source_
             action = "LP_USER_REJECTED"
             actor = u.rejected_by or u.updated_by or u
             ts = u.rejected_at or u.updated_at
-            details = f"Rejected registration for {u.email}"
+            reason = " ".join((u.rejection_reason or "").split())
+            details = (
+                f"Rejected registration for {u.email} — Reason: {reason}"
+                if reason
+                else f"Rejected registration for {u.email}"
+            )
         elif u.status == User.Status.INACTIVE:
             action = "USER_DEACTIVATED"
             actor = u.updated_by or u
@@ -2764,7 +2769,7 @@ def documents_zip_view(request):
                 .first()
             )
         if packaging is None:
-            raise Http404("Packaging variant not found.")
+            raise Http404("Packaging not found.")
         docs = list(scoped_docs.filter(package=packaging).distinct())
         pkg_zip_base = packaging.code or slugify(packaging.name) or "packaging"
         zip_name = f"{pkg_zip_base}_documents.zip"
@@ -3216,7 +3221,7 @@ PERMISSION_MATRIX_MODULES = [
     ("Product Categories", "view_productcategory", "add_productcategory", "change_productcategory", "delete_productcategory", None),
     ("Products", "view_product", "add_product", "change_product", "delete_product", None),
     ("Product Country Visibility", "view_productcountry", "add_productcountry", "change_productcountry", "delete_productcountry", None),
-    ("Packaging Variants", "view_productpackaging", "add_productpackaging", "change_productpackaging", "delete_productpackaging", None),
+    ("Packaging", "view_productpackaging", "add_productpackaging", "change_productpackaging", "delete_productpackaging", None),
     ("Document Types", "view_documenttype", "add_documenttype", "change_documenttype", "delete_documenttype", None),
     ("Documents", "view_document", "add_document", "change_document", "delete_document", "publish_document"),
     ("Batches", "view_batch", "add_batch", "change_batch", "delete_batch", None),
@@ -3788,7 +3793,7 @@ def product_packaging_detail_view(request, slug):
             .first()
         )
     if packaging is None:
-        raise Http404("Packaging variant not found.")
+        raise Http404("Packaging not found.")
 
     back_product = None
     back_product_ref = request.GET.get("product", "").strip()
@@ -3839,7 +3844,7 @@ def product_packaging_create_view(request):
         "portal/product_packaging.html",
         "product_packaging",
         "packaging",
-        "packaging variant",
+        "packaging",
         "product_packaging_edit",
     )
 
@@ -3848,7 +3853,7 @@ def product_packaging_create_view(request):
 @require_POST
 @permission_required("portal.change_productpackaging", raise_exception=True)
 def product_packaging_edit_view(request, packaging_id):
-    """Update an entity-scoped ProductPackaging variant."""
+    """Update a country-scoped ProductPackaging record."""
     is_global = _is_global_scope(request.user)
     scoped = _scoped_master_queryset(ProductPackaging, request.user, is_global, "all")
     packaging = get_object_or_404(scoped, pk=packaging_id)
@@ -3859,7 +3864,7 @@ def product_packaging_edit_view(request, packaging_id):
         "portal/product_packaging.html",
         "product_packaging",
         "packaging",
-        "packaging variant",
+        "packaging",
         "product_packaging_edit",
         instance=packaging,
     )
@@ -3869,9 +3874,9 @@ def product_packaging_edit_view(request, packaging_id):
 @require_POST
 @permission_required("portal.delete_productpackaging", raise_exception=True)
 def product_packaging_delete_view(request, packaging_id):
-    """Delete an unlinked ProductPackaging variant."""
+    """Delete an unlinked ProductPackaging record."""
     return _handle_catalog_master_delete(
-        request, ProductPackaging, packaging_id, "product_packaging", "packaging variant"
+        request, ProductPackaging, packaging_id, "product_packaging", "packaging"
     )
 
 

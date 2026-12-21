@@ -94,7 +94,7 @@ STARTER_DOCUMENT_TYPES = [
     {
         "code": "DOC",
         "name": "Declaration of Conformity (DoC)",
-        "description": "Packaging container and closure compliance declaration mapped per Packaging Variant and Country.",
+        "description": "Packaging container and closure compliance declaration mapped per Packaging and Country.",
         "has_batch_no": False,
         "has_country": True,
         "has_product": False,
