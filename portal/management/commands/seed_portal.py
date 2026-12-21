@@ -64,7 +64,6 @@ ROLE_PERMISSION_MAP = {
         "add_batchuploadqueue",
     ],
     "Customer (LP User)": [
-        "view_productcategory",
         "view_product",
         "view_productpackaging",
         "view_document",

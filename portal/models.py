@@ -257,7 +257,7 @@ class DocumentType(AuditModel):
         return f"{self.name} ({self.code})"
 
 
-class ProductCategory(AuditModel):
+class ProductCategory(AuditModel, SluggedModel):
     """Product classification categories scoped to operating Country records."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -268,6 +268,7 @@ class ProductCategory(AuditModel):
     code = models.CharField(max_length=50, unique=True, db_index=True)
     name = models.CharField(max_length=100)
     description = models.TextField(blank=True)
+    RESERVED_SLUGS = frozenset({"create"})
 
     class Meta:
         db_table = "product_categories"
@@ -276,6 +277,9 @@ class ProductCategory(AuditModel):
 
     def __str__(self):
         return f"{self.name} ({self.code})"
+
+    def get_slug_source(self):
+        return self.name or self.code
 
 
 class ProductPackaging(AuditModel, SluggedModel):

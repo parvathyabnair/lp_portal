@@ -86,10 +86,23 @@ _DEFAULT_CUSTOMER_PERM_CODENAMES = (
     "view_product",
     "view_document",
     "view_batch",
-    "view_productcategory",
     "view_productpackaging",
 )
-_CUSTOMER_READONLY_PERMS = frozenset(_DEFAULT_CUSTOMER_PERM_CODENAMES)
+_CUSTOMER_READONLY_PERMS = frozenset(_DEFAULT_CUSTOMER_PERM_CODENAMES) | {
+    "view_productcategory",
+}
+
+
+def _is_customer_user(user):
+    """Return True for Customer (LP User) or read-only customer accounts."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+    if user.is_superuser or user.is_staff:
+        return False
+    return (
+        any(is_customer_role_group(grp) for grp in user.groups.all())
+        or not _can_view_dashboard(user)
+    )
 
 
 def _can_view_dashboard(user):
@@ -547,6 +560,17 @@ def _shell_context(request, active_section):
     if user.has_perm("portal.view_legalentity") or user.has_perm("portal.view_country"):
         searchable_labels.append("entities")
 
+    is_customer = _is_customer_user(user)
+    can_view_categories = (
+        not is_customer
+        and (
+            user.is_superuser
+            or user.has_perm("portal.view_productcategory")
+            or user.has_perm("portal.add_productcategory")
+            or user.has_perm("portal.change_productcategory")
+        )
+    )
+
     if searchable_labels:
         global_search_placeholder = f"Search {', '.join(searchable_labels)}..."
     else:
@@ -556,6 +580,7 @@ def _shell_context(request, active_section):
         "role_label": role_label,
         "role_greeting": role_greeting,
         "is_global": is_global,
+        "is_customer_user": is_customer,
         "initials": initials,
         "legal_entities": legal_entities,
         "workspace_countries": workspace_countries,
@@ -565,6 +590,7 @@ def _shell_context(request, active_section):
         "user_entities": user.legal_entities.all(),
         "can_view_dashboard": _can_view_dashboard(user),
         "can_view_products": _can_view_products(user),
+        "can_view_categories": can_view_categories,
         "can_view_documents": _can_view_documents(user),
         "can_view_batches": _can_view_batches(user),
         "global_search_placeholder": global_search_placeholder,
@@ -2224,6 +2250,13 @@ def product_detail_view(request, slug):
             "linked_documents": linked_docs,
             "can_manage_catalog": can_manage_catalog,
             "can_see_non_published": can_see_non_published,
+            "can_view_category_detail": (
+                not ctx["is_customer_user"]
+                and (
+                    request.user.is_superuser
+                    or request.user.has_perm("portal.view_productcategory")
+                )
+            ),
             "can_view_packaging_detail": (
                 request.user.is_superuser
                 or request.user.has_perm("portal.view_productpackaging")
@@ -2991,11 +3024,7 @@ def profile_view(request):
         profile_form = ProfileUpdateForm(initial=profile_initial)
         password_form = CustomerPasswordChangeForm(user)
 
-    is_customer_profile = (
-        not user.is_superuser
-        and not user.is_staff
-        and (is_customer_role_group(user.groups.first()) or not _can_view_dashboard(user))
-    )
+    is_customer_profile = _is_customer_user(user)
 
     ctx.update(
         {
@@ -3687,9 +3716,10 @@ def _handle_catalog_master_delete(request, model_cls, obj_id, url_name, label):
 
 @login_required
 def product_categories_view(request):
-    """List Product Categories scoped to the user's legal entities."""
-    if not (
-        request.user.has_perm("portal.view_productcategory")
+    """List Product Categories scoped to the user's countries (non-customer users only)."""
+    if _is_customer_user(request.user) or not (
+        request.user.is_superuser
+        or request.user.has_perm("portal.view_productcategory")
         or request.user.has_perm("portal.add_productcategory")
         or request.user.has_perm("portal.change_productcategory")
     ):
@@ -3701,6 +3731,95 @@ def product_categories_view(request):
             request, ProductCategory, ProductCategoryForm, "categories"
         ),
     )
+
+
+@login_required
+def product_category_detail_view(request, slug):
+    """Read-only category detail page listing scoped products assigned to this category."""
+    if _is_customer_user(request.user) or not (
+        request.user.is_superuser
+        or request.user.has_perm("portal.view_productcategory")
+    ):
+        raise PermissionDenied
+
+    ctx = _shell_context(request, "products")
+    can_manage_catalog = _can_manage_catalog_visibility(request.user)
+
+    scoped_categories = _scoped_master_queryset(
+        ProductCategory, request.user, ctx["is_global"], "all"
+    )
+    category = scoped_categories.filter(slug=slug).first()
+    if category is None and _can_view_products(request.user):
+        visible_products = _scoped_products_queryset(
+            request.user,
+            ctx["is_global"],
+            "all",
+            active_only=not can_manage_catalog,
+        )
+        category = (
+            ProductCategory.objects.prefetch_related("countries", "countries__legal_entity")
+            .filter(slug=slug, products__in=visible_products)
+            .distinct()
+            .first()
+        )
+    if category is None:
+        raise Http404("Category not found.")
+
+    back_product = None
+    back_product_ref = request.GET.get("product", "").strip()
+    if back_product_ref and _can_view_products(request.user):
+        scoped_products_all = _scoped_products_queryset(
+            request.user,
+            ctx["is_global"],
+            "all",
+            active_only=not can_manage_catalog,
+        )
+        back_product = scoped_products_all.filter(slug=back_product_ref).first()
+
+    category_products_list = []
+    target_codes = _target_country_codes(
+        request.user, ctx["is_global"], ctx["selected_country_code"]
+    )
+    target_codes_set = set(target_codes) if target_codes is not None else None
+    if ctx["can_view_products"]:
+        category_products_qs = (
+            _scoped_products_queryset(
+                request.user,
+                ctx["is_global"],
+                ctx["selected_country_code"],
+                active_only=not can_manage_catalog,
+            )
+            .filter(category=category)
+            .order_by("name")
+        )
+        category_products_list = list(category_products_qs)
+        for prod in category_products_list:
+            mappings = list(prod.country_mappings.all())
+            if target_codes_set is not None:
+                mappings = [m for m in mappings if m.country_id in target_codes_set]
+            prod.visible_country_mappings = (
+                mappings if can_manage_catalog else [m for m in mappings if m.is_published]
+            )
+
+    available_countries = _user_assignable_countries(request.user, is_global=ctx["is_global"])
+    show_countries = available_countries.count() > 1
+    category_countries = (
+        category.countries.filter(pk__in=available_countries.values_list("pk", flat=True))
+        .select_related("legal_entity")
+        .order_by("name")
+    )
+
+    ctx.update(
+        {
+            "category": category,
+            "category_countries": list(category_countries),
+            "category_products": category_products_list,
+            "back_product": back_product,
+            "can_manage_catalog": can_manage_catalog,
+            "show_countries": show_countries,
+        }
+    )
+    return render(request, "portal/product_category_detail.html", ctx)
 
 
 @login_required

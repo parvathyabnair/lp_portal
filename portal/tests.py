@@ -515,7 +515,6 @@ class CustomerPortalViewsTests(TestCase):
                 "view_product",
                 "view_document",
                 "view_batch",
-                "view_productcategory",
                 "view_productpackaging",
             ],
         )
@@ -530,6 +529,9 @@ class CustomerPortalViewsTests(TestCase):
         resp = self.client.get(reverse("products"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Terra Vega")
+        self.assertContains(resp, "Base Nutrients")
+        self.assertNotContains(resp, f'href="{reverse("product_categories")}"')
+        self.assertNotContains(resp, "Manage Categories")
         self.assertContains(
             resp,
             f'href="{reverse("product_detail", args=[self.prod_ca.slug])}" aria-label="View Terra Vega"',
@@ -540,8 +542,24 @@ class CustomerPortalViewsTests(TestCase):
         )
         self.assertNotContains(resp, "Germany Exclusive")
 
+        pkg_list_resp = self.client.get(reverse("product_packaging"))
+        self.assertEqual(pkg_list_resp.status_code, 200)
+        self.assertNotContains(pkg_list_resp, f'href="{reverse("product_categories")}"')
+        self.assertEqual(self.client.get(reverse("product_categories")).status_code, 403)
+        self.assertEqual(
+            self.client.get(
+                reverse("product_category_detail", args=[self.cat_base.slug])
+            ).status_code,
+            403,
+        )
+
         detail = self.client.get(reverse("product_detail", args=[self.prod_ca.slug]))
         self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, "Base Nutrients")
+        self.assertNotContains(
+            detail,
+            reverse("product_category_detail", args=[self.cat_base.slug]),
+        )
         self.assertContains(detail, "Usage Instructions")
         self.assertContains(detail, "Mix 50 ml per 10 L water.")
         self.assertContains(detail, "1 L Bottle")
@@ -552,6 +570,26 @@ class CustomerPortalViewsTests(TestCase):
         # Out-of-scope product returns 404
         blocked = self.client.get(reverse("product_detail", args=[self.prod_de.slug]))
         self.assertEqual(blocked.status_code, 404)
+
+        # Even if legacy customer retains view_productcategory perm, category tab & view stay blocked
+        legacy_cat_perm = Permission.objects.get(
+            content_type__app_label="portal", codename="view_productcategory"
+        )
+        self.customer.user_permissions.add(legacy_cat_perm)
+        self.assertNotContains(
+            self.client.get(reverse("products")), f'href="{reverse("product_categories")}"'
+        )
+        self.assertEqual(self.client.get(reverse("product_categories")).status_code, 403)
+        self.assertEqual(
+            self.client.get(
+                reverse("product_category_detail", args=[self.cat_base.slug])
+            ).status_code,
+            403,
+        )
+        self.assertNotContains(
+            self.client.get(reverse("product_detail", args=[self.prod_ca.slug])),
+            reverse("product_category_detail", args=[self.cat_base.slug]),
+        )
 
     def test_documents_library_preview_download_and_zip(self):
         resp = self.client.get(reverse("documents"))
@@ -1717,8 +1755,14 @@ class MasterDataAndCatalogManagementTests(TestCase):
         pkg.refresh_from_db()
         self.assertEqual(pkg.name, "20 L Canister")
 
-        # Customer cannot mutate categories or packaging
+        # Customer is not assigned view_productcategory and cannot view or mutate categories
+        self.assertFalse(self.customer.has_perm("portal.view_productcategory"))
         self.client.force_login(self.customer)
+        self.assertEqual(self.client.get(reverse("product_categories")).status_code, 403)
+        self.assertEqual(
+            self.client.get(reverse("product_category_detail", args=[cat.slug])).status_code,
+            403,
+        )
         self.assertEqual(
             self.client.post(reverse("product_category_create"), {}).status_code, 403
         )
@@ -3408,6 +3452,16 @@ class SluggedUrlTests(TestCase):
                 )
                 self.assertEqual(doc.slug, "terra-vega-sds-ca-sds")
 
+                reserved_cat = ProductCategory.objects.create(
+                    code="CREATE-CAT", name="create"
+                )
+                self.assertEqual(reserved_cat.slug, "create-item")
+                dup_cat = ProductCategory.objects.create(
+                    code="NUT-ALT", name="Nutrients"
+                )
+                self.assertEqual(self.category.slug, "nutrients")
+                self.assertEqual(dup_cat.slug, "nutrients-2")
+
                 pkg_url = reverse("product_packaging_detail", args=[pkg1.slug])
                 resp = self.client.get(f"{pkg_url}?product={p1.slug}")
                 self.assertEqual(resp.status_code, 200)
@@ -3421,8 +3475,26 @@ class SluggedUrlTests(TestCase):
                 self.assertNotContains(pkg_direct, "Back to Products")
                 self.assertNotContains(pkg_direct, "Packaging Variant")
 
+                cat_url = reverse("product_category_detail", args=[self.category.slug])
+                cat_from_prod = self.client.get(f"{cat_url}?product={p1.slug}")
+                self.assertEqual(cat_from_prod.status_code, 200)
+                self.assertContains(cat_from_prod, self.category.name)
+                self.assertContains(cat_from_prod, self.category.code)
+                self.assertContains(cat_from_prod, p1.name)
+                self.assertContains(cat_from_prod, f"Back to {p1.name}")
+                self.assertContains(cat_from_prod, reverse("product_categories"))
+
+                cat_direct = self.client.get(cat_url)
+                self.assertEqual(cat_direct.status_code, 200)
+                self.assertContains(cat_direct, reverse("product_categories"))
+                self.assertContains(cat_direct, "<span>Back</span>")
+
                 prod_detail = self.client.get(reverse("product_detail", args=[p1.slug]))
                 self.assertEqual(prod_detail.status_code, 200)
+                self.assertContains(
+                    prod_detail,
+                    f"{cat_url}?product={p1.slug}",
+                )
                 self.assertContains(prod_detail, "Assigned Packaging")
                 self.assertNotContains(prod_detail, "Assigned Packaging Variants")
                 self.assertNotContains(prod_detail, "+ Upload PDF")
@@ -3875,6 +3947,14 @@ class ProductCountryScopingAndMigrationTests(TestCase):
         self.assertNotContains(dm_nl_prods, "CANNA Bio GB")
         self.assertNotContains(dm_nl_prods, "Country Workspace")
         self.assertNotContains(self.client.get(reverse("product_categories")), "Bio Line")
+        self.assertContains(
+            self.client.get(reverse("product_category_detail", args=[cat_nl.slug])),
+            "CANNA Aqua NL",
+        )
+        self.assertEqual(
+            self.client.get(reverse("product_category_detail", args=[cat_gb.slug])).status_code,
+            404,
+        )
         self.assertNotContains(self.client.get(reverse("product_packaging")), "25 L UK Barrel")
         self.assertNotContains(self.client.get(reverse("documents")), "Bio GB SDS")
         # Attempting to force GB via query param yields empty (no leak)
