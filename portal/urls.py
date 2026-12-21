@@ -126,6 +126,11 @@ urlpatterns = [
         name="permissions_matrix_save",
     ),
     path("permissions/groups/create/", views.group_create_view, name="group_create"),
+    path(
+        "permissions/groups/<int:group_id>/delete/",
+        views.group_delete_view,
+        name="group_delete",
+    ),
     path("users/", views.users_view, name="users"),
     path("users/invite/", views.invite_user_view, name="invite_user"),
     path("users/create/", views.create_user_view, name="create_user"),
@@ -154,6 +159,28 @@ urlpatterns = [
     ),
 
     path("mail_config/", views.mail_config_view, name="mail_config"),
+    path("cron_jobs/", views.cron_jobs_view, name="cron_jobs"),
+    path(
+        "cron_jobs/<int:schedule_id>/edit/",
+        views.cron_schedule_edit_view,
+        name="cron_schedule_edit",
+    ),
+    path(
+        "cron_jobs/<int:schedule_id>/toggle/",
+        views.cron_schedule_toggle_view,
+        name="cron_schedule_toggle",
+    ),
+    path(
+        "cron_jobs/<int:schedule_id>/run-now/",
+        views.cron_schedule_run_now_view,
+        name="cron_schedule_run_now",
+    ),
+    path(
+        "cron_jobs/<int:schedule_id>/delete/",
+        views.cron_schedule_delete_view,
+        name="cron_schedule_delete",
+    ),
+    path("cron_jobs/ormq/purge/", views.cron_ormq_purge_view, name="cron_ormq_purge"),
     path("healthz/", views.healthz_view, name="healthz"),
 
 ]

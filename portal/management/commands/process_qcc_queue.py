@@ -3,8 +3,8 @@ from django.core.management.base import BaseCommand
 from portal.qcc_processor import (
     extract_non_empty_lines,
     parse_with_templates,
-    process_pending_queue,
 )
+from portal.tasks import run_process_qcc_queue
 
 
 class Command(BaseCommand):
@@ -34,7 +34,7 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(str(parsed)))
             return
 
-        processed, failed = process_pending_queue()
+        summary = run_process_qcc_queue()
         self.stdout.write(
-            self.style.SUCCESS(f"Queue processing complete: {processed} processed, {failed} failed.")
+            self.style.SUCCESS(f"Queue processing complete: {summary}")
         )

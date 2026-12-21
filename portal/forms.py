@@ -1,9 +1,12 @@
+import ast
 from urllib.parse import urlsplit
 
 from django import forms
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import Group
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.translation import gettext_lazy as _
+from django_q.models import Schedule, validate_cron
 
 from .models import (
     Country,
@@ -1442,4 +1445,212 @@ class IncomingMailConfigForm(forms.Form):
         if port is not None and not (1 <= port <= 65535):
             raise forms.ValidationError(_("IMAP port must be between 1 and 65535."))
         return value
+
+
+class ScheduleConfigForm(forms.Form):
+    """Form for editing existing Django Q2 scheduled jobs (task function stays fixed)."""
+
+    SCHEDULE_TYPE_CHOICES = (
+        (Schedule.MINUTES, _("Every N Minutes")),
+        (Schedule.HOURLY, _("Hourly")),
+        (Schedule.DAILY, _("Daily")),
+        (Schedule.WEEKLY, _("Weekly")),
+        (Schedule.CRON, _("Cron Expression")),
+        (Schedule.ONCE, _("Run Once")),
+    )
+    WEEKDAY_CHOICES = (
+        ("0", _("Monday")),
+        ("1", _("Tuesday")),
+        ("2", _("Wednesday")),
+        ("3", _("Thursday")),
+        ("4", _("Friday")),
+        ("5", _("Saturday")),
+        ("6", _("Sunday")),
+    )
+
+    name = forms.CharField(
+        label=_("Schedule Name"),
+        max_length=100,
+        required=True,
+        widget=forms.TextInput(
+            attrs={
+                "id": "id_schedule_name",
+                "placeholder": "e.g. QCC Email Poller",
+            }
+        ),
+    )
+    schedule_type = forms.ChoiceField(
+        label=_("Frequency Type"),
+        choices=SCHEDULE_TYPE_CHOICES,
+        initial=Schedule.MINUTES,
+        required=True,
+        widget=forms.Select(attrs={"id": "id_schedule_type"}),
+    )
+    minutes = forms.IntegerField(
+        label=_("Interval (Minutes)"),
+        required=False,
+        min_value=1,
+        max_value=1440,
+        initial=5,
+        widget=forms.NumberInput(
+            attrs={
+                "id": "id_schedule_minutes",
+                "min": "1",
+                "max": "1440",
+                "placeholder": "5",
+            }
+        ),
+    )
+    weekly_day = forms.ChoiceField(
+        label=_("Day of Week"),
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial="0",
+        widget=forms.Select(attrs={"id": "id_schedule_weekly_day"}),
+    )
+    run_time = forms.TimeField(
+        label=_("Run Time (UTC)"),
+        required=False,
+        input_formats=["%H:%M", "%H:%M:%S"],
+        widget=forms.TimeInput(
+            format="%H:%M",
+            attrs={
+                "id": "id_schedule_run_time",
+                "type": "time",
+            },
+        ),
+    )
+    cron = forms.CharField(
+        label=_("Cron Expression"),
+        max_length=100,
+        required=False,
+        widget=forms.TextInput(
+            attrs={
+                "id": "id_schedule_cron",
+                "placeholder": "*/5 * * * *",
+                "spellcheck": "false",
+            }
+        ),
+    )
+    next_run = forms.DateTimeField(
+        label=_("Next Execution Time (UTC)"),
+        required=False,
+        input_formats=[
+            "%Y-%m-%dT%H:%M",
+            "%Y-%m-%dT%H:%M:%S",
+            "%Y-%m-%d %H:%M:%S",
+            "%Y-%m-%d %H:%M",
+        ],
+        widget=forms.DateTimeInput(
+            format="%Y-%m-%dT%H:%M",
+            attrs={
+                "id": "id_schedule_next_run",
+                "type": "datetime-local",
+            },
+        ),
+    )
+    kwargs_text = forms.CharField(
+        label=_("Optional Keyword Arguments (Python dict)"),
+        required=False,
+        widget=forms.TextInput(
+            attrs={
+                "id": "id_schedule_kwargs",
+                "placeholder": "e.g. {'days': 30}",
+                "spellcheck": "false",
+            }
+        ),
+    )
+    is_active = forms.BooleanField(
+        label=_("Active (enabled in scheduler)"),
+        required=False,
+        initial=True,
+        widget=forms.CheckboxInput(attrs={"id": "id_schedule_is_active"}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _apply_input_classes(
+            self,
+            extra_classes={
+                "cron": "font-mono",
+                "kwargs_text": "font-mono",
+                "next_run": "font-mono",
+                "run_time": "font-mono",
+            },
+        )
+
+    def clean_name(self):
+        value = (self.cleaned_data.get("name") or "").strip()
+        if not value:
+            raise forms.ValidationError(_("Please enter a schedule name."))
+        return value
+
+    def clean_kwargs_text(self):
+        raw = (self.cleaned_data.get("kwargs_text") or "").strip()
+        if not raw:
+            return ""
+        try:
+            parsed = ast.literal_eval(raw)
+        except (SyntaxError, ValueError) as exc:
+            raise forms.ValidationError(
+                _("Enter a valid Python dictionary literal, e.g. {'days': 30}.")
+            ) from exc
+        if not isinstance(parsed, dict):
+            raise forms.ValidationError(_("Keyword arguments must be a dictionary."))
+        for k, v in parsed.items():
+            if not isinstance(k, str) or not k.isidentifier():
+                raise forms.ValidationError(
+                    _("Dictionary keys must be valid Python identifiers.")
+                )
+            if not isinstance(v, (str, int, float, bool)):
+                raise forms.ValidationError(
+                    _("Dictionary values must be strings, numbers, or booleans.")
+                )
+        return repr(parsed)
+
+    def clean(self):
+        cleaned = super().clean()
+        stype = cleaned.get("schedule_type")
+        minutes = cleaned.get("minutes")
+        run_time = cleaned.get("run_time")
+        weekly_day = cleaned.get("weekly_day")
+        cron_expr = (cleaned.get("cron") or "").strip()
+
+        if stype == Schedule.MINUTES:
+            if not minutes or minutes < 1:
+                self.add_error(
+                    "minutes",
+                    _("Enter an interval in minutes (1–1440) for 'Every N Minutes'."),
+                )
+            cleaned["cron"] = ""
+        elif stype == Schedule.DAILY:
+            if run_time is None:
+                self.add_error("run_time", _("Please select a daily run time."))
+            cleaned["minutes"] = None
+            cleaned["cron"] = ""
+        elif stype == Schedule.WEEKLY:
+            if weekly_day not in {str(i) for i in range(7)}:
+                self.add_error("weekly_day", _("Please select a day of the week."))
+            if run_time is None:
+                self.add_error("run_time", _("Please select a weekly run time."))
+            cleaned["minutes"] = None
+            cleaned["cron"] = ""
+        elif stype == Schedule.CRON:
+            if not cron_expr:
+                self.add_error(
+                    "cron",
+                    _("Enter a 5-field cron expression, e.g. */5 * * * *."),
+                )
+            else:
+                try:
+                    validate_cron(cron_expr)
+                except (DjangoValidationError, ValueError, ImportError) as exc:
+                    self.add_error("cron", str(exc))
+            cleaned["cron"] = cron_expr
+            cleaned["minutes"] = None
+        else:
+            cleaned["minutes"] = None
+            cleaned["cron"] = ""
+
+        return cleaned
 

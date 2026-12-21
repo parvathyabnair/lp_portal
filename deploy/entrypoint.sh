@@ -31,15 +31,24 @@ for attempt in range(1, 31):
         time.sleep(2)
 PY
 
-echo "Applying database migrations..."
-python manage.py migrate --noinput
+if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
+    echo "Applying database migrations..."
+    python manage.py migrate --noinput
+fi
 
-echo "Collecting static files..."
-python manage.py collectstatic --noinput
+if [ "${RUN_COLLECTSTATIC:-true}" = "true" ]; then
+    echo "Collecting static files..."
+    python manage.py collectstatic --noinput
+fi
 
 if [ "${RUN_SEED_PORTAL:-false}" = "true" ]; then
     echo "Running idempotent portal seed..."
     python manage.py seed_portal
+fi
+
+if [ "${RUN_SEED_SCHEDULES:-true}" = "true" ]; then
+    echo "Running idempotent Django Q2 schedule seed..."
+    python manage.py seed_schedules
 fi
 
 exec "$@"

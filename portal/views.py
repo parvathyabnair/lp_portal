@@ -1,3 +1,5 @@
+import ast
+from datetime import datetime, timedelta
 import imaplib
 import io
 import mimetypes
@@ -34,6 +36,8 @@ from django.utils.http import (
     urlsafe_base64_encode,
 )
 from django.views.decorators.http import require_POST
+from django_q.models import Failure, OrmQ, Schedule, Success, Task
+from django_q.tasks import async_task
 
 from .forms import (
     BatchQccUploadForm,
@@ -55,6 +59,7 @@ from .forms import (
     ProductForm,
     ProductPackagingForm,
     ProfileUpdateForm,
+    ScheduleConfigForm,
     is_bu_role_group,
     is_customer_role_group,
 )
@@ -433,9 +438,16 @@ def _user_display_role(user):
     return "Custom Permissions"
 
 
-_MANAGED_PERM_FILTER = Q(content_type__app_label="portal") | Q(
-    content_type__app_label="auth",
-    codename__in=("view_group", "change_group"),
+_MANAGED_PERM_FILTER = (
+    Q(content_type__app_label="portal")
+    | Q(
+        content_type__app_label="auth",
+        codename__in=("view_group", "change_group"),
+    )
+    | Q(
+        content_type__app_label="django_q",
+        codename__in=("view_schedule", "change_schedule", "delete_schedule"),
+    )
 )
 
 
@@ -486,6 +498,11 @@ def _assignable_groups_queryset(user, assignable_perms):
             or (
                 p.content_type.app_label == "auth"
                 and p.codename in ("view_group", "change_group")
+            )
+            or (
+                p.content_type.app_label == "django_q"
+                and p.codename
+                in ("view_schedule", "change_schedule", "delete_schedule")
             )
         }
         if group_managed_perm_ids.issubset(allowed_ids):
@@ -919,6 +936,11 @@ def _build_users_context(
             "open_modal": open_modal,
             "last_invite": last_invite,
             "search_query": search_query,
+            "selected_country_obj": (
+                Country.objects.filter(code=selected_country_code).first()
+                if selected_country_code != "all"
+                else None
+            ),
         }
     )
     return ctx
@@ -1744,8 +1766,14 @@ def invite_user_view(request):
         "email": invited_user.email,
         "url": invite_url,
     }
+    posted_country = (request.POST.get("country") or "all").strip()
+    redirect_country = (
+        posted_country
+        if posted_country == "all" or (country and country.code.upper() == posted_country.upper())
+        else "all"
+    )
     messages.success(request, f"Invitation sent to {invited_user.email}.")
-    return _users_redirect("invited", request.POST.get("country", "all"))
+    return _users_redirect("invited", redirect_country)
 
 
 @login_required
@@ -1811,8 +1839,15 @@ def create_user_view(request):
     if countries:
         new_user.countries.set(countries)
 
+    posted_country = (request.POST.get("country") or "all").strip()
+    assigned_codes = {c.code.upper() for c in countries} if countries else set()
+    redirect_country = (
+        posted_country
+        if posted_country == "all" or posted_country.upper() in assigned_codes
+        else "all"
+    )
     messages.success(request, f"Created user {new_user.email}.")
-    return _users_redirect("active", request.POST.get("country", "all"))
+    return _users_redirect("active", redirect_country)
 
 
 def _set_managed_user_permissions(target, selected_perms, assignable_perms, is_superuser):
@@ -3193,6 +3228,7 @@ PERMISSION_MATRIX_MODULES = [
     ("Activity Log", "view_activity_log", None, None, None, None),
     ("Outgoing Email Config", "view_outgoingmailconfig", "add_outgoingmailconfig", "change_outgoingmailconfig", "delete_outgoingmailconfig", None),
     ("Incoming Email Config", "view_incomingmailconfig", "add_incomingmailconfig", "change_incomingmailconfig", "delete_incomingmailconfig", None),
+    ("Cron & Background Jobs", "view_schedule", None, "change_schedule", "delete_schedule", None),
 ]
 
 
@@ -3255,10 +3291,14 @@ def _build_permissions_context(request, selected_group=None, group_form=None, op
         {
             "groups_list": groups,
             "selected_group": selected_group,
+            "selected_group_user_count": (
+                selected_group.user_set.count() if selected_group else 0
+            ),
             "matrix_rows": matrix_rows,
             "group_form": group_form or GroupCreateForm(),
             "open_modal": open_modal,
             "can_create_groups": request.user.is_superuser,
+            "can_delete_groups": request.user.is_superuser,
             "can_edit_permissions": can_edit_permissions,
         }
     )
@@ -3340,6 +3380,28 @@ def group_create_view(request):
 
     messages.success(request, f"Created group '{new_group.name}'.")
     return _permissions_redirect(new_group.pk)
+
+
+@login_required
+@require_POST
+def group_delete_view(request, group_id):
+    """Superuser-only endpoint to delete an unused Django Group role template."""
+    if not request.user.is_superuser:
+        raise PermissionDenied
+
+    target_group = get_object_or_404(Group, pk=group_id)
+    user_count = target_group.user_set.count()
+    if user_count > 0:
+        messages.error(
+            request,
+            f"Cannot delete role '{target_group.name}' while {user_count} user(s) are assigned to it.",
+        )
+        return _permissions_redirect(target_group.pk)
+
+    group_name = target_group.name
+    target_group.delete()
+    messages.success(request, f"Deleted role group '{group_name}'.")
+    return redirect("permissions_matrix")
 
 def _catalog_master_redirect(url_name, country="all"):
     if country and country != "all":
@@ -4528,6 +4590,351 @@ def mail_config_view(request):
         }
     )
     return render(request, "portal/mail_config.html", ctx)
+
+
+def _schedule_cadence_label(schedule: Schedule) -> str:
+    """Return a concise human-readable cadence description for a Django Q2 Schedule."""
+    if schedule.schedule_type == Schedule.MINUTES:
+        mins = schedule.minutes or 1
+        return f"Every {mins} min"
+    if schedule.schedule_type == Schedule.DAILY:
+        if schedule.next_run:
+            local_nr = timezone.localtime(schedule.next_run)
+            return f"Daily at {local_nr.strftime('%H:%M')} UTC"
+        return "Daily"
+    if schedule.schedule_type == Schedule.WEEKLY:
+        if schedule.next_run:
+            local_nr = timezone.localtime(schedule.next_run)
+            return f"Weekly · {local_nr.strftime('%a')} at {local_nr.strftime('%H:%M')} UTC"
+        return "Weekly"
+    if schedule.schedule_type == Schedule.CRON:
+        return f"Cron: {schedule.cron or '-'}"
+    return dict(Schedule.TYPE).get(schedule.schedule_type, schedule.schedule_type)
+
+
+def _to_aware_current_tz(dt: datetime | None) -> datetime | None:
+    """Ensure a datetime from a form input is timezone-aware in the active timezone."""
+    if dt is None:
+        return None
+    if timezone.is_naive(dt):
+        return timezone.make_aware(dt, timezone.get_current_timezone())
+    return dt
+
+
+def _resolve_next_run(
+    schedule: Schedule,
+    cleaned_data: dict,
+    *,
+    prev_type: str,
+    prev_cron: str | None,
+    prev_next_run: datetime | None,
+) -> datetime:
+    """Compute the next execution timestamp from the edited schedule cadence and time fields."""
+    tz = timezone.get_current_timezone()
+    now = timezone.localtime(timezone.now(), tz)
+    stype = cleaned_data["schedule_type"]
+    submitted_next = _to_aware_current_tz(cleaned_data.get("next_run"))
+    run_time = cleaned_data.get("run_time")
+
+    if stype == Schedule.DAILY and run_time is not None:
+        base_date = (
+            timezone.localtime(submitted_next, tz).date()
+            if submitted_next
+            else now.date()
+        )
+        if base_date < now.date():
+            base_date = now.date()
+        candidate = timezone.make_aware(datetime.combine(base_date, run_time), tz)
+        if candidate <= now:
+            candidate += timedelta(days=1)
+        return candidate
+
+    if stype == Schedule.WEEKLY and run_time is not None:
+        target_day = int(cleaned_data["weekly_day"])
+        base_date = (
+            timezone.localtime(submitted_next, tz).date()
+            if submitted_next
+            else now.date()
+        )
+        if base_date < now.date():
+            base_date = now.date()
+        days_ahead = (target_day - base_date.weekday()) % 7
+        candidate_date = base_date + timedelta(days=days_ahead)
+        candidate = timezone.make_aware(datetime.combine(candidate_date, run_time), tz)
+        if candidate <= now:
+            candidate += timedelta(days=7)
+        return candidate
+
+    if stype == Schedule.CRON:
+        prev_minute = (
+            timezone.localtime(prev_next_run, tz).replace(second=0, microsecond=0)
+            if prev_next_run
+            else None
+        )
+        submitted_minute = (
+            timezone.localtime(submitted_next, tz).replace(second=0, microsecond=0)
+            if submitted_next
+            else None
+        )
+        if submitted_next is not None and submitted_minute != prev_minute:
+            return submitted_next
+        if prev_type != Schedule.CRON or prev_cron != schedule.cron or submitted_next is None:
+            return schedule.calculate_next_run()
+        return submitted_next
+
+    if submitted_next is not None:
+        return submitted_next
+    return timezone.now()
+
+
+def _build_cron_jobs_context(
+    request,
+    *,
+    schedule_form=None,
+    open_modal: str = "",
+    editing_schedule: Schedule | None = None,
+):
+    """Build template context for the Cron & Background Jobs management screen."""
+    ctx = _shell_context(request, "cron_jobs")
+    can_edit = request.user.has_perm("django_q.change_schedule")
+    can_delete = request.user.has_perm("django_q.delete_schedule")
+
+    schedules = list(Schedule.objects.order_by("next_run", "id"))
+    task_ids = [s.task for s in schedules if s.task]
+    tasks_by_id = {
+        t.id: t for t in Task.objects.filter(id__in=task_ids)
+    } if task_ids else {}
+
+    schedule_rows = []
+    active_count = 0
+    for sched in schedules:
+        is_active = sched.repeats != 0
+        if is_active:
+            active_count += 1
+        last_task = tasks_by_id.get(sched.task) if sched.task else None
+        local_nr = timezone.localtime(sched.next_run) if sched.next_run else None
+        schedule_rows.append(
+            {
+                "schedule": sched,
+                "cadence_label": _schedule_cadence_label(sched),
+                "is_active": is_active,
+                "last_task": last_task,
+                "kwargs_text": sched.kwargs or "",
+                "next_run_input": local_nr.strftime("%Y-%m-%dT%H:%M") if local_nr else "",
+                "run_time_input": local_nr.strftime("%H:%M") if local_nr else "02:00",
+                "weekly_day_input": str(local_nr.weekday()) if local_nr else "0",
+            }
+        )
+
+    tab = request.GET.get("tab", "all")
+    if tab not in ("all", "success", "failed", "queued"):
+        tab = "all"
+
+    if tab == "success":
+        recent_tasks = list(Success.objects.order_by("-stopped")[:30])
+    elif tab == "failed":
+        recent_tasks = list(Failure.objects.order_by("-stopped")[:30])
+    else:
+        recent_tasks = list(Task.objects.order_by("-stopped")[:30])
+
+    retry_seconds = int(getattr(settings, "Q_CLUSTER", {}).get("retry", 600))
+    stale_cutoff = timezone.now() - timedelta(seconds=retry_seconds)
+    queued_items = list(OrmQ.objects.order_by("lock", "id")[:50])
+    queued_count = OrmQ.objects.count()
+    stale_queued_count = OrmQ.objects.filter(lock__lt=stale_cutoff).count()
+
+    ctx.update(
+        {
+            "can_edit_schedule": can_edit,
+            "can_delete_schedule": can_delete,
+            "schedule_rows": schedule_rows,
+            "total_schedules": len(schedules),
+            "active_schedules": active_count,
+            "queued_count": queued_count,
+            "stale_queued_count": stale_queued_count,
+            "queued_items": queued_items,
+            "success_count": Success.objects.count(),
+            "failure_count": Failure.objects.count(),
+            "recent_tasks": recent_tasks,
+            "active_tab": tab,
+            "schedule_form": schedule_form or ScheduleConfigForm(),
+            "open_modal": open_modal,
+            "editing_schedule_id": str(editing_schedule.pk) if editing_schedule else "",
+            "editing_schedule_func": editing_schedule.func if editing_schedule else "",
+            "q_cluster_cfg": getattr(settings, "Q_CLUSTER", {}),
+            "stale_cutoff": stale_cutoff,
+        }
+    )
+    return ctx
+
+
+@login_required
+def cron_jobs_view(request):
+    """Display Django Q2 scheduled jobs, broker queue state, and execution history."""
+    if not request.user.has_perm("django_q.view_schedule"):
+        raise PermissionDenied("You do not have permission to view cron schedules.")
+    return render(request, "portal/cron_jobs.html", _build_cron_jobs_context(request))
+
+
+@login_required
+@require_POST
+def cron_schedule_edit_view(request, schedule_id):
+    """Update cadence, run time, next execution time, and active state for an existing Schedule."""
+    if not request.user.has_perm("django_q.change_schedule"):
+        raise PermissionDenied("You do not have permission to edit cron schedules.")
+    schedule = get_object_or_404(Schedule, pk=schedule_id)
+
+    form = ScheduleConfigForm(request.POST)
+    if not form.is_valid():
+        return render(
+            request,
+            "portal/cron_jobs.html",
+            _build_cron_jobs_context(
+                request,
+                schedule_form=form,
+                open_modal="schedule-dialog",
+                editing_schedule=schedule,
+            ),
+        )
+
+    cd = form.cleaned_data
+    prev_type = schedule.schedule_type
+    prev_cron = schedule.cron
+    prev_next_run = schedule.next_run
+
+    schedule.name = cd["name"]
+    schedule.schedule_type = cd["schedule_type"]
+    schedule.minutes = cd["minutes"]
+    schedule.cron = cd["cron"] or None
+    schedule.kwargs = cd["kwargs_text"] or None
+    schedule.repeats = -1 if cd["is_active"] else 0
+    schedule.next_run = _resolve_next_run(
+        schedule,
+        cd,
+        prev_type=prev_type,
+        prev_cron=prev_cron,
+        prev_next_run=prev_next_run,
+    )
+    schedule.save()
+    messages.success(request, f"Schedule '{schedule.name or schedule.func}' updated.")
+    return redirect("cron_jobs")
+
+
+@login_required
+@require_POST
+def cron_schedule_toggle_view(request, schedule_id):
+    """Activate or deactivate an existing Django Q2 Schedule via its repeats counter."""
+    if not request.user.has_perm("django_q.change_schedule"):
+        raise PermissionDenied("You do not have permission to update cron schedules.")
+    schedule = get_object_or_404(Schedule, pk=schedule_id)
+    if schedule.repeats == 0:
+        schedule.repeats = -1
+        now = timezone.now()
+        if schedule.schedule_type == Schedule.CRON:
+            schedule.next_run = schedule.calculate_next_run()
+        elif schedule.next_run is None or schedule.next_run <= now:
+            if schedule.schedule_type == Schedule.DAILY and schedule.next_run is not None:
+                local_prev = timezone.localtime(schedule.next_run)
+                local_now = timezone.localtime(now)
+                candidate = local_now.replace(
+                    hour=local_prev.hour,
+                    minute=local_prev.minute,
+                    second=0,
+                    microsecond=0,
+                )
+                if candidate <= local_now:
+                    candidate += timedelta(days=1)
+                schedule.next_run = candidate
+            elif schedule.schedule_type == Schedule.WEEKLY and schedule.next_run is not None:
+                local_prev = timezone.localtime(schedule.next_run)
+                local_now = timezone.localtime(now)
+                days_ahead = (local_prev.weekday() - local_now.weekday()) % 7
+                candidate = (local_now + timedelta(days=days_ahead)).replace(
+                    hour=local_prev.hour,
+                    minute=local_prev.minute,
+                    second=0,
+                    microsecond=0,
+                )
+                if candidate <= local_now:
+                    candidate += timedelta(days=7)
+                schedule.next_run = candidate
+            else:
+                schedule.next_run = now
+        schedule.save()
+        messages.success(request, f"Schedule '{schedule.name or schedule.func}' activated.")
+    else:
+        schedule.repeats = 0
+        schedule.save(update_fields=["repeats"])
+        messages.success(request, f"Schedule '{schedule.name or schedule.func}' deactivated.")
+    return redirect("cron_jobs")
+
+
+@login_required
+@require_POST
+def cron_schedule_run_now_view(request, schedule_id):
+    """Enqueue an immediate asynchronous execution for an existing Schedule."""
+    if not request.user.has_perm("django_q.change_schedule"):
+        raise PermissionDenied("You do not have permission to trigger cron schedules.")
+    schedule = get_object_or_404(Schedule, pk=schedule_id)
+    if not schedule.func:
+        raise PermissionDenied("Schedule has no configured task function.")
+
+    task_kwargs = {}
+    if schedule.kwargs:
+        try:
+            parsed = ast.literal_eval(schedule.kwargs)
+            if isinstance(parsed, dict):
+                task_kwargs = parsed
+        except (SyntaxError, ValueError):
+            task_kwargs = {}
+
+    task_id = async_task(
+        schedule.func,
+        group=schedule.name or str(schedule.pk),
+        **task_kwargs,
+    )
+    schedule.task = task_id
+    schedule.save(update_fields=["task"])
+    messages.success(
+        request,
+        f"Queued immediate run for '{schedule.name or schedule.func}' (task {task_id[:8]}).",
+    )
+    return redirect("cron_jobs")
+
+
+@login_required
+@require_POST
+def cron_schedule_delete_view(request, schedule_id):
+    """Delete a Django Q2 Schedule."""
+    if not request.user.has_perm("django_q.delete_schedule"):
+        raise PermissionDenied("You do not have permission to delete cron schedules.")
+    schedule = get_object_or_404(Schedule, pk=schedule_id)
+    label = schedule.name or schedule.func
+    schedule.delete()
+    messages.success(request, f"Schedule '{label}' deleted.")
+    return redirect("cron_jobs")
+
+
+@login_required
+@require_POST
+def cron_ormq_purge_view(request):
+    """Remove stale or specific orphaned OrmQ broker items when manual recovery is needed."""
+    if not request.user.has_perm("django_q.delete_schedule"):
+        raise PermissionDenied("You do not have permission to manage broker queue items.")
+    ormq_id = (request.POST.get("ormq_id") or "").strip()
+    if ormq_id:
+        item = get_object_or_404(OrmQ, pk=ormq_id)
+        item.delete()
+        messages.success(request, f"Removed queued task #{ormq_id} from OrmQ broker.")
+    else:
+        retry_seconds = int(getattr(settings, "Q_CLUSTER", {}).get("retry", 600))
+        stale_cutoff = timezone.now() - timedelta(seconds=retry_seconds)
+        deleted_count, _ = OrmQ.objects.filter(lock__lt=stale_cutoff).delete()
+        messages.success(
+            request,
+            f"Purged {deleted_count} stale locked task(s) from OrmQ broker.",
+        )
+    return redirect(f"{reverse('cron_jobs')}?tab=queued")
 
 
 def healthz_view(request):
