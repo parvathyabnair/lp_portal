@@ -13,6 +13,7 @@ from .models import (
     IncomingMailConfig,
     LegalEntity,
     OutgoingMailConfig,
+    PortalSettings,
     Product,
     ProductCategory,
     ProductCountry,
@@ -217,27 +218,58 @@ class IncomingMailConfigAdmin(admin.ModelAdmin):
     search_fields = ("name", "username", "url")
 
 
+@admin.register(PortalSettings)
+class PortalSettingsAdmin(admin.ModelAdmin):
+    """Singleton admin for General Settings group mappings."""
+
+    list_display = ("default_customer_group", "updated_at", "updated_by")
+    filter_horizontal = ("weekly_qcc_mail_groups", "weekly_other_doc_mail_groups")
+
+    def has_add_permission(self, request):
+        if PortalSettings.objects.exists():
+            return False
+        return super().has_add_permission(request)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
 admin.site.unregister(Group)
 
 
 @admin.register(Group)
 class GroupAdmin(BaseGroupAdmin):
-    """Prevent deletion of role groups that still have assigned users."""
+    """Prevent deletion of role groups that still have users or General Settings links."""
 
     def has_delete_permission(self, request, obj=None):
-        if obj is not None and obj.user_set.exists():
+        if obj is not None and (
+            obj.user_set.exists() or PortalSettings.referencing_labels_for_group(obj)
+        ):
             return False
         return super().has_delete_permission(request, obj=obj)
 
     def delete_queryset(self, request, queryset):
-        blocked = [g for g in queryset if g.user_set.exists()]
-        if blocked:
-            names = ", ".join(g.name for g in blocked)
+        blocked_users = []
+        blocked_settings = []
+        allowed_pks = []
+        for grp in queryset:
+            if grp.user_set.exists():
+                blocked_users.append(grp.name)
+            elif PortalSettings.referencing_labels_for_group(grp):
+                blocked_settings.append(grp.name)
+            else:
+                allowed_pks.append(grp.pk)
+        if blocked_users:
             self.message_user(
                 request,
-                f"Cannot delete group(s) with assigned users: {names}.",
+                f"Cannot delete group(s) with assigned users: {', '.join(blocked_users)}.",
                 level=messages.ERROR,
             )
-            queryset = queryset.exclude(pk__in=[g.pk for g in blocked])
-        if queryset.exists():
-            super().delete_queryset(request, queryset)
+        if blocked_settings:
+            self.message_user(
+                request,
+                f"Cannot delete group(s) referenced in General Settings: {', '.join(blocked_settings)}.",
+                level=messages.ERROR,
+            )
+        if allowed_pks:
+            super().delete_queryset(request, queryset.filter(pk__in=allowed_pks))

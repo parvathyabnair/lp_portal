@@ -24,6 +24,7 @@ from .models import (
     IncomingMailConfig,
     LegalEntity,
     OutgoingMailConfig,
+    PortalSettings,
     Product,
     ProductCategory,
     ProductCountry,
@@ -4291,6 +4292,20 @@ class DjangoQ2CronTests(TestCase):
         sched.refresh_from_db()
         self.assertEqual(sched.task, "abc12345deadbeef")
 
+        preserve_resp = self.client.post(
+            reverse("cron_schedule_edit", args=[sched.pk]),
+            {
+                "name": "QCC Interval Preserved",
+                "schedule_type": "I",
+                "minutes": 20,
+                "is_active": "on",
+            },
+        )
+        self.assertRedirects(preserve_resp, reverse("cron_jobs"))
+        sched.refresh_from_db()
+        self.assertEqual(sched.minutes, 20)
+        self.assertEqual(sched.kwargs, "{'days': 14}")
+
         # Delete schedule
         del_resp = self.client.post(reverse("cron_schedule_delete", args=[sched.pk]))
         self.assertRedirects(del_resp, reverse("cron_jobs"))
@@ -4317,10 +4332,200 @@ class DjangoQ2CronTests(TestCase):
         self.assertTrue(OrmQ.objects.filter(pk=fresh_row.pk).exists())
 
     def test_seed_schedules_is_idempotent(self):
+        from portal.tasks import (
+            _LOCK_PROCESS_QCC,
+            _LOCK_WEEKLY_STATUS_MAILS,
+            run_weekly_status_mails,
+        )
+
         call_command("seed_schedules")
-        self.assertEqual(self.Schedule.objects.count(), 2)
+        self.assertEqual(self.Schedule.objects.count(), 3)
+        weekly = self.Schedule.objects.get(func="portal.tasks.run_weekly_status_mails")
+        self.assertEqual(weekly.schedule_type, self.Schedule.WEEKLY)
+        self.assertEqual(weekly.repeats, -1)
+        self.assertNotEqual(_LOCK_WEEKLY_STATUS_MAILS, _LOCK_PROCESS_QCC)
+        self.assertIn("no_groups_configured", run_weekly_status_mails())
         call_command("seed_schedules")
-        self.assertEqual(self.Schedule.objects.count(), 2)
+        self.assertEqual(self.Schedule.objects.count(), 3)
+
+    def test_weekly_status_mails_scoping_tables_and_single_email(self):
+        from portal.tasks import run_weekly_status_mails, send_weekly_status_mails
+
+        call_command("seed_portal")
+        ca = Country.objects.get(code="CA")
+        de = Country.objects.get(code="DE")
+        sds_type = DocumentType.objects.get(code="SDS")
+        cat = ProductCategory.objects.create(code="NUTRIENTS", name="Nutrients")
+        cat.countries.add(ca)
+        prod = Product.objects.create(
+            name="CANNA Terra Vega",
+            category=cat,
+        )
+        ProductCountry.objects.create(product=prod, country=ca, is_published=True)
+        pkg = ProductPackaging.objects.create(code="1L-BTL", name="1L Bottle")
+        pkg.countries.add(ca)
+
+        uploader = User.objects.create_user(
+            email="uploader@canna.com",
+            password="Password123!",
+            first_name="Liam",
+            last_name="Uploader",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+
+        # Last-week QCC items (one processed, one failed with failure_reason) + 1 older (>7d)
+        qcc_ok = BatchUploadQueue.objects.create(
+            filename="QCC_OK_2410.pdf",
+            file=SimpleUploadedFile("QCC_OK_2410.pdf", b"%PDF-1.4\n"),
+            status=BatchUploadQueue.Status.PROCESSED,
+            extracted_batch_number="B2410",
+            matched_product=prod,
+        )
+        qcc_fail = BatchUploadQueue.objects.create(
+            filename="QCC_BAD_2411.pdf",
+            file=SimpleUploadedFile("QCC_BAD_2411.pdf", b"%PDF-1.4\n"),
+            status=BatchUploadQueue.Status.FAILED,
+            extracted_batch_number="B2411",
+            failure_reason="Missing matching product",
+        )
+        qcc_old = BatchUploadQueue.objects.create(
+            filename="QCC_OLD_1000.pdf",
+            file=SimpleUploadedFile("QCC_OLD_1000.pdf", b"%PDF-1.4\n"),
+            status=BatchUploadQueue.Status.PROCESSED,
+            extracted_batch_number="B1000",
+        )
+        old_dt = timezone.now() - timedelta(days=10)
+        BatchUploadQueue.objects.filter(pk=qcc_old.pk).update(created_at=old_dt)
+
+        # Last-week Other Document + 1 older (>7d)
+        doc_recent = Document.objects.create(
+            title="Terra Vega Safety Sheet",
+            doc_type=sds_type,
+            product=prod,
+            package=pkg,
+            country=ca,
+            file=SimpleUploadedFile("terra_sds.pdf", b"%PDF-1.4\n"),
+            status=Document.Status.PUBLISHED,
+            published_at=timezone.now(),
+            created_by=uploader,
+        )
+        doc_de = Document.objects.create(
+            title="Germany Safety Sheet",
+            doc_type=sds_type,
+            country=de,
+            file=SimpleUploadedFile("de_sds.pdf", b"%PDF-1.4\n"),
+            status=Document.Status.PUBLISHED,
+            published_at=timezone.now(),
+            created_by=uploader,
+        )
+        doc_old = Document.objects.create(
+            title="Legacy Safety Sheet",
+            doc_type=sds_type,
+            product=prod,
+            country=ca,
+            file=SimpleUploadedFile("legacy_sds.pdf", b"%PDF-1.4\n"),
+            status=Document.Status.PENDING_REVIEW,
+            created_by=uploader,
+        )
+        Document.objects.filter(pk=doc_old.pk).update(created_at=old_dt)
+
+        qcc_group = Group.objects.create(name="Weekly QCC Recipients")
+        other_group = Group.objects.create(name="Weekly Other Recipients")
+        cfg = PortalSettings.get_solo()
+        cfg.weekly_qcc_mail_groups.set([qcc_group])
+        cfg.weekly_other_doc_mail_groups.set([other_group])
+
+        user_qcc_only = User.objects.create_user(
+            email="qcc-only@canna.com",
+            password="Password123!",
+            first_name="QccOnly",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        user_qcc_only.groups.add(qcc_group)
+
+        user_other_only = User.objects.create_user(
+            email="other-only@canna.com",
+            password="Password123!",
+            first_name="OtherOnly",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        user_other_only.groups.add(other_group)
+        user_other_only.countries.add(ca)
+
+        user_both = User.objects.create_user(
+            email="both-access@canna.com",
+            password="Password123!",
+            first_name="BothAccess",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        user_both.groups.add(qcc_group, other_group)
+        view_all_perm = Permission.objects.get(
+            content_type__app_label="portal", codename="view_all_entities"
+        )
+        user_both.user_permissions.add(view_all_perm)
+
+        # Inactive user must be skipped
+        user_inactive = User.objects.create_user(
+            email="inactive-weekly@canna.com",
+            password="Password123!",
+            status=User.Status.PENDING_APPROVAL,
+            is_active=False,
+        )
+        user_inactive.groups.add(qcc_group, other_group)
+
+        mail.outbox.clear()
+        result_str = run_weekly_status_mails()
+        self.assertIn("sent=3, failed=0, qcc_items=2, other_docs=2", result_str)
+        self.assertEqual(len(mail.outbox), 3)
+
+        by_to = {msg.to[0]: msg for msg in mail.outbox}
+        self.assertNotIn("inactive-weekly@canna.com", by_to)
+
+        # QCC-only user receives QCC rows + failure reason, never Other Docs
+        qcc_msg = by_to["qcc-only@canna.com"]
+        qcc_html = qcc_msg.alternatives[0][0]
+        self.assertIn("QCC_OK_2410.pdf", qcc_html)
+        self.assertIn("QCC_BAD_2411.pdf", qcc_html)
+        self.assertIn("Missing matching product", qcc_html)
+        self.assertNotIn("QCC_OLD_1000.pdf", qcc_html)
+        self.assertNotIn("Terra Vega Safety Sheet", qcc_html)
+
+        # Other-only user (CA only) receives CA doc, never DE doc, Legacy doc, or QCC rows
+        other_msg = by_to["other-only@canna.com"]
+        other_html = other_msg.alternatives[0][0]
+        self.assertIn("Terra Vega Safety Sheet", other_html)
+        self.assertIn("SDS", other_html)
+        self.assertIn("CANNA Terra Vega", other_html)
+        self.assertIn("Canada (CA)", other_html)
+        self.assertIn("Liam Uploader", other_html)
+        self.assertIn("Published", other_html)
+        self.assertNotIn("Germany Safety Sheet", other_html)
+        self.assertNotIn("Legacy Safety Sheet", other_html)
+        self.assertNotIn("QCC_OK_2410.pdf", other_html)
+
+        # Global user in BOTH groups receives QCC + CA + DE docs in ONE single email
+        both_msg = by_to["both-access@canna.com"]
+        both_html = both_msg.alternatives[0][0]
+        self.assertIn("QCC_OK_2410.pdf", both_html)
+        self.assertIn("Missing matching product", both_html)
+        self.assertIn("Terra Vega Safety Sheet", both_html)
+        self.assertIn("Germany Safety Sheet", both_html)
+        self.assertEqual(len(both_msg.alternatives), 1)
+        self.assertEqual(both_msg.alternatives[0][1], "text/html")
+
+        # SMTP error on one recipient does not stop remaining recipients
+        def _flaky_send(recipient_email, subject, message, *, html_message=None, fail_silently=True):
+            if recipient_email == "other-only@canna.com":
+                raise RuntimeError("Simulated SMTP failure")
+
+        with patch("portal.tasks.send_portal_email", side_effect=_flaky_send):
+            summary = send_weekly_status_mails(days=7)
+        self.assertEqual(summary["sent"], 2)
+        self.assertEqual(summary["failed"], 1)
 
     def test_fetch_qcc_emails_job_isolates_single_bad_email(self):
         from email.message import EmailMessage
@@ -4368,3 +4573,127 @@ class DjangoQ2CronTests(TestCase):
         self.assertEqual(summary["processed"], 1)
         self.assertEqual(BatchUploadQueue.objects.count(), 1)
         self.assertEqual(BatchUploadQueue.objects.first().filename, "good_qcc.pdf")
+
+
+class GeneralSettingsTests(TestCase):
+    """Tests for singleton PortalSettings, General Settings UI, dynamic role matching, and delete guards."""
+
+    def setUp(self):
+        self.superuser = User.objects.create_superuser(
+            email="gs-admin@canna.com",
+            password="Password123!",
+        )
+
+    def test_seed_portal_initializes_default_customer_group_and_sidebar_menu(self):
+        call_command("seed_portal")
+        cfg = PortalSettings.get_solo()
+        customer_grp = Group.objects.get(name="Customer (LP User)")
+        self.assertEqual(cfg.default_customer_group, customer_grp)
+
+        self.client.force_login(self.superuser)
+        resp = self.client.get(reverse("general_settings"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "General Settings")
+        self.assertContains(resp, "General Configuration")
+        self.assertContains(resp, "Email Configuration")
+        self.assertContains(resp, "Cron &amp; Jobs")
+        self.assertContains(resp, reverse("general_settings"))
+        self.assertContains(resp, reverse("mail_config"))
+        self.assertContains(resp, reverse("cron_jobs"))
+
+    def test_save_general_settings_updates_customer_role_behavior_without_hardcoding(self):
+        from .forms import CreateUserForm, is_customer_role_group
+
+        call_command("seed_portal")
+        custom_customer = Group.objects.create(name="Distributor Partner")
+        dm_grp = Group.objects.get(name="DM Role")
+        bu_grp = Group.objects.get(name="BU User")
+
+        self.client.force_login(self.superuser)
+        resp = self.client.post(
+            reverse("general_settings"),
+            {
+                "default_customer_group": str(custom_customer.pk),
+                "weekly_qcc_mail_groups": [str(dm_grp.pk), str(bu_grp.pk)],
+                "weekly_other_doc_mail_groups": [str(dm_grp.pk)],
+            },
+            follow=True,
+        )
+        self.assertRedirects(resp, reverse("general_settings"))
+        self.assertContains(resp, "General settings updated.")
+
+        cfg = PortalSettings.get_solo()
+        self.assertEqual(cfg.default_customer_group, custom_customer)
+        self.assertEqual(
+            set(cfg.weekly_qcc_mail_groups.values_list("pk", flat=True)),
+            {dm_grp.pk, bu_grp.pk},
+        )
+        self.assertEqual(
+            set(cfg.weekly_other_doc_mail_groups.values_list("pk", flat=True)),
+            {dm_grp.pk},
+        )
+
+        # Dynamic customer role check now matches configured custom group rather than old name
+        orig_customer = Group.objects.get(name="Customer (LP User)")
+        self.assertTrue(is_customer_role_group(custom_customer))
+        self.assertFalse(is_customer_role_group(orig_customer))
+
+        form = CreateUserForm(
+            data={
+                "company_name": "Partner Co",
+                "email": "partner@canna.com",
+                "role": str(custom_customer.pk),
+                "password": "Password123!",
+                "countries": ["CA", "DE"],
+            }
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("countries", form.errors)
+
+    def test_permissions_and_group_delete_guard_for_general_settings(self):
+        from django.contrib import admin
+        from django.test import RequestFactory
+
+        call_command("seed_portal")
+        viewer = User.objects.create_user(
+            email="gs-viewer@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.client.force_login(viewer)
+        self.assertEqual(self.client.get(reverse("general_settings")).status_code, 403)
+
+        view_perm = Permission.objects.get(
+            content_type__app_label="portal", codename="view_portalsettings"
+        )
+        viewer.user_permissions.add(view_perm)
+        viewer_get = self.client.get(reverse("general_settings"))
+        self.assertEqual(viewer_get.status_code, 200)
+        self.assertNotContains(viewer_get, "Save General Settings")
+        self.assertEqual(self.client.post(reverse("general_settings"), {}).status_code, 403)
+
+        # Referenced group in General Settings cannot be deleted via UI or Django Admin
+        self.client.force_login(self.superuser)
+        mail_only_role = Group.objects.create(name="Weekly Digest Recipient")
+        cfg = PortalSettings.get_solo()
+        cfg.weekly_qcc_mail_groups.add(mail_only_role)
+
+        matrix_resp = self.client.get(
+            reverse("permissions_matrix"), {"group": mail_only_role.pk}
+        )
+        self.assertContains(matrix_resp, "assigned in General Settings")
+        self.assertContains(matrix_resp, "Weekly QCC Mail Group")
+
+        del_resp = self.client.post(
+            reverse("group_delete", args=[mail_only_role.pk]),
+            follow=True,
+        )
+        self.assertTrue(Group.objects.filter(pk=mail_only_role.pk).exists())
+        self.assertContains(del_resp, "assigned in General Settings")
+
+        group_admin = admin.site._registry[Group]
+        rf = RequestFactory()
+        req = rf.post("/admin/auth/group/")
+        req.user = self.superuser
+        self.assertFalse(group_admin.has_delete_permission(req, mail_only_role))

@@ -155,32 +155,50 @@
         </a>
         {% endif %}
 
-        {% if perms.portal.view_outgoingmailconfig or perms.portal.view_incomingmailconfig %}
-        <a href="{% url 'mail_config' %}" {% if active_section == "mail_config" %}aria-current="page"{% endif %}
-          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'mail_config' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
-          <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'mail_config' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-            stroke-linejoin="round" aria-hidden="true">
-            <rect width="20" height="16" x="2" y="4" rx="2" />
-            <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
-          </svg>
-          <span class="truncate">Email Configuration</span>
-        </a>
-        {% endif %}
+        {% if perms.portal.view_portalsettings or perms.portal.change_portalsettings or perms.portal.view_outgoingmailconfig or perms.portal.view_incomingmailconfig or perms.django_q.view_schedule %}
+        {% with in_settings=active_section|default:'' %}
+        <details class="group/settings" {% if in_settings == 'general_settings' or in_settings == 'mail_config' or in_settings == 'cron_jobs' %}open{% endif %}>
+          <summary
+            class="list-none w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer select-none {% if in_settings == 'general_settings' or in_settings == 'mail_config' or in_settings == 'cron_jobs' %}bg-teal-50/70 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+            <span class="flex items-center gap-3 min-w-0">
+              <svg
+                class="w-4 h-4 shrink-0 {% if in_settings == 'general_settings' or in_settings == 'mail_config' or in_settings == 'cron_jobs' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+                viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                stroke-linejoin="round" aria-hidden="true">
+                <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              <span class="truncate">General Settings</span>
+            </span>
+            <svg class="w-4 h-4 shrink-0 text-slate-400 transition-transform group-open/settings:rotate-90" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m9 18 6-6-6-6" />
+            </svg>
+          </summary>
 
-        {% if perms.django_q.view_schedule %}
-        <a href="{% url 'cron_jobs' %}" {% if active_section == "cron_jobs" %}aria-current="page"{% endif %}
-          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'cron_jobs' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
-          <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'cron_jobs' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-            stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="10" />
-            <polyline points="12 6 12 12 16 14" />
-          </svg>
-          <span class="truncate">Cron &amp; Jobs</span>
-        </a>
+          <div class="mt-1 ml-4 pl-3 border-l border-slate-200 space-y-1">
+            {% if perms.portal.view_portalsettings or perms.portal.change_portalsettings %}
+            <a href="{% url 'general_settings' %}" {% if active_section == "general_settings" %}aria-current="page"{% endif %}
+              class="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'general_settings' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+              <span class="truncate">General Configuration</span>
+            </a>
+            {% endif %}
+
+            {% if perms.portal.view_outgoingmailconfig or perms.portal.view_incomingmailconfig %}
+            <a href="{% url 'mail_config' %}" {% if active_section == "mail_config" %}aria-current="page"{% endif %}
+              class="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'mail_config' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+              <span class="truncate">Email Configuration</span>
+            </a>
+            {% endif %}
+
+            {% if perms.django_q.view_schedule %}
+            <a href="{% url 'cron_jobs' %}" {% if active_section == "cron_jobs" %}aria-current="page"{% endif %}
+              class="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'cron_jobs' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+              <span class="truncate">Cron &amp; Jobs</span>
+            </a>
+            {% endif %}
+          </div>
+        </details>
+        {% endwith %}
         {% endif %}
 
         {% if perms.portal.view_user %}
@@ -300,19 +318,30 @@
                 &amp; Countries</a>
             </li>
             {% endif %}
+            {% if perms.portal.view_portalsettings or perms.portal.change_portalsettings or perms.portal.view_outgoingmailconfig or perms.portal.view_incomingmailconfig or perms.django_q.view_schedule %}
+            <li class="pt-2 pb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              General Settings
+            </li>
+            {% if perms.portal.view_portalsettings or perms.portal.change_portalsettings %}
+            <li>
+              <a href="{% url 'general_settings' %}" {% if active_section == 'general_settings' %}aria-current="page"{% endif %}
+                class="block pl-5 pr-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'general_settings' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">General Configuration</a>
+            </li>
+            {% endif %}
             {% if perms.portal.view_outgoingmailconfig or perms.portal.view_incomingmailconfig %}
             <li>
               <a href="{% url 'mail_config' %}" {% if active_section == 'mail_config' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'mail_config' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Email
+                class="block pl-5 pr-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'mail_config' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Email
                 Configuration</a>
             </li>
             {% endif %}
             {% if perms.django_q.view_schedule %}
             <li>
               <a href="{% url 'cron_jobs' %}" {% if active_section == 'cron_jobs' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'cron_jobs' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Cron
+                class="block pl-5 pr-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'cron_jobs' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Cron
                 &amp; Jobs</a>
             </li>
+            {% endif %}
             {% endif %}
             {% if perms.portal.view_user %}
             <li>
