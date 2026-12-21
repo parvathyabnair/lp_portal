@@ -588,6 +588,73 @@ class IncomingMailConfig(AuditModel):
         return f"{self.name} ({self.username})"
 
 
+class PortalSettings(AuditModel):
+    """Singleton portal-wide configuration linking workflow roles to auth Groups."""
+
+    SINGLETON_PK = 1
+
+    id = models.PositiveSmallIntegerField(
+        primary_key=True,
+        default=SINGLETON_PK,
+        editable=False,
+    )
+    default_customer_group = models.ForeignKey(
+        "auth.Group",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="default_customer_portal_settings",
+        help_text=_("Default role group used for customer accounts and single-country rules."),
+    )
+    weekly_qcc_mail_groups = models.ManyToManyField(
+        "auth.Group",
+        blank=True,
+        related_name="weekly_qcc_mail_portal_settings",
+        help_text=_("Role groups configured to receive weekly QCC document summary emails."),
+    )
+    weekly_other_doc_mail_groups = models.ManyToManyField(
+        "auth.Group",
+        blank=True,
+        related_name="weekly_other_doc_mail_portal_settings",
+        help_text=_("Role groups configured to receive weekly non-QCC document summary emails."),
+    )
+
+    class Meta:
+        db_table = "portal_settings"
+        verbose_name = "General Settings"
+        verbose_name_plural = "General Settings"
+
+    def save(self, *args, **kwargs):
+        self.pk = self.SINGLETON_PK
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def get_solo(cls):
+        """Return the singleton PortalSettings row, creating it if absent."""
+        obj, _ = cls.objects.get_or_create(pk=cls.SINGLETON_PK)
+        return obj
+
+    @classmethod
+    def referencing_labels_for_group(cls, group):
+        """Return human-readable General Settings labels currently using this Group."""
+        if group is None:
+            return []
+        cfg = cls.objects.filter(pk=cls.SINGLETON_PK).first()
+        if cfg is None:
+            return []
+        labels = []
+        if cfg.default_customer_group_id == group.pk:
+            labels.append("Default Customer Group")
+        if cfg.weekly_qcc_mail_groups.filter(pk=group.pk).exists():
+            labels.append("Weekly QCC Mail Group")
+        if cfg.weekly_other_doc_mail_groups.filter(pk=group.pk).exists():
+            labels.append("Weekly Other Document Mail Group")
+        return labels
+
+    def __str__(self):
+        return "Portal General Settings"
+
+
 @receiver(m2m_changed, sender=User.countries.through)
 def sync_user_legal_entities_on_country_change(
     sender, instance, action, reverse, **kwargs

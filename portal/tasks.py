@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 import email
 from email.header import decode_header
+from html import escape
 import imaplib
 import logging
 from pathlib import Path
@@ -10,7 +11,14 @@ from urllib.parse import unquote, urlsplit
 from django.db import connection
 from django.utils import timezone
 
-from portal.models import IncomingMailConfig
+from portal.mail import send_portal_email
+from portal.models import (
+    BatchUploadQueue,
+    Document,
+    IncomingMailConfig,
+    PortalSettings,
+    User,
+)
 from portal.qcc_processor import (
     compute_sha256_bytes,
     enqueue_qcc_pdf,
@@ -22,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 _LOCK_FETCH_QCC = 914201
 _LOCK_PROCESS_QCC = 914202
+_LOCK_WEEKLY_STATUS_MAILS = 914203
 
 
 class ImapConfigError(Exception):
@@ -357,3 +366,406 @@ def run_prune_task_history(days: int = 30) -> str:
     cutoff = timezone.now() - timedelta(days=max(1, int(days)))
     deleted_count, _ = Task.objects.filter(success=True, stopped__lt=cutoff).delete()
     return f"deleted_successful_tasks={deleted_count} (older than {days}d)"
+
+def _format_qcc_report_rows(qcc_items) -> list[dict]:
+    """Serialize BatchUploadQueue rows into fixed weekly report table columns."""
+    rows = []
+    for item in qcc_items:
+        uploaded_dt = timezone.localtime(item.created_at)
+        failure_reason = (
+            item.failure_reason.strip()
+            if item.status == BatchUploadQueue.Status.FAILED and item.failure_reason
+            else ""
+        )
+        rows.append(
+            {
+                "filename": item.filename,
+                "extracted_batch_no": item.extracted_batch_number or "—",
+                "matched_product": (
+                    item.matched_product.name if item.matched_product else "Unmatched"
+                ),
+                "uploaded": uploaded_dt.strftime("%b %d, %Y %H:%M UTC"),
+                "status": item.get_status_display(),
+                "is_failed": item.status == BatchUploadQueue.Status.FAILED,
+                "failure_reason": failure_reason or "—",
+            }
+        )
+    return rows
+
+
+def _format_other_doc_rows(other_docs) -> list[dict]:
+    """Serialize Document rows into fixed weekly report table columns."""
+    rows = []
+    for doc in other_docs:
+        if doc.product and doc.package:
+            product_or_pkg = f"{doc.product.name} · {doc.package.name}"
+        elif doc.product:
+            product_or_pkg = doc.product.name
+        elif doc.package:
+            product_or_pkg = doc.package.name
+        else:
+            product_or_pkg = "General"
+
+        country_label = (
+            f"{doc.country.name} ({doc.country.code})"
+            if doc.country
+            else "All entity countries"
+        )
+        uploaded_by = (
+            (doc.created_by.get_full_name() or doc.created_by.email)
+            if doc.created_by
+            else "System"
+        )
+        display_dt = timezone.localtime(doc.published_at or doc.created_at)
+        if doc.country_id:
+            scope_codes = {doc.country_id.upper()}
+        elif doc.product_id:
+            scope_codes = {c.code.upper() for c in doc.product.countries.all()}
+        elif doc.package_id:
+            scope_codes = {c.code.upper() for c in doc.package.countries.all()}
+        elif doc.created_by_id:
+            scope_codes = {c.code.upper() for c in doc.created_by.countries.all()}
+        else:
+            scope_codes = set()
+        rows.append(
+            {
+                "document": f"{doc.title} ({doc.filename})" if doc.filename else doc.title,
+                "type": doc.doc_type.code if doc.doc_type_id else "—",
+                "product_packaging": product_or_pkg,
+                "country": country_label,
+                "uploaded_by": uploaded_by,
+                "published": doc.get_status_display(),
+                "date": display_dt.strftime("%b %d, %Y"),
+                "scope_country_codes": scope_codes,
+                "created_by_id": doc.created_by_id,
+            }
+        )
+    return rows
+
+
+def _filter_other_rows_for_user(user, other_rows: list[dict]) -> list[dict]:
+    """Restrict Other Documents rows to countries the user is permitted to access."""
+    if user.is_superuser or user.has_perm("portal.view_all_entities"):
+        return other_rows
+    allowed_codes = {c.code.upper() for c in user.countries.all()}
+    return [
+        row
+        for row in other_rows
+        if (row["scope_country_codes"] & allowed_codes)
+        or (not row["scope_country_codes"] and row["created_by_id"] == user.pk)
+    ]
+
+
+def _render_html_table(headers: list[str], body_rows_html: list[str], empty_text: str) -> str:
+    """Build a styled HTML email table from header labels and pre-escaped <tr> rows."""
+    th_style = (
+        "padding:10px 12px;text-align:left;font-size:12px;font-weight:600;"
+        "color:#ffffff;background-color:#0f766e;border:1px solid #0d5e57;"
+    )
+    ths = "".join(f'<th style="{th_style}">{escape(h)}</th>' for h in headers)
+    if body_rows_html:
+        tbody = "".join(body_rows_html)
+    else:
+        tbody = (
+            f'<tr><td colspan="{len(headers)}" '
+            'style="padding:14px 12px;text-align:center;color:#64748b;font-size:13px;'
+            'border:1px solid #e2e8f0;background-color:#f8fafc;">'
+            f"{escape(empty_text)}</td></tr>"
+        )
+    return (
+        '<table style="width:100%;border-collapse:collapse;margin-top:8px;margin-bottom:24px;'
+        'font-family:Arial,Helvetica,sans-serif;font-size:13px;">'
+        f"<thead><tr>{ths}</tr></thead><tbody>{tbody}</tbody></table>"
+    )
+
+
+def _render_weekly_status_email(
+    recipient_name: str,
+    period_label: str,
+    qcc_rows: list[dict],
+    other_rows: list[dict],
+    *,
+    include_qcc: bool,
+    include_other: bool,
+) -> tuple[str, str]:
+    """Build plain-text and HTML bodies containing only the sections the recipient can access."""
+    greeting = f"Hello {recipient_name}," if recipient_name else "Hello,"
+    td_style = "padding:9px 12px;border:1px solid #e2e8f0;color:#0f172a;vertical-align:top;"
+
+    text_parts = [
+        greeting,
+        "",
+        f"Here is your CANNA LP Portal weekly status report for {period_label}.",
+    ]
+    html_sections = [
+        f"<p style=\"margin:0 0 8px 0;\">{escape(greeting)}</p>",
+        (
+            '<p style="margin:0 0 20px 0;color:#475569;">'
+            f"Here is your CANNA LP Portal weekly status report for <strong>{escape(period_label)}</strong>."
+            "</p>"
+        ),
+    ]
+
+    if include_qcc:
+        text_parts.extend(["", f"=== QCC Documents / Batch Uploads ({len(qcc_rows)}) ==="])
+        if qcc_rows:
+            text_parts.append(
+                "Filename | Extracted Batch No | Matched Product | Uploaded | Status | Failure Reason"
+            )
+            for r in qcc_rows:
+                text_parts.append(
+                    f"{r['filename']} | {r['extracted_batch_no']} | {r['matched_product']} | "
+                    f"{r['uploaded']} | {r['status']} | {r['failure_reason']}"
+                )
+        else:
+            text_parts.append("No QCC documents or batch uploads created in the last 7 days.")
+
+        qcc_headers = [
+            "Filename",
+            "Extracted Batch No",
+            "Matched Product",
+            "Uploaded",
+            "Status",
+            "Failure Reason",
+        ]
+        qcc_trs = []
+        for idx, r in enumerate(qcc_rows):
+            bg = "#ffffff" if idx % 2 == 0 else "#f8fafc"
+            fail_color = "#b91c1c" if r["is_failed"] else "#0f172a"
+            qcc_trs.append(
+                f'<tr style="background-color:{bg};">'
+                f'<td style="{td_style}">{escape(r["filename"])}</td>'
+                f'<td style="{td_style}font-family:monospace;">{escape(r["extracted_batch_no"])}</td>'
+                f'<td style="{td_style}">{escape(r["matched_product"])}</td>'
+                f'<td style="{td_style}white-space:nowrap;">{escape(r["uploaded"])}</td>'
+                f'<td style="{td_style}font-weight:600;color:{fail_color};">{escape(r["status"])}</td>'
+                f'<td style="{td_style}color:{fail_color};">{escape(r["failure_reason"])}</td>'
+                "</tr>"
+            )
+        html_sections.append(
+            f'<h3 style="margin:16px 0 6px 0;font-size:15px;color:#0f172a;">'
+            f"QCC Documents / Batch Uploads ({len(qcc_rows)})</h3>"
+            + _render_html_table(
+                qcc_headers,
+                qcc_trs,
+                "No QCC documents or batch uploads created in the last 7 days.",
+            )
+        )
+
+    if include_other:
+        text_parts.extend(["", f"=== Other Documents ({len(other_rows)}) ==="])
+        if other_rows:
+            text_parts.append(
+                "Document | Type | Product / Packaging | Country | Uploaded By | Published | Date"
+            )
+            for r in other_rows:
+                text_parts.append(
+                    f"{r['document']} | {r['type']} | {r['product_packaging']} | "
+                    f"{r['country']} | {r['uploaded_by']} | {r['published']} | {r['date']}"
+                )
+        else:
+            text_parts.append("No other documents created in the last 7 days.")
+
+        other_headers = [
+            "Document",
+            "Type",
+            "Product / Packaging",
+            "Country",
+            "Uploaded By",
+            "Published",
+            "Date",
+        ]
+        other_trs = []
+        for idx, r in enumerate(other_rows):
+            bg = "#ffffff" if idx % 2 == 0 else "#f8fafc"
+            other_trs.append(
+                f'<tr style="background-color:{bg};">'
+                f'<td style="{td_style}">{escape(r["document"])}</td>'
+                f'<td style="{td_style}font-weight:600;">{escape(r["type"])}</td>'
+                f'<td style="{td_style}">{escape(r["product_packaging"])}</td>'
+                f'<td style="{td_style}">{escape(r["country"])}</td>'
+                f'<td style="{td_style}">{escape(r["uploaded_by"])}</td>'
+                f'<td style="{td_style}">{escape(r["published"])}</td>'
+                f'<td style="{td_style}white-space:nowrap;">{escape(r["date"])}</td>'
+                "</tr>"
+            )
+        html_sections.append(
+            f'<h3 style="margin:16px 0 6px 0;font-size:15px;color:#0f172a;">'
+            f"Other Documents ({len(other_rows)})</h3>"
+            + _render_html_table(
+                other_headers,
+                other_trs,
+                "No other documents created in the last 7 days.",
+            )
+        )
+
+    text_parts.extend(["", "Regards,", "CANNA LP Portal"])
+    html_sections.append(
+        '<p style="margin:16px 0 0 0;font-size:12px;color:#64748b;">CANNA LP Portal Automated Weekly Digest</p>'
+    )
+    html_body = (
+        '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#0f172a;max-width:900px;">'
+        + "".join(html_sections)
+        + "</div>"
+    )
+    return "\n".join(text_parts), html_body
+
+
+def send_weekly_status_mails(days: int = 7) -> dict:
+    """
+    Build and send weekly QCC and other-document status mails.
+    """
+    now = timezone.now()
+    since = now - timedelta(days=max(1, int(days)))
+
+    qcc_items = list(
+        BatchUploadQueue.objects.select_related(
+            "matched_product", "matched_batch", "doc_type", "created_by"
+        )
+        .filter(created_at__gte=since, created_at__lte=now)
+        .order_by("-created_at")
+    )
+    other_docs = list(
+        Document.objects.select_related(
+            "product", "package", "country", "doc_type", "created_by"
+        )
+        .prefetch_related(
+            "product__countries", "package__countries", "created_by__countries"
+        )
+        .filter(created_at__gte=since, created_at__lte=now)
+        .order_by("-created_at", "title")
+    )
+
+    qcc_rows = _format_qcc_report_rows(qcc_items)
+    other_rows = _format_other_doc_rows(other_docs)
+
+    settings_obj = (
+        PortalSettings.objects.prefetch_related(
+            "weekly_qcc_mail_groups", "weekly_other_doc_mail_groups"
+        )
+        .filter(pk=PortalSettings.SINGLETON_PK)
+        .first()
+    )
+    qcc_group_ids = (
+        set(settings_obj.weekly_qcc_mail_groups.values_list("pk", flat=True))
+        if settings_obj
+        else set()
+    )
+    other_group_ids = (
+        set(settings_obj.weekly_other_doc_mail_groups.values_list("pk", flat=True))
+        if settings_obj
+        else set()
+    )
+    all_group_ids = qcc_group_ids | other_group_ids
+    if not all_group_ids:
+        return {
+            "status": "skipped",
+            "reason": "no_groups_configured",
+            "sent": 0,
+            "failed": 0,
+            "qcc_items": len(qcc_rows),
+            "other_docs": len(other_rows),
+        }
+
+    candidates = (
+        User.objects.filter(
+            groups__pk__in=all_group_ids,
+            is_active=True,
+            status=User.Status.ACTIVE,
+        )
+        .exclude(email="")
+        .prefetch_related("groups", "countries")
+        .distinct()
+        .order_by("email")
+    )
+
+    recipient_plan: dict[str, dict] = {}
+    for user in candidates:
+        user_group_ids = {g.pk for g in user.groups.all()}
+        has_qcc = bool(user_group_ids & qcc_group_ids)
+        has_other = bool(user_group_ids & other_group_ids)
+        if not (has_qcc or has_other):
+            continue
+        email_key = user.email.strip().lower()
+        existing = recipient_plan.get(email_key)
+        if existing is None:
+            recipient_plan[email_key] = {
+                "user": user,
+                "email": user.email.strip(),
+                "name": (user.get_full_name() or user.first_name or "").strip(),
+                "include_qcc": has_qcc,
+                "include_other": has_other,
+            }
+        else:
+            existing["include_qcc"] = existing["include_qcc"] or has_qcc
+            existing["include_other"] = existing["include_other"] or has_other
+
+    if not recipient_plan:
+        return {
+            "status": "skipped",
+            "reason": "no_active_recipients",
+            "sent": 0,
+            "failed": 0,
+            "qcc_items": len(qcc_rows),
+            "other_docs": len(other_rows),
+        }
+
+    period_label = (
+        f"{timezone.localtime(since).strftime('%b %d, %Y')} – "
+        f"{timezone.localtime(now).strftime('%b %d, %Y')} UTC"
+    )
+    subject = f"CANNA LP Portal — Weekly Status Report ({period_label})"
+
+    sent_count = 0
+    failed_count = 0
+    for entry in recipient_plan.values():
+        scoped_other_rows = (
+            _filter_other_rows_for_user(entry["user"], other_rows)
+            if entry["include_other"]
+            else []
+        )
+        text_body, html_body = _render_weekly_status_email(
+            entry["name"],
+            period_label,
+            qcc_rows,
+            scoped_other_rows,
+            include_qcc=entry["include_qcc"],
+            include_other=entry["include_other"],
+        )
+        try:
+            send_portal_email(
+                entry["email"],
+                subject,
+                text_body,
+                html_message=html_body,
+                fail_silently=False,
+            )
+            sent_count += 1
+        except Exception:
+            failed_count += 1
+            logger.exception("Failed sending weekly status report to %s", entry["email"])
+
+    return {
+        "status": "ok",
+        "sent": sent_count,
+        "failed": failed_count,
+        "qcc_items": len(qcc_rows),
+        "other_docs": len(other_rows),
+    }
+
+
+def run_weekly_status_mails() -> str:
+    """Django Q2 scheduled entrypoint: send weekly status summary emails."""
+    with _advisory_lock(_LOCK_WEEKLY_STATUS_MAILS) as mail_lock:
+        if not mail_lock:
+            return "Skipped: another worker already holds the weekly status mail lock."
+        summary = send_weekly_status_mails(days=7)
+        if summary["status"] == "skipped":
+            return (
+                f"Skipped ({summary.get('reason', 'unknown')}); "
+                f"qcc_items={summary['qcc_items']}, other_docs={summary['other_docs']}"
+            )
+        return (
+            f"sent={summary['sent']}, failed={summary['failed']}, "
+            f"qcc_items={summary['qcc_items']}, other_docs={summary['other_docs']}"
+        )
