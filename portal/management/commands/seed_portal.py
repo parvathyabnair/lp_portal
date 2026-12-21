@@ -153,7 +153,19 @@ class Command(BaseCommand):
                 codename__in=("view_group", "change_group"),
             )
         )
-        all_global_admin_perms = list(portal_perms.values()) + group_admin_perms
+        schedule_perms = list(
+            Permission.objects.filter(
+                content_type__app_label="django_q",
+                codename__in=(
+                    "view_schedule",
+                    "change_schedule",
+                    "delete_schedule",
+                ),
+            )
+        )
+        all_global_admin_perms = (
+            list(portal_perms.values()) + group_admin_perms + schedule_perms
+        )
 
         for role_name, spec in ROLE_PERMISSION_MAP.items():
             group, created = Group.objects.get_or_create(name=role_name)

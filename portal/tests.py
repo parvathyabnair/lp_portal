@@ -1116,6 +1116,38 @@ class SeedPortalAndPermissionsTests(TestCase):
             set(bu_grp.permissions.values_list("pk", flat=True)),
         )
 
+    def test_create_user_clears_mismatched_country_filter_and_shows_banner(self):
+        call_command("seed_portal")
+        ca = Country.objects.get(code="CA")
+        customer_grp = Group.objects.get(name="Customer (LP User)")
+
+        self.client.force_login(self.superuser)
+
+        # Filtering by DE shows the Country Workspace notice + Show all countries link
+        filtered_resp = self.client.get(
+            reverse("users"), {"status": "active", "country": "DE"}
+        )
+        self.assertEqual(filtered_resp.status_code, 200)
+        self.assertContains(filtered_resp, "Filtered by Country Workspace:")
+        self.assertContains(filtered_resp, "Germany (DE)")
+        self.assertContains(filtered_resp, "Show all countries")
+
+        # Creating a CA user while country=DE was active redirects to all countries
+        resp = self.client.post(
+            reverse("create_user"),
+            {
+                "company_name": "NorthStar CA",
+                "email": "northstar-ca@test.com",
+                "role": str(customer_grp.pk),
+                "password": "Password123!",
+                "countries": [ca.code],
+                "country": "DE",
+            },
+            follow=True,
+        )
+        self.assertRedirects(resp, f"{reverse('users')}?status=active")
+        self.assertContains(resp, "northstar-ca@test.com")
+
     def test_bu_role_legal_entity_assignment_and_country_customization(self):
         call_command("seed_portal")
         entity_intl = LegalEntity.objects.get(code="CANNA-INTL")
@@ -1506,20 +1538,27 @@ class SeedPortalAndPermissionsTests(TestCase):
 
         self.client.force_login(global_admin)
 
-        # Global Admin sees Permissions page and Save Permissions, but NOT + Create Group
+        # Global Admin sees Permissions page and Save Permissions, but NOT + Create Group or Delete Role
         resp = self.client.get(reverse("permissions_matrix"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Save Permissions")
+        self.assertContains(resp, "matrix-bulk-confirm-dialog")
         self.assertNotContains(resp, "+ Create Group")
+        self.assertNotContains(resp, 'data-open-dialog="delete-group-dialog"')
+        self.assertNotContains(resp, "Delete Role")
 
-        # Global Admin cannot create a new group
+        # Global Admin cannot create or delete a group
         self.assertEqual(
             self.client.post(reverse("group_create"), {"name": "Blocked Group"}).status_code,
             403,
         )
+        supplier_grp = Group.objects.get(name="Supplier")
+        self.assertEqual(
+            self.client.post(reverse("group_delete", args=[supplier_grp.pk])).status_code,
+            403,
+        )
 
         # Global Admin can edit permissions on an existing group
-        supplier_grp = Group.objects.get(name="Supplier")
         perm_view_prod = Permission.objects.get(
             content_type__app_label="portal", codename="view_product"
         )
@@ -1535,6 +1574,58 @@ class SeedPortalAndPermissionsTests(TestCase):
             list(supplier_grp.permissions.values_list("codename", flat=True)),
             ["view_product"],
         )
+
+    def test_cannot_delete_group_with_assigned_users(self):
+        from django.contrib import admin
+        from django.test import RequestFactory
+
+        temp_role = Group.objects.create(name="Temp QA Role")
+        unused_role = Group.objects.create(name="Unused Temp Role")
+        assigned_user = User.objects.create_user(
+            email="qa-member@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        assigned_user.groups.add(temp_role)
+
+        self.client.force_login(self.superuser)
+
+        # UI shows warning count and Delete Role controls for superuser
+        matrix_resp = self.client.get(
+            reverse("permissions_matrix"), {"group": temp_role.pk}
+        )
+        self.assertEqual(matrix_resp.status_code, 200)
+        self.assertContains(matrix_resp, 'data-open-dialog="delete-group-dialog"')
+        self.assertContains(matrix_resp, "Delete Role")
+        self.assertContains(matrix_resp, "1 user")
+
+        # Direct POST deletion is blocked while a user is assigned
+        blocked_resp = self.client.post(
+            reverse("group_delete", args=[temp_role.pk]),
+            follow=True,
+        )
+        self.assertTrue(Group.objects.filter(pk=temp_role.pk).exists())
+        self.assertContains(
+            blocked_resp,
+            "Cannot delete role &#x27;Temp QA Role&#x27; while 1 user(s) are assigned to it.",
+        )
+
+        # Unused group can be deleted by superuser
+        ok_resp = self.client.post(
+            reverse("group_delete", args=[unused_role.pk]),
+            follow=True,
+        )
+        self.assertFalse(Group.objects.filter(pk=unused_role.pk).exists())
+        self.assertContains(ok_resp, "Deleted role group &#x27;Unused Temp Role&#x27;.")
+
+        # Django Admin GroupAdmin also blocks deletion of groups with users
+        group_admin = admin.site._registry[Group]
+        rf = RequestFactory()
+        req = rf.post("/admin/auth/group/")
+        req.user = self.superuser
+        self.assertFalse(group_admin.has_delete_permission(req, temp_role))
+        self.assertTrue(group_admin.has_delete_permission(req, Group.objects.create(name="Empty Role")))
 
 
 class MasterDataAndCatalogManagementTests(TestCase):
@@ -3930,3 +4021,266 @@ class ProductCountryScopingAndMigrationTests(TestCase):
             self.client.get(reverse("products"), {"visibility": "unpublished"}),
             "CANNA Coco HC A",
         )
+
+
+class DjangoQ2CronTests(TestCase):
+    """Tests for Django Q2 cron schedule UI, RBAC permissions, OrmQ purge, and fault-isolated polling."""
+
+    def setUp(self):
+        from django_q.models import Schedule
+
+        self.Schedule = Schedule
+        self.admin = User.objects.create_user(
+            email="cron-admin@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+            is_superuser=True,
+        )
+        self.viewer = User.objects.create_user(
+            email="cron-viewer@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.viewer.user_permissions.add(
+            Permission.objects.get(
+                content_type__app_label="django_q", codename="view_schedule"
+            )
+        )
+        self.basic_user = User.objects.create_user(
+            email="cron-basic@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+
+    def test_cron_jobs_permissions_enforced(self):
+        sched = self.Schedule.objects.create(
+            name="QCC Poller",
+            func="portal.tasks.run_fetch_qcc_emails",
+            schedule_type=self.Schedule.MINUTES,
+            minutes=5,
+            repeats=-1,
+        )
+        self.client.force_login(self.basic_user)
+        self.assertEqual(self.client.get(reverse("cron_jobs")).status_code, 403)
+
+        # Viewer with view_schedule can read page, cannot edit/toggle/run/delete
+        self.client.force_login(self.viewer)
+        resp = self.client.get(reverse("cron_jobs"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotContains(resp, "New Schedule")
+        self.assertNotContains(resp, "Run Now")
+        self.assertNotContains(resp, "Deactivate")
+        self.assertEqual(
+            self.client.post(
+                reverse("cron_schedule_edit", args=[sched.pk]),
+                {"name": "Blocked", "schedule_type": "I", "minutes": 5},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(reverse("cron_schedule_toggle", args=[sched.pk])).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(reverse("cron_schedule_run_now", args=[sched.pk])).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(reverse("cron_schedule_delete", args=[sched.pk])).status_code,
+            403,
+        )
+
+    def test_edit_daily_weekly_next_run_toggle_run_and_delete_schedule(self):
+        sched = self.Schedule.objects.create(
+            name="QCC Poller",
+            func="portal.tasks.run_fetch_qcc_emails",
+            schedule_type=self.Schedule.MINUTES,
+            minutes=5,
+            repeats=-1,
+        )
+        self.client.force_login(self.admin)
+
+        # Invalid cron expression shows validation error inside edit modal
+        bad_resp = self.client.post(
+            reverse("cron_schedule_edit", args=[sched.pk]),
+            {
+                "name": "QCC Poller",
+                "schedule_type": "C",
+                "cron": "not-a-cron",
+                "is_active": "on",
+            },
+        )
+        self.assertEqual(bad_resp.status_code, 200)
+        self.assertContains(bad_resp, "schedule-dialog")
+        sched.refresh_from_db()
+        self.assertEqual(sched.schedule_type, self.Schedule.MINUTES)
+
+        # Update to Daily with specific run_time (HH:MM UTC)
+        daily_resp = self.client.post(
+            reverse("cron_schedule_edit", args=[sched.pk]),
+            {
+                "name": "QCC Daily",
+                "schedule_type": "D",
+                "run_time": "14:30",
+                "is_active": "on",
+            },
+        )
+        self.assertRedirects(daily_resp, reverse("cron_jobs"))
+        sched.refresh_from_db()
+        self.assertEqual(sched.func, "portal.tasks.run_fetch_qcc_emails")
+        self.assertEqual(sched.schedule_type, self.Schedule.DAILY)
+        local_daily = timezone.localtime(sched.next_run)
+        self.assertEqual((local_daily.hour, local_daily.minute), (14, 30))
+        self.assertGreater(sched.next_run, timezone.now())
+
+        # Update to Weekly with Wednesday (2) and time 09:15 UTC
+        weekly_resp = self.client.post(
+            reverse("cron_schedule_edit", args=[sched.pk]),
+            {
+                "name": "QCC Weekly",
+                "schedule_type": "W",
+                "weekly_day": "2",
+                "run_time": "09:15",
+                "is_active": "on",
+            },
+        )
+        self.assertRedirects(weekly_resp, reverse("cron_jobs"))
+        sched.refresh_from_db()
+        self.assertEqual(sched.schedule_type, self.Schedule.WEEKLY)
+        local_weekly = timezone.localtime(sched.next_run)
+        self.assertEqual(local_weekly.weekday(), 2)
+        self.assertEqual((local_weekly.hour, local_weekly.minute), (9, 15))
+        self.assertGreater(sched.next_run, timezone.now())
+
+        # Update interval + explicit future next_run
+        custom_next = (timezone.now() + timedelta(hours=3)).replace(
+            second=0, microsecond=0
+        )
+        edit_resp = self.client.post(
+            reverse("cron_schedule_edit", args=[sched.pk]),
+            {
+                "name": "QCC Interval",
+                "schedule_type": "I",
+                "minutes": 15,
+                "next_run": timezone.localtime(custom_next).strftime("%Y-%m-%dT%H:%M"),
+                "kwargs_text": "{'days': 14}",
+                "is_active": "on",
+            },
+        )
+        self.assertRedirects(edit_resp, reverse("cron_jobs"))
+        sched.refresh_from_db()
+        self.assertEqual(sched.schedule_type, self.Schedule.MINUTES)
+        self.assertEqual(sched.minutes, 15)
+        self.assertEqual(sched.next_run, custom_next)
+        self.assertEqual(sched.kwargs, "{'days': 14}")
+        self.assertEqual(sched.func, "portal.tasks.run_fetch_qcc_emails")
+
+        # Toggle deactivate / activate
+        self.assertRedirects(
+            self.client.post(reverse("cron_schedule_toggle", args=[sched.pk])),
+            reverse("cron_jobs"),
+        )
+        sched.refresh_from_db()
+        self.assertEqual(sched.repeats, 0)
+
+        self.assertRedirects(
+            self.client.post(reverse("cron_schedule_toggle", args=[sched.pk])),
+            reverse("cron_jobs"),
+        )
+        sched.refresh_from_db()
+        self.assertEqual(sched.repeats, -1)
+
+        # Run Now queues async_task and stores task id
+        with patch("portal.views.async_task", return_value="abc12345deadbeef") as mock_async:
+            run_resp = self.client.post(
+                reverse("cron_schedule_run_now", args=[sched.pk])
+            )
+            self.assertRedirects(run_resp, reverse("cron_jobs"))
+            mock_async.assert_called_once_with(
+                "portal.tasks.run_fetch_qcc_emails",
+                group="QCC Interval",
+                days=14,
+            )
+        sched.refresh_from_db()
+        self.assertEqual(sched.task, "abc12345deadbeef")
+
+        # Delete schedule
+        del_resp = self.client.post(reverse("cron_schedule_delete", args=[sched.pk]))
+        self.assertRedirects(del_resp, reverse("cron_jobs"))
+        self.assertFalse(self.Schedule.objects.filter(pk=sched.pk).exists())
+
+    def test_ormq_stale_lock_purge(self):
+        from django_q.models import OrmQ
+
+        stale_row = OrmQ.objects.create(
+            key="canna_lp_portal",
+            payload="stale-payload",
+            lock=timezone.now() - timedelta(hours=2),
+        )
+        fresh_row = OrmQ.objects.create(
+            key="canna_lp_portal",
+            payload="fresh-payload",
+            lock=timezone.now(),
+        )
+
+        self.client.force_login(self.admin)
+        resp = self.client.post(reverse("cron_ormq_purge"))
+        self.assertRedirects(resp, f"{reverse('cron_jobs')}?tab=queued")
+        self.assertFalse(OrmQ.objects.filter(pk=stale_row.pk).exists())
+        self.assertTrue(OrmQ.objects.filter(pk=fresh_row.pk).exists())
+
+    def test_seed_schedules_is_idempotent(self):
+        call_command("seed_schedules")
+        self.assertEqual(self.Schedule.objects.count(), 2)
+        call_command("seed_schedules")
+        self.assertEqual(self.Schedule.objects.count(), 2)
+
+    def test_fetch_qcc_emails_job_isolates_single_bad_email(self):
+        from email.message import EmailMessage
+        from portal.tasks import fetch_qcc_emails_job
+
+        IncomingMailConfig.objects.create(
+            name="Inbound IMAP",
+            url="imap+ssl://qcc%40canna.com:secret@imap.canna.test:993",
+            username="qcc@canna.com",
+            is_active=True,
+        )
+
+        good_msg = EmailMessage()
+        good_msg["Subject"] = "Good QCC"
+        good_msg["From"] = "lab@canna.test"
+        good_msg.set_content("See attached QCC.")
+        good_msg.add_attachment(
+            b"%PDF-1.4\n%good-test-pdf\n",
+            maintype="application",
+            subtype="pdf",
+            filename="good_qcc.pdf",
+        )
+        good_bytes = good_msg.as_bytes()
+
+        mock_imap = MagicMock()
+        mock_imap.login.return_value = ("OK", [b"Logged in"])
+        mock_imap.select.return_value = ("OK", [b"1"])
+        mock_imap.uid.side_effect = [
+            ("OK", [b"1 2"]),              # SEARCH UNSEEN
+            ("NO", []),                    # UID 1 fetch fails -> must not stop UID 2
+            ("OK", [(b"2 (BODY[] {100})", good_bytes)]),  # UID 2 fetch succeeds
+            ("OK", [b"Stored"]),           # UID 2 STORE \Seen
+        ]
+
+        with (
+            patch("portal.tasks.imaplib.IMAP4_SSL", return_value=mock_imap),
+            patch("portal.tasks.process_pending_queue", return_value=(1, 0)),
+        ):
+            summary = fetch_qcc_emails_job(dry_run=False, fetch_only=False)
+
+        self.assertEqual(summary["status"], "ok")
+        self.assertEqual(summary["unread"], 2)
+        self.assertEqual(summary["email_errors"], 1)
+        self.assertEqual(summary["queued"], 1)
+        self.assertEqual(summary["processed"], 1)
+        self.assertEqual(BatchUploadQueue.objects.count(), 1)
+        self.assertEqual(BatchUploadQueue.objects.first().filename, "good_qcc.pdf")

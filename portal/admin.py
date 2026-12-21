@@ -1,5 +1,7 @@
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.contrib.auth.admin import GroupAdmin as BaseGroupAdmin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from django.contrib.auth.models import Group
 from django.utils.translation import gettext_lazy as _
 
 from .models import (
@@ -213,3 +215,29 @@ class IncomingMailConfigAdmin(admin.ModelAdmin):
     list_display = ("name", "username", "is_active")
     list_filter = ("is_active",)
     search_fields = ("name", "username", "url")
+
+
+admin.site.unregister(Group)
+
+
+@admin.register(Group)
+class GroupAdmin(BaseGroupAdmin):
+    """Prevent deletion of role groups that still have assigned users."""
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None and obj.user_set.exists():
+            return False
+        return super().has_delete_permission(request, obj=obj)
+
+    def delete_queryset(self, request, queryset):
+        blocked = [g for g in queryset if g.user_set.exists()]
+        if blocked:
+            names = ", ".join(g.name for g in blocked)
+            self.message_user(
+                request,
+                f"Cannot delete group(s) with assigned users: {names}.",
+                level=messages.ERROR,
+            )
+            queryset = queryset.exclude(pk__in=[g.pk for g in blocked])
+        if queryset.exists():
+            super().delete_queryset(request, queryset)

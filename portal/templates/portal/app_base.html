@@ -169,6 +169,20 @@
         </a>
         {% endif %}
 
+        {% if perms.django_q.view_schedule %}
+        <a href="{% url 'cron_jobs' %}" {% if active_section == "cron_jobs" %}aria-current="page"{% endif %}
+          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'cron_jobs' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          <svg
+            class="w-4 h-4 shrink-0 {% if active_section == 'cron_jobs' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" />
+            <polyline points="12 6 12 12 16 14" />
+          </svg>
+          <span class="truncate">Cron &amp; Jobs</span>
+        </a>
+        {% endif %}
+
         {% if perms.portal.view_user %}
         <a href="{% url 'users' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "users" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'users' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
@@ -291,6 +305,13 @@
               <a href="{% url 'mail_config' %}" {% if active_section == 'mail_config' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'mail_config' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Email
                 Configuration</a>
+            </li>
+            {% endif %}
+            {% if perms.django_q.view_schedule %}
+            <li>
+              <a href="{% url 'cron_jobs' %}" {% if active_section == 'cron_jobs' %}aria-current="page"{% endif %}
+                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'cron_jobs' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Cron
+                &amp; Jobs</a>
             </li>
             {% endif %}
             {% if perms.portal.view_user %}

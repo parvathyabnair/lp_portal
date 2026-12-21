@@ -15,6 +15,7 @@ services:
       retries: 5
 
   web:
+    image: lp-portal:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -47,6 +48,34 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+
+  qcluster:
+    image: lp-portal:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: [ "python", "manage.py", "qcluster" ]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    env_file:
+      - .env
+    environment:
+      DB_HOST: ${DOCKER_DB_HOST:-db}
+      DB_PORT: ${DOCKER_DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-canna_lp_portal_v2}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-change-db-password-in-env}
+      RUN_MIGRATIONS: "false"
+      RUN_COLLECTSTATIC: "false"
+      RUN_SEED_PORTAL: "false"
+      RUN_SEED_SCHEDULES: "false"
+    volumes:
+      - media_data:/app/media
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_healthy
 
   nginx:
     image: nginx:1.27-alpine

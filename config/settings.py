@@ -49,6 +49,8 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    # Third-party Apps
+    'django_q',
     # Custom Apps
     "portal.apps.PortalConfig",
 ]
@@ -151,5 +153,20 @@ MAILERS = {
     'default': {
         "BACKEND": "portal.mail.DatabaseSmtpEmailBackend",
     },
+}
+
+Q_CLUSTER = {
+    "name": os.environ.get("Q_CLUSTER_NAME", "canna_lp_portal"),
+    "workers": int(os.environ.get("Q_CLUSTER_WORKERS", "2")),
+    "recycle": int(os.environ.get("Q_CLUSTER_RECYCLE", "100")),
+    "timeout": int(os.environ.get("Q_CLUSTER_TIMEOUT", "300")),
+    "retry": int(os.environ.get("Q_CLUSTER_RETRY", "600")),
+    "ack_failures": True,
+    "max_attempts": int(os.environ.get("Q_CLUSTER_MAX_ATTEMPTS", "1")),
+    "save_limit": int(os.environ.get("Q_CLUSTER_SAVE_LIMIT", "250")),
+    "catch_up": False,
+    "poll": float(os.environ.get("Q_CLUSTER_POLL", "1.0")),
+    "orm": "default",
+    "label": "Background Jobs",
 }
 
