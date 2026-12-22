@@ -19,7 +19,6 @@ from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.models import Group, Permission
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.core.mail import send_mail
 from django.core.paginator import Paginator
 from django.db import DatabaseError, connection, transaction
 from django.db.models import Count, ProtectedError, Q
@@ -55,6 +54,7 @@ from .forms import (
     OutgoingMailConfigForm,
     PasswordResetConfirmForm,
     PasswordResetRequestForm,
+    PortalSettingsForm,
     ProductCategoryForm,
     ProductForm,
     ProductPackagingForm,
@@ -72,12 +72,14 @@ from .models import (
     IncomingMailConfig,
     LegalEntity,
     OutgoingMailConfig,
+    PortalSettings,
     Product,
     ProductCategory,
     ProductCountry,
     ProductPackaging,
     User,
 )
+from .mail import resolve_portal_from_email, send_portal_email
 from .qcc_processor import QccValidationError, enqueue_qcc_pdf, process_queue_item
 from .tokens import invitation_token_generator
 
@@ -736,24 +738,12 @@ def global_search_view(request):
 
 def _resolve_portal_from_email():
     """Return configured sender email, preferring active OutgoingMailConfig over Django's default."""
-    configured = getattr(settings, "DEFAULT_FROM_EMAIL", "") or ""
-    if configured and configured != "webmaster@localhost":
-        return configured
-    cfg = OutgoingMailConfig.objects.filter(is_active=True).order_by("-updated_at").first()
-    if cfg and "@" in cfg.username:
-        return cfg.username
-    return configured or "noreply@canna.com"
+    return resolve_portal_from_email()
 
 
-def _send_portal_email(recipient_email, subject, message):
+def _send_portal_email(recipient_email, subject, message, html_message=None):
     """Send a portal notification email without failing requests on SMTP errors."""
-    send_mail(
-        subject=subject,
-        message=message,
-        from_email=_resolve_portal_from_email(),
-        recipient_list=[recipient_email],
-        fail_silently=True,
-    )
+    send_portal_email(recipient_email, subject, message, html_message=html_message)
 
 
 def _send_invitation_email(request, invited_user):
@@ -3309,6 +3299,7 @@ PERMISSION_MATRIX_MODULES = [
     ("LP Invitations & Approvals", None, "invite_user", None, None, "approve_user"),
     ("Global Workspace Scope", "view_all_entities", None, None, None, None),
     ("Activity Log", "view_activity_log", None, None, None, None),
+    ("General Settings", "view_portalsettings", None, "change_portalsettings", None, None),
     ("Outgoing Email Config", "view_outgoingmailconfig", "add_outgoingmailconfig", "change_outgoingmailconfig", "delete_outgoingmailconfig", None),
     ("Incoming Email Config", "view_incomingmailconfig", "add_incomingmailconfig", "change_incomingmailconfig", "delete_incomingmailconfig", None),
     ("Cron & Background Jobs", "view_schedule", None, "change_schedule", "delete_schedule", None),
@@ -3376,6 +3367,11 @@ def _build_permissions_context(request, selected_group=None, group_form=None, op
             "selected_group": selected_group,
             "selected_group_user_count": (
                 selected_group.user_set.count() if selected_group else 0
+            ),
+            "selected_group_settings_refs": (
+                PortalSettings.referencing_labels_for_group(selected_group)
+                if selected_group
+                else []
             ),
             "matrix_rows": matrix_rows,
             "group_form": group_form or GroupCreateForm(),
@@ -3478,6 +3474,14 @@ def group_delete_view(request, group_id):
         messages.error(
             request,
             f"Cannot delete role '{target_group.name}' while {user_count} user(s) are assigned to it.",
+        )
+        return _permissions_redirect(target_group.pk)
+
+    settings_refs = PortalSettings.referencing_labels_for_group(target_group)
+    if settings_refs:
+        messages.error(
+            request,
+            f"Cannot delete role '{target_group.name}' while it is assigned in General Settings ({', '.join(settings_refs)}).",
         )
         return _permissions_redirect(target_group.pk)
 
@@ -4577,6 +4581,48 @@ def _check_incoming_connection(imap_url, username, password):
 
 
 @login_required
+def general_settings_view(request):
+    """View and update singleton General Settings role-group mappings."""
+    can_view_settings = (
+        request.user.has_perm("portal.view_portalsettings")
+        or request.user.has_perm("portal.change_portalsettings")
+    )
+    if not can_view_settings:
+        raise PermissionDenied("You do not have permission to view general settings.")
+
+    can_edit_settings = request.user.has_perm("portal.change_portalsettings")
+    settings_obj = PortalSettings.get_solo()
+    ctx = _shell_context(request, "general_settings")
+
+    if request.method == "POST":
+        if not can_edit_settings:
+            raise PermissionDenied("You do not have permission to update general settings.")
+        form = PortalSettingsForm(request.POST, instance=settings_obj)
+        if form.is_valid():
+            saved = form.save(commit=False)
+            if saved.created_by_id is None:
+                saved.created_by = request.user
+            saved.updated_by = request.user
+            saved.save()
+            form.save_m2m()
+            messages.success(request, "General settings updated.")
+            return redirect("general_settings")
+        messages.error(request, "Please correct the highlighted General Settings errors.")
+    else:
+        form = PortalSettingsForm(instance=settings_obj)
+
+    ctx.update(
+        {
+            "settings_obj": settings_obj,
+            "form": form,
+            "can_edit_settings": can_edit_settings,
+            "settings_updated_at": settings_obj.updated_at if settings_obj.updated_by_id else None,
+        }
+    )
+    return render(request, "portal/general_settings.html", ctx)
+
+
+@login_required
 def mail_config_view(request):
     """View and update outbound SMTP and inbound IMAP QCC mailbox settings independently."""
     can_view_outgoing = request.user.has_perm("portal.view_outgoingmailconfig")
@@ -4979,7 +5025,8 @@ def cron_schedule_edit_view(request, schedule_id):
     schedule.schedule_type = cd["schedule_type"]
     schedule.minutes = cd["minutes"]
     schedule.cron = cd["cron"] or None
-    schedule.kwargs = cd["kwargs_text"] or None
+    if "kwargs_text" in request.POST:
+        schedule.kwargs = cd["kwargs_text"] or None
     schedule.repeats = -1 if cd["is_active"] else 0
     schedule.next_run = _resolve_next_run(
         schedule,
@@ -5118,3 +5165,9 @@ def healthz_view(request):
         return JsonResponse({"status": "ok"})
     except DatabaseError:
         return JsonResponse({"status": "error"}, status=503)
+
+def _send_weekly_status_mail(request=None):
+    """Trigger weekly status digest via shared background task helper."""
+    from .tasks import send_weekly_status_mails
+
+    return send_weekly_status_mails(days=7)

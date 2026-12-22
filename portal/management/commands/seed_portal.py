@@ -2,7 +2,7 @@ from django.contrib.auth.models import Group, Permission
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from portal.models import Country, DocumentType, LegalEntity
+from portal.models import Country, DocumentType, LegalEntity, PortalSettings
 
 ROLE_PERMISSION_MAP = {
     "Global Admin": "__all__",
@@ -176,6 +176,16 @@ class Command(BaseCommand):
                 )
             action = "Created" if created else "Updated"
             self.stdout.write(f"Group {action}: {group.name} ({group.permissions.count()} perms)")
+
+        settings_obj = PortalSettings.get_solo()
+        if settings_obj.default_customer_group_id is None:
+            default_cust_grp = Group.objects.filter(name="Customer (LP User)").first()
+            if default_cust_grp is not None:
+                settings_obj.default_customer_group = default_cust_grp
+                settings_obj.save()
+                self.stdout.write(
+                    f"General Settings Initialized: Default Customer Group -> {default_cust_grp.name}"
+                )
 
         for dt_data in STARTER_DOCUMENT_TYPES:
             dt, created = DocumentType.objects.update_or_create(

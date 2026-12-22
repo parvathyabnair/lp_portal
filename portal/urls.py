@@ -163,6 +163,7 @@ urlpatterns = [
         name="password_reset_confirm",
     ),
 
+    path("settings/", views.general_settings_view, name="general_settings"),
     path("mail_config/", views.mail_config_view, name="mail_config"),
     path("cron_jobs/", views.cron_jobs_view, name="cron_jobs"),
     path(

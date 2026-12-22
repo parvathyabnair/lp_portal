@@ -13,6 +13,7 @@ from .models import (
     Document,
     DocumentType,
     LegalEntity,
+    PortalSettings,
     Product,
     ProductCategory,
     ProductPackaging,
@@ -56,8 +57,20 @@ def _validate_unique_upper_code(model_cls, field_name, value, instance, label):
 
 
 def is_customer_role_group(group):
-    """Return True when the Role Template corresponds to Customer (LP User)."""
-    return bool(group and group.name.strip().lower() == "customer (lp user)")
+    """Return True when the Role Template matches the configured default customer group."""
+    if not group:
+        return False
+    try:
+        configured_id = (
+            PortalSettings.objects.filter(pk=PortalSettings.SINGLETON_PK)
+            .values_list("default_customer_group_id", flat=True)
+            .first()
+        )
+    except Exception:
+        configured_id = None
+    if configured_id is not None:
+        return group.pk == configured_id
+    return group.name.strip().lower() == "customer (lp user)"
 
 
 def is_bu_role_group(group):
@@ -1653,4 +1666,48 @@ class ScheduleConfigForm(forms.Form):
             cleaned["cron"] = ""
 
         return cleaned
+
+
+class PortalSettingsForm(forms.ModelForm):
+    """Form for configuring General Settings role-group mappings."""
+
+    default_customer_group = forms.ModelChoiceField(
+        label=_("Default Customer Group"),
+        queryset=Group.objects.order_by("name"),
+        required=False,
+        empty_label=_("— Select Default Customer Group —"),
+        help_text=_(
+            "Role group used as the default customer role and single-country assignment target."
+        ),
+    )
+    weekly_qcc_mail_groups = forms.ModelMultipleChoiceField(
+        label=_("Weekly QCC Mail Groups"),
+        queryset=Group.objects.order_by("name"),
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        help_text=_(
+            "Select one or more role groups to receive weekly QCC document summary emails."
+        ),
+    )
+    weekly_other_doc_mail_groups = forms.ModelMultipleChoiceField(
+        label=_("Weekly Other Document Mail Groups"),
+        queryset=Group.objects.order_by("name"),
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        help_text=_(
+            "Select one or more role groups to receive weekly non-QCC document summary emails."
+        ),
+    )
+
+    class Meta:
+        model = PortalSettings
+        fields = [
+            "default_customer_group",
+            "weekly_qcc_mail_groups",
+            "weekly_other_doc_mail_groups",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _apply_input_classes(self)
 
