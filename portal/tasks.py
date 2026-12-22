@@ -506,19 +506,16 @@ def _render_weekly_status_email(
         ),
     ]
 
-    if include_qcc:
+    if include_qcc and qcc_rows:
         text_parts.extend(["", f"=== QCC Documents / Batch Uploads ({len(qcc_rows)}) ==="])
-        if qcc_rows:
+        text_parts.append(
+            "Filename | Extracted Batch No | Matched Product | Uploaded | Status | Failure Reason"
+        )
+        for r in qcc_rows:
             text_parts.append(
-                "Filename | Extracted Batch No | Matched Product | Uploaded | Status | Failure Reason"
+                f"{r['filename']} | {r['extracted_batch_no']} | {r['matched_product']} | "
+                f"{r['uploaded']} | {r['status']} | {r['failure_reason']}"
             )
-            for r in qcc_rows:
-                text_parts.append(
-                    f"{r['filename']} | {r['extracted_batch_no']} | {r['matched_product']} | "
-                    f"{r['uploaded']} | {r['status']} | {r['failure_reason']}"
-                )
-        else:
-            text_parts.append("No QCC documents or batch uploads created in the last 7 days.")
 
         qcc_headers = [
             "Filename",
@@ -552,19 +549,16 @@ def _render_weekly_status_email(
             )
         )
 
-    if include_other:
+    if include_other and other_rows:
         text_parts.extend(["", f"=== Other Documents ({len(other_rows)}) ==="])
-        if other_rows:
+        text_parts.append(
+            "Document | Type | Product / Packaging | Country | Uploaded By | Published | Date"
+        )
+        for r in other_rows:
             text_parts.append(
-                "Document | Type | Product / Packaging | Country | Uploaded By | Published | Date"
+                f"{r['document']} | {r['type']} | {r['product_packaging']} | "
+                f"{r['country']} | {r['uploaded_by']} | {r['published']} | {r['date']}"
             )
-            for r in other_rows:
-                text_parts.append(
-                    f"{r['document']} | {r['type']} | {r['product_packaging']} | "
-                    f"{r['country']} | {r['uploaded_by']} | {r['published']} | {r['date']}"
-                )
-        else:
-            text_parts.append("No other documents created in the last 7 days.")
 
         other_headers = [
             "Document",
@@ -638,6 +632,15 @@ def send_weekly_status_mails(days: int = 7) -> dict:
 
     qcc_rows = _format_qcc_report_rows(qcc_items)
     other_rows = _format_other_doc_rows(other_docs)
+    if not qcc_rows and not other_rows:
+        return {
+            "status": "skipped",
+            "reason": "no_new_data",
+            "sent": 0,
+            "failed": 0,
+            "qcc_items": 0,
+            "other_docs": 0,
+        }
 
     settings_obj = (
         PortalSettings.objects.prefetch_related(
@@ -724,13 +727,17 @@ def send_weekly_status_mails(days: int = 7) -> dict:
             if entry["include_other"]
             else []
         )
+        send_qcc = entry["include_qcc"] and bool(qcc_rows)
+        send_other = entry["include_other"] and bool(scoped_other_rows)
+        if not (send_qcc or send_other):
+            continue
         text_body, html_body = _render_weekly_status_email(
             entry["name"],
             period_label,
             qcc_rows,
             scoped_other_rows,
-            include_qcc=entry["include_qcc"],
-            include_other=entry["include_other"],
+            include_qcc=send_qcc,
+            include_other=send_other,
         )
         try:
             send_portal_email(
