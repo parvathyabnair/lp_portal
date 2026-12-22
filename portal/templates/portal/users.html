@@ -348,6 +348,22 @@
       </div>
     </div>
 
+    <div>
+      <label for="id_invite_role" class="block text-xs font-semibold text-slate-700 mb-1.5">Role Template (Group)</label>
+      <select id="id_invite_role" name="role"
+        class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:border-[#0f766e]">
+        <option value="">— Select a role (optional) —</option>
+        {% for g in role_groups %}
+        <option value="{{ g.id }}" {% if invite_form.role.value|stringformat:"s" == g.id|stringformat:"s" or not invite_form.is_bound and default_invite_role_id == g.id %}selected{% endif %}>
+          {{ g.name }}
+        </option>
+        {% endfor %}
+      </select>
+      <p class="mt-1 text-[11px] text-slate-500">
+        Pre-selected from General Settings (Default Customer Group); can be changed now or via Edit.
+      </p>
+    </div>
+
     <div data-country-group>
       <label for="id_invite_country" class="block text-xs font-semibold text-slate-700 mb-1.5">Assigned Country</label>
       <select id="id_invite_country" name="country"

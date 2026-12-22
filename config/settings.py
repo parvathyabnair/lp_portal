@@ -149,6 +149,8 @@ LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "home"
 LOGOUT_REDIRECT_URL = "login"
 
+PASSWORD_RESET_TIMEOUT = 60 * 60 * 24
+
 MAILERS = {
     'default': {
         "BACKEND": "portal.mail.DatabaseSmtpEmailBackend",

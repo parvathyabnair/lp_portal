@@ -401,6 +401,31 @@ class PasswordResetTests(TestCase):
         self.assertEqual(resp_bad_uid.status_code, 200)
         self.assertContains(resp_bad_uid, "Password reset link is invalid or has expired.")
 
+    def test_invitation_and_password_reset_tokens_expire_after_24_hours(self):
+        from datetime import datetime
+        from django.conf import settings as django_settings
+        from .tokens import invitation_token_generator
+
+        self.assertEqual(django_settings.PASSWORD_RESET_TIMEOUT, 86400)
+        t0 = datetime(2026, 12, 1, 10, 0, 0)
+        within_24h = datetime(2026, 12, 2, 9, 59, 0)
+        after_24h = datetime(2026, 12, 2, 10, 0, 5)
+
+        with patch.object(default_token_generator, "_now", return_value=t0):
+            reset_token = default_token_generator.make_token(self.active_user)
+        with patch.object(invitation_token_generator, "_now", return_value=t0):
+            invite_token = invitation_token_generator.make_token(self.pending_user)
+
+        with patch.object(default_token_generator, "_now", return_value=within_24h):
+            self.assertTrue(default_token_generator.check_token(self.active_user, reset_token))
+        with patch.object(invitation_token_generator, "_now", return_value=within_24h):
+            self.assertTrue(invitation_token_generator.check_token(self.pending_user, invite_token))
+
+        with patch.object(default_token_generator, "_now", return_value=after_24h):
+            self.assertFalse(default_token_generator.check_token(self.active_user, reset_token))
+        with patch.object(invitation_token_generator, "_now", return_value=after_24h):
+            self.assertFalse(invitation_token_generator.check_token(self.pending_user, invite_token))
+
 
 class CustomerPortalViewsTests(TestCase):
     """Tests for approved LP customer views: Dashboard, Products, Documents, Batches, Profile."""
@@ -4945,3 +4970,61 @@ class GeneralSettingsTests(TestCase):
         req = rf.post("/admin/auth/group/")
         req.user = self.superuser
         self.assertFalse(group_admin.has_delete_permission(req, mail_only_role))
+
+    def test_invite_user_preselects_default_customer_group_and_allows_change(self):
+        call_command("seed_portal")
+        ca = Country.objects.get(code="CA")
+        cust_grp = Group.objects.get(name="Customer (LP User)")
+        supplier_grp = Group.objects.get(name="Supplier")
+        custom_cust = Group.objects.create(name="LP Partner Default")
+        custom_cust.permissions.set(cust_grp.permissions.all())
+
+        cfg = PortalSettings.get_solo()
+        cfg.default_customer_group = custom_cust
+        cfg.save()
+
+        self.client.force_login(self.superuser)
+
+        # Invite modal renders with General Settings default customer group pre-selected
+        users_page = self.client.get(reverse("users"))
+        self.assertEqual(users_page.status_code, 200)
+        self.assertContains(users_page, 'id="id_invite_role"')
+        self.assertContains(
+            users_page,
+            f'<option value="{custom_cust.pk}" selected>',
+            html=False,
+        )
+
+        # Submitting invite with the pre-selected role assigns group and permissions immediately
+        resp_default = self.client.post(
+            reverse("invite_user"),
+            {
+                "email": "default-invited@canna.com",
+                "role": str(custom_cust.pk),
+                "country": ca.code,
+            },
+        )
+        self.assertRedirects(resp_default, f"{reverse('users')}?status=invited&country={ca.code}")
+        invited_default = User.objects.get(email="default-invited@canna.com")
+        self.assertEqual(invited_default.groups.get(), custom_cust)
+        self.assertEqual(
+            set(invited_default.user_permissions.values_list("pk", flat=True)),
+            set(custom_cust.permissions.values_list("pk", flat=True)),
+        )
+
+        # Admin can change the role in the Invite modal (e.g. to Supplier) before sending
+        resp_override = self.client.post(
+            reverse("invite_user"),
+            {
+                "email": "supplier-invited@canna.com",
+                "role": str(supplier_grp.pk),
+                "country": ca.code,
+            },
+        )
+        self.assertRedirects(resp_override, f"{reverse('users')}?status=invited&country={ca.code}")
+        invited_override = User.objects.get(email="supplier-invited@canna.com")
+        self.assertEqual(invited_override.groups.get(), supplier_grp)
+        self.assertEqual(
+            set(invited_override.user_permissions.values_list("pk", flat=True)),
+            set(supplier_grp.permissions.values_list("pk", flat=True)),
+        )
