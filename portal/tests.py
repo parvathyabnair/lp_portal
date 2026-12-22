@@ -4141,7 +4141,7 @@ class ProductCountryScopingAndMigrationTests(TestCase):
         create_get = self.client.get(reverse("product_create"))
         self.assertEqual(create_get.status_code, 200)
         self.assertContains(create_get, 'name="published_countries"')
-        self.assertContains(create_get, "default to <strong>Unpublished</strong>")
+        self.assertContains(create_get, "Countries &amp; Publish Status")
         self.assertNotContains(create_get, 'name="is_active"')
         self.assertTrue(
             all(not r["is_published"] for r in create_get.context["country_rows"])
@@ -4636,7 +4636,7 @@ class DjangoQ2CronTests(TestCase):
             product=prod,
             country=ca,
             file=SimpleUploadedFile("legacy_sds.pdf", b"%PDF-1.4\n"),
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             created_by=uploader,
         )
         Document.objects.filter(pk=doc_old.pk).update(created_at=old_dt)
