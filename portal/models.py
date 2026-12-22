@@ -257,7 +257,7 @@ class DocumentType(AuditModel):
         return f"{self.name} ({self.code})"
 
 
-class ProductCategory(AuditModel):
+class ProductCategory(AuditModel, SluggedModel):
     """Product classification categories scoped to operating Country records."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -268,6 +268,7 @@ class ProductCategory(AuditModel):
     code = models.CharField(max_length=50, unique=True, db_index=True)
     name = models.CharField(max_length=100)
     description = models.TextField(blank=True)
+    RESERVED_SLUGS = frozenset({"create"})
 
     class Meta:
         db_table = "product_categories"
@@ -276,6 +277,9 @@ class ProductCategory(AuditModel):
 
     def __str__(self):
         return f"{self.name} ({self.code})"
+
+    def get_slug_source(self):
+        return self.name or self.code
 
 
 class ProductPackaging(AuditModel, SluggedModel):
@@ -377,9 +381,8 @@ class Document(AuditModel, SluggedModel):
     """
 
     class Status(models.TextChoices):
-        PENDING_REVIEW = "pending_review", _("Pending Review")
         PUBLISHED = "published", _("Published")
-        UNPUBLISHED = "unpublished", _("Unpublished")
+        UNPUBLISHED = "unpublished", _("Not Published")
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     product = models.ForeignKey(
@@ -415,7 +418,7 @@ class Document(AuditModel, SluggedModel):
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
-        default=Status.PENDING_REVIEW,
+        default=Status.UNPUBLISHED,
         db_index=True,
     )
     published_at = models.DateTimeField(null=True, blank=True)
@@ -508,6 +511,7 @@ class BatchUploadQueue(AuditModel):
         PARSED = "parsed", _("Parsed")
         PROCESSED = "processed", _("Processed")
         FAILED = "failed", _("Failed")
+        ERROR = "error", _("Error")
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     filename = models.CharField(max_length=255)

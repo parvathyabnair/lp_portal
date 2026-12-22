@@ -1,0 +1,324 @@
+{% load static %}
+<dialog id="pdf-viewer-dialog" aria-labelledby="pdf-viewer-title" closedby="any"
+  class="m-auto w-[96vw] max-w-5xl h-[90vh] max-h-[90vh] rounded-2xl border border-slate-200 bg-white p-0 shadow-2xl overflow-hidden backdrop:bg-slate-900/50">
+  <div class="flex flex-col h-full w-full overflow-hidden">
+    <!-- Viewer Toolbar -->
+    <div class="px-4 sm:px-5 py-3 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div class="min-w-0 flex-1">
+        <h2 id="pdf-viewer-title" class="text-sm font-bold text-slate-900 truncate">Document Preview</h2>
+        <p id="pdf-viewer-page-info" class="text-xs font-mono text-slate-500 mt-0.5 tabular-nums">Loading PDF...</p>
+      </div>
+
+      <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+        <div class="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold text-slate-700">
+          <button type="button" id="pdf-viewer-prev" aria-label="Previous page"
+            class="px-2 py-1 rounded hover:bg-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
+            &lsaquo;
+          </button>
+          <span id="pdf-viewer-page-badge" class="px-2 py-1 tabular-nums text-slate-800">1 / 1</span>
+          <button type="button" id="pdf-viewer-next" aria-label="Next page"
+            class="px-2 py-1 rounded hover:bg-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
+            &rsaquo;
+          </button>
+        </div>
+
+        <div class="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold text-slate-700">
+          <button type="button" id="pdf-viewer-zoom-out" aria-label="Zoom out"
+            class="px-2 py-1 rounded hover:bg-white cursor-pointer">
+            &minus;
+          </button>
+          <button type="button" id="pdf-viewer-zoom-fit"
+            class="px-2 py-1 rounded hover:bg-white tabular-nums text-slate-800 cursor-pointer" title="Reset to fit width">
+            Fit
+          </button>
+          <button type="button" id="pdf-viewer-zoom-in" aria-label="Zoom in"
+            class="px-2 py-1 rounded hover:bg-white cursor-pointer">
+            +
+          </button>
+        </div>
+
+        <a id="pdf-viewer-download" href="#"
+          class="hidden px-3 py-1.5 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-xs font-semibold text-white">
+          Download PDF
+        </a>
+
+        <button type="button" id="pdf-viewer-close" aria-label="Close PDF preview"
+          class="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer">
+          Close
+        </button>
+      </div>
+    </div>
+
+    <!-- Scrollable PDF Canvas Stage -->
+    <div id="pdf-viewer-stage" class="flex-1 min-h-0 overflow-y-auto bg-slate-100 p-4 sm:p-6">
+      <div id="pdf-viewer-loading" class="h-full flex flex-col items-center justify-center gap-2 text-sm text-slate-600">
+        <span class="font-medium">Rendering PDF preview...</span>
+      </div>
+
+      <div id="pdf-viewer-error" class="hidden max-w-md mx-auto mt-12 rounded-xl border border-red-200 bg-white p-6 text-center space-y-3">
+        <p id="pdf-viewer-error-msg" class="text-sm font-medium text-red-700">Unable to load this PDF preview.</p>
+        <a id="pdf-viewer-error-download" href="#"
+          class="inline-flex items-center px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-xs font-semibold text-white">
+          Download PDF Instead
+        </a>
+      </div>
+
+      <div id="pdf-viewer-pages" class="flex flex-col items-center gap-4"></div>
+    </div>
+  </div>
+</dialog>
+
+<script>
+  (() => {
+    const dialog = document.getElementById("pdf-viewer-dialog");
+    if (!dialog) return;
+
+    const titleEl = document.getElementById("pdf-viewer-title");
+    const pageInfoEl = document.getElementById("pdf-viewer-page-info");
+    const pageBadgeEl = document.getElementById("pdf-viewer-page-badge");
+    const prevBtn = document.getElementById("pdf-viewer-prev");
+    const nextBtn = document.getElementById("pdf-viewer-next");
+    const zoomOutBtn = document.getElementById("pdf-viewer-zoom-out");
+    const zoomFitBtn = document.getElementById("pdf-viewer-zoom-fit");
+    const zoomInBtn = document.getElementById("pdf-viewer-zoom-in");
+    const downloadLink = document.getElementById("pdf-viewer-download");
+    const closeBtn = document.getElementById("pdf-viewer-close");
+    const stageEl = document.getElementById("pdf-viewer-stage");
+    const loadingEl = document.getElementById("pdf-viewer-loading");
+    const errorEl = document.getElementById("pdf-viewer-error");
+    const errorMsgEl = document.getElementById("pdf-viewer-error-msg");
+    const errorDownloadLink = document.getElementById("pdf-viewer-error-download");
+    const pagesEl = document.getElementById("pdf-viewer-pages");
+
+    const pdfModuleUrl = "{% static 'vendor/pdfjs/pdf.min.mjs' %}";
+    const pdfWorkerUrl = "{% static 'vendor/pdfjs/pdf.worker.min.mjs' %}";
+
+    let pdfjsPromise = null;
+    let currentPdfDoc = null;
+    let currentAbort = null;
+    let renderToken = 0;
+    let zoomMode = "fit";
+    let customScale = 1.0;
+    let currentPageNum = 1;
+
+    function getPdfJs() {
+      if (!pdfjsPromise) {
+        pdfjsPromise = import(pdfModuleUrl).then((mod) => {
+          mod.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+          return mod;
+        });
+      }
+      return pdfjsPromise;
+    }
+
+    function updatePageIndicators() {
+      const total = currentPdfDoc ? currentPdfDoc.numPages : 0;
+      if (!total) {
+        pageBadgeEl.textContent = "—";
+        prevBtn.disabled = true;
+        nextBtn.disabled = true;
+        return;
+      }
+      pageBadgeEl.textContent = `${currentPageNum} / ${total}`;
+      prevBtn.disabled = currentPageNum <= 1;
+      nextBtn.disabled = currentPageNum >= total;
+      pageInfoEl.textContent = `Page ${currentPageNum} of ${total}`;
+    }
+
+    function computeFitScale(pageViewportWidth) {
+      const available = Math.max((stageEl.clientWidth || 720) - 48, 280);
+      return Math.min(Math.max(available / pageViewportWidth, 0.5), 2.5);
+    }
+
+    async function renderAllPages(sessionToken) {
+      if (!currentPdfDoc || sessionToken !== renderToken) return;
+      pagesEl.innerHTML = "";
+
+      const firstPage = await currentPdfDoc.getPage(1);
+      if (sessionToken !== renderToken) return;
+      const baseViewport = firstPage.getViewport({ scale: 1 });
+      const scale = zoomMode === "fit" ? computeFitScale(baseViewport.width) : customScale;
+      customScale = scale;
+      zoomFitBtn.textContent = zoomMode === "fit" ? "Fit" : `${Math.round(scale * 100)}%`;
+
+      const dpr = window.devicePixelRatio || 1;
+      for (let num = 1; num <= currentPdfDoc.numPages; num++) {
+        if (sessionToken !== renderToken) return;
+        const page = num === 1 ? firstPage : await currentPdfDoc.getPage(num);
+        if (sessionToken !== renderToken) return;
+
+        const viewport = page.getViewport({ scale });
+        const wrapper = document.createElement("div");
+        wrapper.className = "bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden";
+        wrapper.dataset.pageNumber = String(num);
+
+        const canvas = document.createElement("canvas");
+        const ctx = canvas.getContext("2d");
+        canvas.width = Math.floor(viewport.width * dpr);
+        canvas.height = Math.floor(viewport.height * dpr);
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        wrapper.appendChild(canvas);
+        pagesEl.appendChild(wrapper);
+
+        const renderContext = {
+          canvasContext: ctx,
+          viewport,
+          transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null,
+        };
+        await page.render(renderContext).promise;
+      }
+
+      loadingEl.classList.add("hidden");
+      currentPageNum = Math.min(currentPageNum, currentPdfDoc.numPages);
+      updatePageIndicators();
+    }
+
+    function cleanupViewer() {
+      renderToken += 1;
+      if (currentAbort) {
+        currentAbort.abort();
+        currentAbort = null;
+      }
+      if (currentPdfDoc) {
+        currentPdfDoc.destroy().catch(() => {});
+        currentPdfDoc = null;
+      }
+      pagesEl.innerHTML = "";
+    }
+
+    async function openPdfViewer({ url, title, downloadUrl }) {
+      cleanupViewer();
+      const sessionToken = ++renderToken;
+      zoomMode = "fit";
+      customScale = 1.0;
+      currentPageNum = 1;
+
+      titleEl.textContent = title || "Document Preview";
+      pageInfoEl.textContent = "Loading PDF...";
+      pageBadgeEl.textContent = "—";
+      prevBtn.disabled = true;
+      nextBtn.disabled = true;
+      zoomFitBtn.textContent = "Fit";
+
+      const effectiveDownload = downloadUrl || url;
+      if (effectiveDownload) {
+        downloadLink.href = effectiveDownload;
+        downloadLink.classList.remove("hidden");
+        errorDownloadLink.href = effectiveDownload;
+        errorDownloadLink.classList.remove("hidden");
+      } else {
+        downloadLink.classList.add("hidden");
+        errorDownloadLink.classList.add("hidden");
+      }
+
+      errorEl.classList.add("hidden");
+      loadingEl.classList.remove("hidden");
+      stageEl.scrollTop = 0;
+
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+
+      currentAbort = new AbortController();
+      try {
+        const [pdfjsLib, response] = await Promise.all([
+          getPdfJs(),
+          fetch(url, { credentials: "same-origin", signal: currentAbort.signal }),
+        ]);
+        if (sessionToken !== renderToken) return;
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const contentType = (response.headers.get("content-type") || "").toLowerCase();
+        if (contentType.includes("text/html")) {
+          throw new Error("Session or permission error while loading PDF.");
+        }
+        const buffer = await response.arrayBuffer();
+        if (sessionToken !== renderToken) return;
+
+        const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+        const pdfDoc = await loadingTask.promise;
+        if (sessionToken !== renderToken) {
+          pdfDoc.destroy().catch(() => {});
+          return;
+        }
+        currentPdfDoc = pdfDoc;
+        await renderAllPages(sessionToken);
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        if (sessionToken !== renderToken) return;
+        loadingEl.classList.add("hidden");
+        errorEl.classList.remove("hidden");
+        errorMsgEl.textContent =
+          err && err.message ? `Unable to load this PDF preview (${err.message}).` : "Unable to load this PDF preview.";
+        pageInfoEl.textContent = "Preview unavailable";
+      }
+    }
+
+    function scrollToPage(pageNum) {
+      if (!currentPdfDoc) return;
+      const clamped = Math.max(1, Math.min(pageNum, currentPdfDoc.numPages));
+      const target = pagesEl.querySelector(`[data-page-number="${clamped}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      currentPageNum = clamped;
+      updatePageIndicators();
+    }
+
+    stageEl.addEventListener("scroll", () => {
+      if (!currentPdfDoc) return;
+      const stageRect = stageEl.getBoundingClientRect();
+      const midY = stageRect.top + stageRect.height / 3;
+      const wrappers = pagesEl.querySelectorAll("[data-page-number]");
+      for (const el of wrappers) {
+        const rect = el.getBoundingClientRect();
+        if (rect.top <= midY && rect.bottom >= stageRect.top + 20) {
+          const num = Number(el.dataset.pageNumber);
+          if (num && num !== currentPageNum) {
+            currentPageNum = num;
+            updatePageIndicators();
+          }
+        }
+      }
+    });
+
+    prevBtn.addEventListener("click", () => scrollToPage(currentPageNum - 1));
+    nextBtn.addEventListener("click", () => scrollToPage(currentPageNum + 1));
+    zoomInBtn.addEventListener("click", () => {
+      if (!currentPdfDoc) return;
+      zoomMode = "custom";
+      customScale = Math.min(customScale + 0.25, 3.0);
+      renderAllPages(++renderToken);
+    });
+    zoomOutBtn.addEventListener("click", () => {
+      if (!currentPdfDoc) return;
+      zoomMode = "custom";
+      customScale = Math.max(customScale - 0.25, 0.5);
+      renderAllPages(++renderToken);
+    });
+    zoomFitBtn.addEventListener("click", () => {
+      if (!currentPdfDoc) return;
+      zoomMode = "fit";
+      renderAllPages(++renderToken);
+    });
+
+    closeBtn.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", cleanupViewer);
+
+    document.addEventListener("click", (e) => {
+      const link = e.target.closest("a[data-pdf-viewer]");
+      if (!link) return;
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      const url = link.getAttribute("href");
+      if (!url) return;
+      e.preventDefault();
+      openPdfViewer({
+        url,
+        title: link.dataset.pdfTitle || link.textContent.trim(),
+        downloadUrl: link.dataset.pdfDownload || "",
+      });
+    });
+  })();
+</script>

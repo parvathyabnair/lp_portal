@@ -6,7 +6,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}CANNA LP Portal{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261211">
+  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261221">
 </head>
 
 <body class="min-h-screen bg-[#f8fafc] text-slate-900 antialiased">
@@ -38,7 +38,7 @@
       {% if show_country_workspace %}
       <div class="px-4 pt-4 pb-3 border-b border-slate-100">
         <form method="get"
-          action="{% if request.resolver_match.url_name == 'product_categories' %}{% url 'product_categories' %}{% elif request.resolver_match.url_name == 'product_packaging' %}{% url 'product_packaging' %}{% elif request.resolver_match.url_name == 'product_packaging_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'product_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'document_types' %}{% url 'document_types' %}{% elif active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'permissions' %}{% url 'permissions_matrix' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% elif active_section == 'activity' %}{% url 'activity_log' %}{% elif active_section == 'search' %}{% url 'global_search' %}{% else %}{% url 'dashboard' %}{% endif %}"
+          action="{% if request.resolver_match.url_name == 'product_categories' %}{% url 'product_categories' %}{% elif request.resolver_match.url_name == 'product_category_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'product_packaging' %}{% url 'product_packaging' %}{% elif request.resolver_match.url_name == 'product_packaging_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'product_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'document_types' %}{% url 'document_types' %}{% elif active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'permissions' %}{% url 'permissions_matrix' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% elif active_section == 'activity' %}{% url 'activity_log' %}{% elif active_section == 'search' %}{% url 'global_search' %}{% else %}{% url 'dashboard' %}{% endif %}"
           class="space-y-2">
           {% if active_section == 'users' and status_tab %}
           <input type="hidden" name="status" value="{{ status_tab }}">
@@ -464,6 +464,7 @@
       }
     });
   </script>
+  {% include "portal/_pdf_viewer_modal.html" %}
 </body>
 
 </html>

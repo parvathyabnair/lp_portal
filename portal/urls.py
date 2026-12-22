@@ -24,6 +24,11 @@ urlpatterns = [
         views.product_category_delete_view,
         name="product_category_delete",
     ),
+    path(
+        "products/categories/<slug:slug>/",
+        views.product_category_detail_view,
+        name="product_category_detail",
+    ),
     path("products/packaging/", views.product_packaging_view, name="product_packaging"),
     path(
         "products/packaging/create/",

@@ -1677,7 +1677,7 @@ class PortalSettingsForm(forms.ModelForm):
         required=False,
         empty_label=_("— Select Default Customer Group —"),
         help_text=_(
-            "Role group used as the default customer role and single-country assignment target."
+            "Role group used as the default customer role."
         ),
     )
     weekly_qcc_mail_groups = forms.ModelMultipleChoiceField(

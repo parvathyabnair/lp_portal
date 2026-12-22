@@ -13,7 +13,7 @@
       </p>
     </div>
     <div class="flex items-center gap-2.5 flex-wrap shrink-0">
-      {% if perms.portal.add_productcategory %}
+      {% if can_view_categories and perms.portal.add_productcategory %}
       <a href="{% url 'product_categories' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
         class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700">
         Manage Categories
@@ -28,7 +28,7 @@
     </div>
   </div>
 
-  {% if perms.portal.view_productpackaging or perms.portal.add_productpackaging or perms.portal.change_productpackaging or perms.portal.view_productcategory or perms.portal.add_productcategory or perms.portal.change_productcategory %}
+  {% if perms.portal.view_productpackaging or perms.portal.add_productpackaging or perms.portal.change_productpackaging or can_view_categories %}
   <!-- Products Module Sub-Tabs -->
   <nav aria-label="Products sections" class="border-b border-slate-200 flex items-center gap-1 overflow-x-auto">
     <a href="{% url 'products' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
@@ -42,7 +42,7 @@
       Packaging
     </a>
     {% endif %}
-    {% if perms.portal.view_productcategory or perms.portal.add_productcategory or perms.portal.change_productcategory %}
+    {% if can_view_categories %}
     <a href="{% url 'product_categories' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
       class="px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">
       Categories

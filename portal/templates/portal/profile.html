@@ -44,24 +44,29 @@
   </section>
   {% endif %}
 
+  {% if is_customer_profile %}
+  <section class="bg-white rounded-xl border border-slate-200 p-6">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+      <div>
+        <h2 class="text-base font-semibold text-slate-900 mb-4">Contact Information</h2>
+        <dl class="space-y-4 mb-4 text-sm">
+          <div>
+            <dt class="text-xs font-semibold uppercase tracking-wider text-slate-400">Work Email</dt>
+            <dd class="mt-1 font-medium text-slate-900">{{ request.user.email }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs font-semibold uppercase tracking-wider text-slate-400">Country</dt>
+            <dd class="mt-1 text-slate-700">
+              {% for c in user_countries %}{{ c.name }} ({{ c.code }}){% if not forloop.last %}, {% endif %}{% empty %}None assigned{% endfor %}
+            </dd>
+          </div>
+        </dl>
+  {% else %}
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     <!-- Contact Details Form -->
     <section class="bg-white rounded-xl border border-slate-200 p-6">
       <h2 class="text-base font-semibold text-slate-900 mb-4">Contact Information</h2>
-      {% if is_customer_profile %}
-      <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 pb-4 mb-4 border-b border-slate-200 text-sm">
-        <div>
-          <dt class="text-xs font-semibold uppercase tracking-wider text-slate-400">Work Email</dt>
-          <dd class="mt-1 font-medium text-slate-900">{{ request.user.email }}</dd>
-        </div>
-        <div>
-          <dt class="text-xs font-semibold uppercase tracking-wider text-slate-400">Country</dt>
-          <dd class="mt-1 text-slate-700">
-            {% for c in user_countries %}{{ c.name }} ({{ c.code }}){% if not forloop.last %}, {% endif %}{% empty %}None assigned{% endfor %}
-          </dd>
-        </div>
-      </dl>
-      {% endif %}
+  {% endif %}
       <form method="post" action="{% url 'profile' %}" class="space-y-4">
         {% csrf_token %}
         <input type="hidden" name="action" value="update_profile">
@@ -111,11 +116,19 @@
           Save Contact Info
         </button>
       </form>
+  {% if is_customer_profile %}
+      </div>
+
+      <!-- Change Password Form (Inside Same Outer Section) -->
+      <div class="pt-6 border-t border-slate-200 lg:pt-0 lg:border-t-0 lg:border-l lg:pl-8">
+        <h2 class="text-base font-semibold text-slate-900 mb-4">Change Password</h2>
+  {% else %}
     </section>
 
     <!-- Change Password Form -->
     <section class="bg-white rounded-xl border border-slate-200 p-6">
       <h2 class="text-base font-semibold text-slate-900 mb-4">Change Password</h2>
+  {% endif %}
       <form method="post" action="{% url 'profile' %}" class="space-y-4">
         {% csrf_token %}
         <input type="hidden" name="action" value="change_password">
@@ -155,7 +168,13 @@
           Update Password
         </button>
       </form>
+  {% if is_customer_profile %}
+      </div>
+    </div>
+  </section>
+  {% else %}
     </section>
   </div>
+  {% endif %}
 </div>
 {% endblock %}

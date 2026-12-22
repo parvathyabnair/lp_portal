@@ -93,7 +93,7 @@
           </div>
         </div>
         <div class="flex items-center gap-3 text-xs font-semibold shrink-0">
-          <a href="{% url 'document_preview' doc.slug %}" target="_blank" rel="noopener" class="text-[#0f766e] hover:underline">Preview</a>
+          <a href="{% url 'document_preview' doc.slug %}" data-pdf-viewer data-pdf-title="{{ doc.title }}" data-pdf-download="{% url 'document_download' doc.slug %}" class="text-[#0f766e] hover:underline">Preview</a>
           <a href="{% url 'document_download' doc.slug %}" class="text-slate-700 hover:underline">Download</a>
           {% if perms.portal.change_document %}
           <a href="{% url 'document_edit' doc.slug %}" class="text-slate-700 hover:underline">Edit</a>

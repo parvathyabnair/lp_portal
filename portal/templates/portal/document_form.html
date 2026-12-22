@@ -17,7 +17,7 @@
         {% if is_edit %}Edit Document: {{ document.title }}{% else %}Upload Regulatory PDF{% endif %}
       </h1>
       {% if is_edit %}
-      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold {% if document.status == 'published' %}bg-emerald-50 text-emerald-700 border border-emerald-200{% elif document.status == 'pending_review' %}bg-amber-50 text-amber-800 border border-amber-200{% else %}bg-slate-100 text-slate-700 border border-slate-200{% endif %}">
+      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold {% if document.status == 'published' %}bg-emerald-50 text-emerald-700 border border-emerald-200{% else %}bg-slate-100 text-slate-700 border border-slate-200{% endif %}">
         {{ document.get_status_display }}
       </span>
       {% endif %}
@@ -53,7 +53,10 @@
         <div class="mt-0.5 text-xs font-mono text-slate-600">{{ document.filename }}</div>
       </div>
       <div class="flex items-center gap-3 text-xs font-semibold shrink-0">
-        <a href="{% url 'document_preview' document.slug %}" target="_blank" rel="noopener"
+        <a href="{% url 'document_preview' document.slug %}"
+          data-pdf-viewer
+          data-pdf-title="{{ document.title }}"
+          data-pdf-download="{% url 'document_download' document.slug %}"
           class="text-[#0f766e] hover:underline">Preview Inline</a>
         <a href="{% url 'document_download' document.slug %}"
           class="text-slate-700 hover:underline">Download PDF</a>
@@ -83,9 +86,7 @@
             <div id="selected-pdf-label" class="text-sm font-semibold text-slate-900 truncate">
               {% if is_edit %}Choose a replacement PDF file (optional){% else %}Drag &amp; drop a PDF file here, or click to browse{% endif %}
             </div>
-            <div id="selected-pdf-meta" class="text-xs text-slate-500 mt-0.5">
-              PDF only (<span class="font-mono">.pdf</span> extension and valid <span class="font-mono">%PDF-</span> header). Maximum 15 MB.
-            </div>
+            <div id="selected-pdf-meta" class="text-xs text-slate-500 mt-0.5 hidden"></div>
           </div>
         </div>
         <span id="choose-pdf-btn"
@@ -167,7 +168,7 @@
 
     {% if not is_edit %}
     <div class="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
-      Uploads default to <strong class="text-slate-900">Pending Review</strong> (unpublished) until reviewed and published by CANNA Regulatory or Business Unit teams.
+      Uploads default to <strong class="text-slate-900">unpublished</strong> until reviewed and published by CANNA Regulatory or Business Unit teams.
     </div>
     {% elif can_publish_docs %}
     <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
@@ -254,6 +255,7 @@
       }
       if (selectedPdfMeta) {
         selectedPdfMeta.textContent = `Selected PDF (${formatFileSize(file.size)})`;
+        selectedPdfMeta.classList.remove("hidden");
       }
       if (choosePdfBtn) {
         choosePdfBtn.textContent = "Change PDF File";

@@ -123,17 +123,17 @@
               {% if doc.status == "published" %}
               <span
                 class="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">Published</span>
-              {% elif doc.status == "pending_review" %}
-              <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 text-amber-800">Pending
-                Review</span>
               {% else %}
               <span
-                class="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">Unpublished</span>
+                class="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">{{ doc.get_status_display }}</span>
               {% endif %}
             </td>
             {% endif %}
             <td class="py-3 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
-              <a href="{% url 'document_preview' doc.slug %}" target="_blank" rel="noopener"
+              <a href="{% url 'document_preview' doc.slug %}"
+                data-pdf-viewer
+                data-pdf-title="{{ doc.title }}"
+                data-pdf-download="{% url 'document_download' doc.slug %}"
                 class="text-[#0f766e] hover:underline">Preview Inline</a>
               <a href="{% url 'document_download' doc.slug %}" class="text-slate-700 hover:underline">Download PDF</a>
             </td>

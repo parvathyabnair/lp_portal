@@ -88,10 +88,23 @@ _DEFAULT_CUSTOMER_PERM_CODENAMES = (
     "view_product",
     "view_document",
     "view_batch",
-    "view_productcategory",
     "view_productpackaging",
 )
-_CUSTOMER_READONLY_PERMS = frozenset(_DEFAULT_CUSTOMER_PERM_CODENAMES)
+_CUSTOMER_READONLY_PERMS = frozenset(_DEFAULT_CUSTOMER_PERM_CODENAMES) | {
+    "view_productcategory",
+}
+
+
+def _is_customer_user(user):
+    """Return True for Customer (LP User) or read-only customer accounts."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+    if user.is_superuser or user.is_staff:
+        return False
+    return (
+        any(is_customer_role_group(grp) for grp in user.groups.all())
+        or not _can_view_dashboard(user)
+    )
 
 
 def _can_view_dashboard(user):
@@ -549,6 +562,17 @@ def _shell_context(request, active_section):
     if user.has_perm("portal.view_legalentity") or user.has_perm("portal.view_country"):
         searchable_labels.append("entities")
 
+    is_customer = _is_customer_user(user)
+    can_view_categories = (
+        not is_customer
+        and (
+            user.is_superuser
+            or user.has_perm("portal.view_productcategory")
+            or user.has_perm("portal.add_productcategory")
+            or user.has_perm("portal.change_productcategory")
+        )
+    )
+
     if searchable_labels:
         global_search_placeholder = f"Search {', '.join(searchable_labels)}..."
     else:
@@ -558,6 +582,7 @@ def _shell_context(request, active_section):
         "role_label": role_label,
         "role_greeting": role_greeting,
         "is_global": is_global,
+        "is_customer_user": is_customer,
         "initials": initials,
         "legal_entities": legal_entities,
         "workspace_countries": workspace_countries,
@@ -567,6 +592,7 @@ def _shell_context(request, active_section):
         "user_entities": user.legal_entities.all(),
         "can_view_dashboard": _can_view_dashboard(user),
         "can_view_products": _can_view_products(user),
+        "can_view_categories": can_view_categories,
         "can_view_documents": _can_view_documents(user),
         "can_view_batches": _can_view_batches(user),
         "global_search_placeholder": global_search_placeholder,
@@ -1184,6 +1210,7 @@ ACTIVITY_ACTION_CHOICES = [
     ("BATCH_QUARANTINED", "Batch Quarantined"),
     ("BATCH_PDF_UPLOADED", "Batch PDF Queued"),
     ("BATCH_QUEUE_FAILED", "Batch Queue Failed"),
+    ("BATCH_QUEUE_ERROR", "Batch Queue Error"),
     ("LP_USER_INVITED", "LP User Invited"),
     ("REGISTRATION_RECEIVED", "Registration Received"),
     ("LP_USER_APPROVED", "LP User Approved"),
@@ -1222,9 +1249,13 @@ def _is_initial_create(obj):
 
 def _collect_activity_events(user, is_global, selected_country_code, per_source_limit=None):
     """
-    Collect and sort audit trail events across core domain tables, strictly scoped
-    by Country for Global Admin (optional switcher) and DM/BU Users (assigned countries).
+    Collect and sort audit trail events across core domain tables.
+
+    - Global Admin / Superuser: scoped by optional Country Workspace switcher.
+    - Non-admin roles: strictly filtered per user (only actions attributed to ``user``)
+      within their assigned operating countries.
     """
+    is_admin_viewer = user.is_superuser or is_global
     target_country_codes = _target_country_codes(user, is_global, selected_country_code)
     if target_country_codes is not None and not target_country_codes:
         return []
@@ -1322,6 +1353,23 @@ def _collect_activity_events(user, is_global, selected_country_code, per_source_
             countries__code__in=target_country_codes
         ).distinct()
 
+    if not is_admin_viewer:
+        act_docs = act_docs.filter(
+            Q(created_by=user) | Q(updated_by=user) | Q(reviewed_by=user)
+        )
+        act_batches = act_batches.filter(Q(created_by=user) | Q(updated_by=user))
+        act_queue = act_queue.filter(Q(created_by=user) | Q(updated_by=user))
+        act_users = act_users.filter(
+            Q(pk=user.pk)
+            | Q(created_by=user)
+            | Q(updated_by=user)
+            | Q(approved_by=user)
+            | Q(rejected_by=user)
+        )
+        act_products = act_products.filter(Q(created_by=user) | Q(updated_by=user))
+        act_categories = act_categories.filter(Q(created_by=user) | Q(updated_by=user))
+        act_packaging = act_packaging.filter(Q(created_by=user) | Q(updated_by=user))
+
     if per_source_limit is not None:
         act_docs = act_docs[:per_source_limit]
         act_batches = act_batches[:per_source_limit]
@@ -1338,6 +1386,7 @@ def _collect_activity_events(user, is_global, selected_country_code, per_source_
         events.append(
             {
                 "timestamp": timestamp,
+                "actor_id": actor.pk if actor is not None else None,
                 "user_name": user_name,
                 "actor_email": actor_email,
                 "action": action,
@@ -1364,7 +1413,7 @@ def _collect_activity_events(user, is_global, selected_country_code, per_source_
             actor = doc.reviewed_by or doc.updated_by or doc.created_by
             ts = doc.published_at or doc.updated_at
             details = f"Published '{doc.title}' ({doc.doc_type_id}){country_suffix}"
-        elif doc.status == Document.Status.UNPUBLISHED:
+        elif doc.status == Document.Status.UNPUBLISHED and doc.reviewed_by is not None:
             action = "DOCUMENT_UNPUBLISHED"
             actor = doc.reviewed_by or doc.updated_by or doc.created_by
             ts = doc.updated_at
@@ -1375,7 +1424,7 @@ def _collect_activity_events(user, is_global, selected_country_code, per_source_
             actor = doc.updated_by or doc.created_by
             ts = doc.updated_at
             verb = "Uploaded" if is_new else "Updated"
-            details = f"{verb} '{doc.title}' ({doc.doc_type_id}){country_suffix} — Pending Review"
+            details = f"{verb} '{doc.title}' ({doc.doc_type_id}){country_suffix} — Not Published"
 
         _append_event(
             ts,
@@ -1405,11 +1454,12 @@ def _collect_activity_events(user, is_global, selected_country_code, per_source_
             if item.matched_product
             else (list(item.created_by.countries.all()) if item.created_by else [])
         )
-        action = (
-            "BATCH_QUEUE_FAILED"
-            if item.status == BatchUploadQueue.Status.FAILED
-            else "BATCH_PDF_UPLOADED"
-        )
+        if item.status == BatchUploadQueue.Status.ERROR:
+            action = "BATCH_QUEUE_ERROR"
+        elif item.status == BatchUploadQueue.Status.FAILED:
+            action = "BATCH_QUEUE_FAILED"
+        else:
+            action = "BATCH_PDF_UPLOADED"
         _append_event(
             item.updated_at,
             item.updated_by or item.created_by,
@@ -1505,6 +1555,9 @@ def _collect_activity_events(user, is_global, selected_country_code, per_source_
             f"Packaging '{pkg.name}' ({pkg.code}) — {'Created' if is_new else 'Updated'}",
         )
 
+    if not is_admin_viewer:
+        events = [e for e in events if e["actor_id"] == user.pk]
+
     events.sort(key=lambda item: item["timestamp"], reverse=True)
     return events
 
@@ -1523,6 +1576,27 @@ def dashboard_view(request):
     can_review_approvals = user.has_perm("portal.approve_user")
     can_view_activity = user.has_perm("portal.view_activity_log")
     can_view_batch_queue = user.has_perm("portal.view_batchuploadqueue")
+    show_customer_overview = _is_customer_user(user) or (
+        not (
+            can_review_approvals
+            or can_view_activity
+            or can_view_batch_queue
+            or user.has_perm("portal.add_document")
+            or user.has_perm("portal.add_batchuploadqueue")
+        )
+        and (
+            ctx["can_view_products"]
+            or ctx["can_view_documents"]
+            or ctx["can_view_batches"]
+        )
+    )
+    show_dashboard_activity = can_view_activity or (
+        not show_customer_overview
+        and (
+            user.has_perm("portal.add_document")
+            or user.has_perm("portal.add_batchuploadqueue")
+        )
+    )
 
     target_codes = _target_country_codes(user, is_global, selected_country_code)
 
@@ -1549,7 +1623,7 @@ def dashboard_view(request):
             )
         pending_approvals = pending_qs.distinct()[:10]
 
-    # Unpublished / Pending Review Documents count (only if user can view documents)
+    # Not Published Documents count (only if user can view documents)
     unpublished_docs_count = 0
     if user.has_perm("portal.view_document"):
         unpublished_docs_count = (
@@ -1572,7 +1646,7 @@ def dashboard_view(request):
 
     # Recent Activity derived from AuditModel timestamps across core tables
     recent_activity = []
-    if can_view_activity:
+    if show_dashboard_activity:
         recent_activity = _collect_activity_events(
             user, is_global, selected_country_code, per_source_limit=8
         )[:8]
@@ -1600,6 +1674,7 @@ def dashboard_view(request):
         {
             "can_review_approvals": can_review_approvals,
             "can_view_activity": can_view_activity,
+            "show_dashboard_activity": show_dashboard_activity,
             "can_view_batch_queue": can_view_batch_queue,
             "pending_approvals": pending_approvals,
             "unpublished_docs_count": unpublished_docs_count,
@@ -1610,10 +1685,7 @@ def dashboard_view(request):
             "recent_published_docs": recent_published_docs,
             "is_uploader_only": _is_uploader_only_document_scope(user, is_global),
             "is_queue_uploader_only": _is_uploader_only_queue_scope(user, is_global),
-            "show_customer_overview": not (
-                can_review_approvals or can_view_activity or can_view_batch_queue
-            )
-            and (can_view_products or can_view_documents or can_view_batches),
+            "show_customer_overview": show_customer_overview,
         }
     )
     return render(request, "portal/dashboard.html", ctx)
@@ -1628,9 +1700,10 @@ _ACTIVITY_PAGE_SIZE = 20
 @login_required
 @permission_required("portal.view_activity_log", raise_exception=True)
 def activity_log_view(request):
-    """Dedicated filterable, paginated Activity Log scoped by operating Countries."""
+    """Dedicated filterable, paginated Activity Log scoped by role and operating Countries."""
     ctx = _shell_context(request, "activity")
     is_global = ctx["is_global"]
+    is_activity_admin = request.user.is_superuser or is_global
     selected_country_code = ctx["selected_country_code"]
 
     available_countries = _user_assignable_countries(request.user, is_global=is_global)
@@ -1642,11 +1715,14 @@ def activity_log_view(request):
     )
 
     search_query = request.GET.get("q", "").strip()
-    selected_action = request.GET.get("action", "").strip()
+    selected_action = request.GET.get("action", "").strip() if is_activity_admin else ""
     date_from_raw = request.GET.get("date_from", "").strip()
     date_to_raw = request.GET.get("date_to", "").strip()
     date_from = parse_date(date_from_raw) if date_from_raw else None
     date_to = parse_date(date_to_raw) if date_to_raw else None
+    if date_from is not None and date_to is not None and date_from > date_to:
+        date_from, date_to = date_to, date_from
+        date_from_raw, date_to_raw = date_to_raw, date_from_raw
 
     if selected_action:
         events = [e for e in events if e["action"] == selected_action]
@@ -1678,10 +1754,13 @@ def activity_log_view(request):
 
     query_params = request.GET.copy()
     query_params.pop("page", None)
+    if not is_activity_admin:
+        query_params.pop("action", None)
     pagination_query = query_params.urlencode()
 
     ctx.update(
         {
+            "is_activity_admin": is_activity_admin,
             "page_obj": page_obj,
             "activity_entries": page_obj.object_list,
             "total_events": paginator.count,
@@ -1694,10 +1773,9 @@ def activity_log_view(request):
             "pagination_query": pagination_query,
             "has_active_filters": bool(
                 search_query
-                or selected_action
                 or date_from_raw
                 or date_to_raw
-                or selected_country_code != "all"
+                or (is_activity_admin and (selected_action or selected_country_code != "all"))
             ),
         }
     )
@@ -2214,6 +2292,13 @@ def product_detail_view(request, slug):
             "linked_documents": linked_docs,
             "can_manage_catalog": can_manage_catalog,
             "can_see_non_published": can_see_non_published,
+            "can_view_category_detail": (
+                not ctx["is_customer_user"]
+                and (
+                    request.user.is_superuser
+                    or request.user.has_perm("portal.view_productcategory")
+                )
+            ),
             "can_view_packaging_detail": (
                 request.user.is_superuser
                 or request.user.has_perm("portal.view_productpackaging")
@@ -2357,7 +2442,6 @@ def documents_view(request):
     if selected_category:
         docs_qs = docs_qs.filter(product__category__code=selected_category)
     if selected_status in (
-        Document.Status.PENDING_REVIEW,
         Document.Status.PUBLISHED,
         Document.Status.UNPUBLISHED,
     ):
@@ -2527,7 +2611,7 @@ def _render_document_form(request, ctx, form, doc_types_qs, document=None, initi
 @login_required
 @permission_required("portal.add_document", raise_exception=True)
 def document_upload_view(request):
-    """Upload a regulatory PDF with dynamic DocumentType tag mapping (defaults to Pending Review)."""
+    """Upload a regulatory PDF with dynamic DocumentType tag mapping (defaults to Not Published)."""
     ctx = _shell_context(request, "documents")
     products_qs, packages_qs, countries_qs, doc_types_qs = _document_form_querysets(
         request.user
@@ -2561,7 +2645,7 @@ def document_upload_view(request):
             country=cd.get("country"),
             batch_number=cd.get("batch_number", ""),
             file=cd["file"],
-            status=Document.Status.PENDING_REVIEW,
+            status=Document.Status.UNPUBLISHED,
             published_at=None,
             reviewed_by=None,
             created_by=request.user,
@@ -2569,7 +2653,7 @@ def document_upload_view(request):
         )
         messages.success(
             request,
-            f"Uploaded '{doc.title}' ({doc.doc_type.code}) as Pending Review.",
+            f"Uploaded '{doc.title}' ({doc.doc_type.code}) as Not Published.",
         )
         if _can_view_documents(request.user):
             return redirect("documents")
@@ -2649,7 +2733,7 @@ def document_edit_view(request, slug):
 @require_POST
 @permission_required("portal.publish_document", raise_exception=True)
 def document_status_view(request, doc_id):
-    """Toggle or set Document status (PENDING_REVIEW / PUBLISHED / UNPUBLISHED) atomically within scope."""
+    """Toggle or set Document status (PUBLISHED / UNPUBLISHED) atomically within scope."""
     is_global = _is_global_scope(request.user)
     scoped_docs = _scoped_documents_queryset(request.user, is_global, "all")
     document = get_object_or_404(scoped_docs, pk=doc_id)
@@ -2677,10 +2761,8 @@ def document_status_view(request, doc_id):
             )
         else:
             messages.success(request, f"Published '{document.title}'.")
-    elif target_status == Document.Status.UNPUBLISHED:
-        messages.success(request, f"Unpublished '{document.title}'.")
     else:
-        messages.success(request, f"Moved '{document.title}' to Pending Review.")
+        messages.success(request, f"Unpublished '{document.title}'.")
 
     return _safe_next_redirect(request, "documents")
 
@@ -2981,11 +3063,7 @@ def profile_view(request):
         profile_form = ProfileUpdateForm(initial=profile_initial)
         password_form = CustomerPasswordChangeForm(user)
 
-    is_customer_profile = (
-        not user.is_superuser
-        and not user.is_staff
-        and (is_customer_role_group(user.groups.first()) or not _can_view_dashboard(user))
-    )
+    is_customer_profile = _is_customer_user(user)
 
     ctx.update(
         {
@@ -3691,9 +3769,10 @@ def _handle_catalog_master_delete(request, model_cls, obj_id, url_name, label):
 
 @login_required
 def product_categories_view(request):
-    """List Product Categories scoped to the user's legal entities."""
-    if not (
-        request.user.has_perm("portal.view_productcategory")
+    """List Product Categories scoped to the user's countries (non-customer users only)."""
+    if _is_customer_user(request.user) or not (
+        request.user.is_superuser
+        or request.user.has_perm("portal.view_productcategory")
         or request.user.has_perm("portal.add_productcategory")
         or request.user.has_perm("portal.change_productcategory")
     ):
@@ -3705,6 +3784,95 @@ def product_categories_view(request):
             request, ProductCategory, ProductCategoryForm, "categories"
         ),
     )
+
+
+@login_required
+def product_category_detail_view(request, slug):
+    """Read-only category detail page listing scoped products assigned to this category."""
+    if _is_customer_user(request.user) or not (
+        request.user.is_superuser
+        or request.user.has_perm("portal.view_productcategory")
+    ):
+        raise PermissionDenied
+
+    ctx = _shell_context(request, "products")
+    can_manage_catalog = _can_manage_catalog_visibility(request.user)
+
+    scoped_categories = _scoped_master_queryset(
+        ProductCategory, request.user, ctx["is_global"], "all"
+    )
+    category = scoped_categories.filter(slug=slug).first()
+    if category is None and _can_view_products(request.user):
+        visible_products = _scoped_products_queryset(
+            request.user,
+            ctx["is_global"],
+            "all",
+            active_only=not can_manage_catalog,
+        )
+        category = (
+            ProductCategory.objects.prefetch_related("countries", "countries__legal_entity")
+            .filter(slug=slug, products__in=visible_products)
+            .distinct()
+            .first()
+        )
+    if category is None:
+        raise Http404("Category not found.")
+
+    back_product = None
+    back_product_ref = request.GET.get("product", "").strip()
+    if back_product_ref and _can_view_products(request.user):
+        scoped_products_all = _scoped_products_queryset(
+            request.user,
+            ctx["is_global"],
+            "all",
+            active_only=not can_manage_catalog,
+        )
+        back_product = scoped_products_all.filter(slug=back_product_ref).first()
+
+    category_products_list = []
+    target_codes = _target_country_codes(
+        request.user, ctx["is_global"], ctx["selected_country_code"]
+    )
+    target_codes_set = set(target_codes) if target_codes is not None else None
+    if ctx["can_view_products"]:
+        category_products_qs = (
+            _scoped_products_queryset(
+                request.user,
+                ctx["is_global"],
+                ctx["selected_country_code"],
+                active_only=not can_manage_catalog,
+            )
+            .filter(category=category)
+            .order_by("name")
+        )
+        category_products_list = list(category_products_qs)
+        for prod in category_products_list:
+            mappings = list(prod.country_mappings.all())
+            if target_codes_set is not None:
+                mappings = [m for m in mappings if m.country_id in target_codes_set]
+            prod.visible_country_mappings = (
+                mappings if can_manage_catalog else [m for m in mappings if m.is_published]
+            )
+
+    available_countries = _user_assignable_countries(request.user, is_global=ctx["is_global"])
+    show_countries = available_countries.count() > 1
+    category_countries = (
+        category.countries.filter(pk__in=available_countries.values_list("pk", flat=True))
+        .select_related("legal_entity")
+        .order_by("name")
+    )
+
+    ctx.update(
+        {
+            "category": category,
+            "category_countries": list(category_countries),
+            "category_products": category_products_list,
+            "back_product": back_product,
+            "can_manage_catalog": can_manage_catalog,
+            "show_countries": show_countries,
+        }
+    )
+    return render(request, "portal/product_category_detail.html", ctx)
 
 
 @login_required

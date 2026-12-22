@@ -84,7 +84,10 @@
 
         <div class="flex items-center gap-2.5 shrink-0">
           {% if matched_batch.certificate %}
-          <a href="{% url 'batch_certificate_preview' matched_batch.pk %}" target="_blank" rel="noopener"
+          <a href="{% url 'batch_certificate_preview' matched_batch.pk %}"
+            data-pdf-viewer
+            data-pdf-title="Batch {{ matched_batch.batch_number }} — QCC"
+            data-pdf-download="{% url 'batch_certificate_download' matched_batch.pk %}"
             class="px-4 py-2 rounded-lg border border-[#0f766e] text-xs font-semibold text-[#0f766e] hover:bg-teal-50">
             Preview QCC
           </a>
@@ -175,7 +178,10 @@
             <td class="py-3 px-4 font-mono text-xs tabular-nums text-slate-500">{{ batch.created_at|date:"M d, Y H:i" }}</td>
             <td class="py-3 px-6 text-right whitespace-nowrap text-xs font-semibold">
               {% if batch.certificate %}
-              <a href="{% url 'batch_certificate_preview' batch.pk %}" target="_blank" rel="noopener"
+              <a href="{% url 'batch_certificate_preview' batch.pk %}"
+                data-pdf-viewer
+                data-pdf-title="Batch {{ batch.batch_number }} — QCC"
+                data-pdf-download="{% url 'batch_certificate_download' batch.pk %}"
                 class="text-[#0f766e] hover:underline mr-3">Preview</a>
               <a href="{% url 'batch_certificate_download' batch.pk %}"
                 class="text-slate-700 hover:underline">Download</a>
@@ -235,9 +241,9 @@
           <tr class="hover:bg-slate-50/80">
             <td class="py-3 px-6">
               <div class="font-medium text-slate-900">{{ item.filename }}</div>
-              {% if item.status == "failed" and item.failure_reason %}
+              {% if item.status == "failed" or item.status == "error" %}{% if item.failure_reason %}
               <div class="text-xs text-red-600 mt-0.5">{{ item.failure_reason }}</div>
-              {% endif %}
+              {% endif %}{% endif %}
             </td>
             <td class="py-3 px-4 text-xs text-slate-600">{% if item.doc_type %}{{ item.doc_type.code }}{% else %}—{% endif %}</td>
             <td class="py-3 px-4 font-mono text-xs text-slate-700">{{ item.extracted_batch_number|default:"—" }}</td>
@@ -250,6 +256,8 @@
               <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">Parsed</span>
               {% elif item.status == "pending" %}
               <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">Pending</span>
+              {% elif item.status == "error" %}
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200" {% if item.failure_reason %}title="{{ item.failure_reason }}"{% endif %}>Error</span>
               {% else %}
               <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200" {% if item.failure_reason %}title="{{ item.failure_reason }}"{% endif %}>Failed</span>
               {% endif %}

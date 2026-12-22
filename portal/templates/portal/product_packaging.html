@@ -34,7 +34,7 @@
       class="px-4 py-3 text-sm font-semibold border-b-2 border-[#0f766e] text-[#0f766e] whitespace-nowrap">
       Packaging
     </a>
-    {% if perms.portal.view_productcategory or perms.portal.add_productcategory or perms.portal.change_productcategory %}
+    {% if can_view_categories %}
     <a href="{% url 'product_categories' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
       class="px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">
       Categories

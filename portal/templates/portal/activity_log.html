@@ -19,15 +19,16 @@
 
   <!-- Filter Bar -->
   <form method="get" action="{% url 'activity_log' %}"
-    class="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
-    <div class="lg:col-span-4">
-      <label for="id_activity_search" class="sr-only">Filter by actor, action, country, or detail</label>
+    class="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center gap-3">
+    <div class="flex-1 min-w-[220px]">
+      <label for="id_activity_search" class="sr-only">Filter activity log</label>
       <input id="id_activity_search" name="q" type="search" value="{{ search_query }}"
-        placeholder="Filter by actor, action, country, or detail..."
+        placeholder="{% if is_activity_admin %}Filter by actor, action, country, or detail...{% else %}Search your activity details...{% endif %}"
         class="w-full min-h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-[#0f766e]">
     </div>
 
-    <div class="lg:col-span-2">
+    {% if is_activity_admin %}
+    <div class="w-full sm:w-48">
       <label for="id_activity_action" class="sr-only">Filter by action</label>
       <select id="id_activity_action" name="action"
         class="w-full min-h-10 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-[#0f766e]">
@@ -40,11 +41,11 @@
       </select>
     </div>
 
-    <div class="lg:col-span-2">
+    <div class="w-full sm:w-44">
       <label for="id_activity_country" class="sr-only">Filter by country</label>
       <select id="id_activity_country" name="country"
         class="w-full min-h-10 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-[#0f766e]">
-        <option value="all">{% if is_global %}All Countries{% else %}All Assigned Countries{% endif %}</option>
+        <option value="all">All Countries</option>
         {% for c in available_countries %}
         <option value="{{ c.code }}" {% if selected_country_code == c.code %}selected{% endif %}>
           {{ c.name }} ({{ c.code }})
@@ -52,19 +53,21 @@
         {% endfor %}
       </select>
     </div>
+    {% endif %}
 
-    <div class="lg:col-span-2">
-      <label for="id_activity_date_from" class="sr-only">From date</label>
+    <fieldset class="flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 min-h-10">
+      <legend class="sr-only">Date Range</legend>
+      <span class="text-xs font-semibold text-slate-500 whitespace-nowrap">Date Range</span>
       <input id="id_activity_date_from" name="date_from" type="date" value="{{ date_from }}"
-        aria-label="From date"
-        class="w-full min-h-10 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-[#0f766e]">
-    </div>
-
-    <div class="lg:col-span-2 flex items-center gap-2">
-      <label for="id_activity_date_to" class="sr-only">To date</label>
+        aria-label="Date range start" title="From date"
+        class="min-w-[8.75rem] text-sm text-slate-800 bg-transparent border-0 focus:outline-none">
+      <span class="text-xs text-slate-400" aria-hidden="true">to</span>
       <input id="id_activity_date_to" name="date_to" type="date" value="{{ date_to }}"
-        aria-label="To date"
-        class="flex-1 min-w-0 min-h-10 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-800 focus:outline-none focus:border-[#0f766e]">
+        aria-label="Date range end" title="To date"
+        class="min-w-[8.75rem] text-sm text-slate-800 bg-transparent border-0 focus:outline-none">
+    </fieldset>
+
+    <div class="flex items-center gap-2 shrink-0">
       <button type="submit"
         class="min-h-10 px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-xs font-semibold text-white cursor-pointer shrink-0">
         Apply
@@ -77,6 +80,21 @@
       {% endif %}
     </div>
   </form>
+
+  <script>
+    (() => {
+      const fromInput = document.getElementById("id_activity_date_from");
+      const toInput = document.getElementById("id_activity_date_to");
+      if (!fromInput || !toInput) return;
+      const syncBounds = () => {
+        toInput.min = fromInput.value || "";
+        fromInput.max = toInput.value || "";
+      };
+      fromInput.addEventListener("change", syncBounds);
+      toInput.addEventListener("change", syncBounds);
+      syncBounds();
+    })();
+  </script>
 
   <!-- Activity Log Table -->
   <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
