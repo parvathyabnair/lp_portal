@@ -4344,7 +4344,7 @@ class DjangoQ2CronTests(TestCase):
         self.assertEqual(weekly.schedule_type, self.Schedule.WEEKLY)
         self.assertEqual(weekly.repeats, -1)
         self.assertNotEqual(_LOCK_WEEKLY_STATUS_MAILS, _LOCK_PROCESS_QCC)
-        self.assertIn("no_groups_configured", run_weekly_status_mails())
+        self.assertIn("no_new_data", run_weekly_status_mails())
         call_command("seed_schedules")
         self.assertEqual(self.Schedule.objects.count(), 3)
 
@@ -4526,6 +4526,43 @@ class DjangoQ2CronTests(TestCase):
             summary = send_weekly_status_mails(days=7)
         self.assertEqual(summary["sent"], 2)
         self.assertEqual(summary["failed"], 1)
+
+        # User in Both groups with QCC data but NO matching country Other Docs gets QCC only (no empty heading)
+        fr = Country.objects.get(code="FR")
+        user_both_fr = User.objects.create_user(
+            email="both-fr@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        user_both_fr.groups.add(qcc_group, other_group)
+        user_both_fr.countries.add(fr)
+
+        # FR-only Other Doc user with 0 FR docs and no QCC access receives NO email at all
+        user_fr_other_only = User.objects.create_user(
+            email="fr-other@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        user_fr_other_only.groups.add(other_group)
+        user_fr_other_only.countries.add(fr)
+
+        mail.outbox.clear()
+        run_weekly_status_mails()
+        by_to_partial = {msg.to[0]: msg for msg in mail.outbox}
+        self.assertNotIn("fr-other@canna.com", by_to_partial)
+        both_fr_html = by_to_partial["both-fr@canna.com"].alternatives[0][0]
+        self.assertIn("QCC_OK_2410.pdf", both_fr_html)
+        self.assertNotIn("Other Documents", both_fr_html)
+
+        # If neither QCC nor Other Docs has data in window, skip sending altogether
+        BatchUploadQueue.objects.all().delete()
+        Document.objects.all().delete()
+        mail.outbox.clear()
+        empty_res = run_weekly_status_mails()
+        self.assertIn("no_new_data", empty_res)
+        self.assertEqual(len(mail.outbox), 0)
 
     def test_fetch_qcc_emails_job_isolates_single_bad_email(self):
         from email.message import EmailMessage
