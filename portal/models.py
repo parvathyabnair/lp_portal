@@ -648,7 +648,7 @@ class PortalSettings(AuditModel):
             return []
         labels = []
         if cfg.default_customer_group_id == group.pk:
-            labels.append("Default Customer Group")
+            labels.append("Default LP User Role")
         if cfg.weekly_qcc_mail_groups.filter(pk=group.pk).exists():
             labels.append("Weekly QCC Mail Group")
         if cfg.weekly_other_doc_mail_groups.filter(pk=group.pk).exists():

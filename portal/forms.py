@@ -1672,13 +1672,10 @@ class PortalSettingsForm(forms.ModelForm):
     """Form for configuring General Settings role-group mappings."""
 
     default_customer_group = forms.ModelChoiceField(
-        label=_("Default Customer Group"),
+        label=_("Default LP User Role"),
         queryset=Group.objects.order_by("name"),
         required=False,
-        empty_label=_("— Select Default Customer Group —"),
-        help_text=_(
-            "Role group used as the default customer role."
-        ),
+        empty_label=_("— Select Default LP User Role —"),
     )
     weekly_qcc_mail_groups = forms.ModelMultipleChoiceField(
         label=_("Weekly QCC Mail Groups"),

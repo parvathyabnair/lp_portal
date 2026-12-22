@@ -2931,11 +2931,24 @@ class ActivityLogTests(TestCase):
         self.assertContains(ga_all, "DE_Terra_Flores_SDS.pdf")
         self.assertContains(ga_all, "CA-24118")
         self.assertContains(ga_all, "bu_approved@northstar.ca")
+        # Action dropdown hides (CODE) suffix and includes only action types with recorded events
+        self.assertContains(ga_all, '<option value="DOCUMENT_PUBLISHED" >\n          Document Published\n        </option>', html=True)
+        self.assertNotContains(ga_all, "(DOCUMENT_PUBLISHED)")
+        self.assertNotContains(ga_all, "Batch Quarantined")
+        self.assertNotContains(ga_all, "LP User Rejected")
+        ga_action_codes = [code for code, _ in ga_all.context["action_choices"]]
+        self.assertIn("DOCUMENT_PUBLISHED", ga_action_codes)
+        self.assertIn("BATCH_RELEASED", ga_action_codes)
+        self.assertNotIn("BATCH_QUARANTINED", ga_action_codes)
+        self.assertNotIn("LP_USER_REJECTED", ga_action_codes)
 
         ga_de = self.client.get(reverse("activity_log"), {"country": "DE"})
         self.assertContains(ga_de, "DE_Terra_Flores_SDS.pdf")
         self.assertNotContains(ga_de, "CA_Terra_Vega_SDS.pdf")
         self.assertNotContains(ga_de, "CA-24118")
+        de_action_codes = [code for code, _ in ga_de.context["action_choices"]]
+        self.assertIn("DOCUMENT_UPLOADED", de_action_codes)
+        self.assertNotIn("BATCH_RELEASED", de_action_codes)
 
         # Non-admin users (DM Role and BU User) only see their own events and do not see Action/Country filters
         self.client.force_login(self.dm_ca)

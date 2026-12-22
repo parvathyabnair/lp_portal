@@ -1724,6 +1724,13 @@ def activity_log_view(request):
         date_from, date_to = date_to, date_from
         date_from_raw, date_to_raw = date_to_raw, date_from_raw
 
+    recorded_actions = {e["action"] for e in events}
+    action_choices = [
+        (code, label)
+        for code, label in ACTIVITY_ACTION_CHOICES
+        if code in recorded_actions or (selected_action and code == selected_action)
+    ]
+
     if selected_action:
         events = [e for e in events if e["action"] == selected_action]
 
@@ -1765,7 +1772,7 @@ def activity_log_view(request):
             "activity_entries": page_obj.object_list,
             "total_events": paginator.count,
             "available_countries": available_countries,
-            "action_choices": ACTIVITY_ACTION_CHOICES,
+            "action_choices": action_choices,
             "selected_action": selected_action,
             "search_query": search_query,
             "date_from": date_from_raw,

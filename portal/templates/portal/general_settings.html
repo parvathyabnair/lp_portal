@@ -8,7 +8,7 @@
     <div>
       <h1 class="text-2xl font-bold text-slate-900 tracking-tight">General Settings</h1>
       <p class="text-sm text-slate-500 mt-0.5">
-        Configure portal-wide role group mappings without hardcoding group names.
+        Configure default settings.
       </p>
     </div>
     <span class="text-xs font-mono tabular-nums text-slate-400">
@@ -28,7 +28,7 @@
     {% endif %}
 
     <fieldset {% if not can_edit_settings %}disabled{% endif %} class="space-y-6">
-      <!-- Default Customer Group Card -->
+      <!-- Default LP User Role-->
       <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
         <div class="px-6 py-4 border-b border-slate-200 flex items-center gap-2">
           <svg class="w-4 h-4 text-[#0f766e] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -55,14 +55,14 @@
         </div>
       </div>
 
-      <!-- Weekly Digest Mail Groups Card -->
+      <!-- Weekly Mail Groups Card -->
       <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
         <div class="px-6 py-4 border-b border-slate-200 flex items-center gap-2">
           <svg class="w-4 h-4 text-[#0f766e] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect width="20" height="16" x="2" y="4" rx="2" />
             <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
           </svg>
-          <h2 class="text-base font-semibold text-slate-900">Weekly Digest Notification Groups</h2>
+          <h2 class="text-base font-semibold text-slate-900">Weekly Notification Groups</h2>
         </div>
 
         <div class="p-6 space-y-6">

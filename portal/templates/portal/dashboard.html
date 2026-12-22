@@ -10,13 +10,7 @@
       <h1 class="text-2xl font-bold text-slate-900 tracking-tight">
         {{ role_greeting }}
       </h1>
-      <p class="text-sm text-slate-500 mt-1">
-        {% if show_customer_overview %}
-        Access country-approved CANNA products, regulatory documents, and batch quality certificates.
-        {% else %}
-        Operational overview of pending compliance tasks, batch ingestion queue, and recent actions.
-        {% endif %}
-      </p>
+    
     </div>
 
     {% if unpublished_docs_count > 0 %}
