@@ -1,5 +1,5 @@
 <div id="edit-linked-confirm-box" role="alert"
-  class="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2 {% if open_modal != 'edit' or not confirm_linked_warning %}hidden{% endif %}">
+  class="rounded border border-amber-200 bg-amber-50 p-3 space-y-2 {% if open_modal != 'edit' or not confirm_linked_warning %}hidden{% endif %}">
   <p class="text-xs font-semibold text-amber-950">Confirmation Required for Linked Item</p>
   <p id="edit-linked-warning-text" class="text-xs text-amber-900">
     {{ confirm_linked_warning|default:"" }}

@@ -3,22 +3,28 @@
 {% block title %}Dashboard — CANNA LP Portal{% endblock %}
 
 {% block content %}
-<div class="space-y-8">
+<div class="space-y-6">
   <!-- Greeting Header -->
-  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
     <div>
-      <h1 class="text-2xl font-bold text-slate-900 tracking-tight">
+      <h1 class="text-2xl sm:text-[30px] sm:leading-[40px] font-black uppercase text-[#00685E] tracking-tight">
         {{ role_greeting }}
       </h1>
-    
+      <p class="text-sm text-[#408E86] mt-0.5">
+        {% if show_customer_overview %}
+        Overview of available products, compliance documents, and batch certificates.
+        {% else %}
+        Operational overview of pending compliance tasks, batch ingestion queue, and recent actions.
+        {% endif %}
+      </p>
     </div>
 
     {% if unpublished_docs_count > 0 %}
     <div class="flex items-center gap-2.5 shrink-0">
       {% if can_view_documents %}
       <a href="{% url 'documents' %}?status=not_published"
-        class="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors whitespace-nowrap">
-        <svg class="w-4 h-4 text-amber-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        class="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold uppercase tracking-wide text-white bg-[#BB4D00] hover:bg-[#993E00] rounded shadow-xs transition-colors whitespace-nowrap">
+        <svg class="w-4 h-4 text-white/90" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           aria-hidden="true">
           <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
           <path d="M12 9v4" />
@@ -28,7 +34,7 @@
       </a>
       {% else %}
       <span
-        class="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg whitespace-nowrap">
+        class="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold uppercase tracking-wide text-white bg-[#BB4D00] rounded shadow-xs whitespace-nowrap">
         <span class="tabular-nums">{{ unpublished_docs_count }}</span> unpublished documents
       </span>
       {% endif %}
@@ -40,31 +46,33 @@
   <div class="space-y-6">
     <!-- Customer Quick Overview Cards -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-      <div class="bg-white rounded-xl border border-slate-200 p-5">
-        <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">Assigned Scope</div>
-        <div class="mt-2 text-base font-bold text-slate-900">
+      <div class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-5">
+        <div class="text-xs font-bold uppercase tracking-wider text-[#408E86]">Assigned Scope</div>
+        <div class="mt-2 text-base font-bold text-[#00685E]">
           {% for c in user_countries %}{{ c.name }} ({{ c.code }}){% if not forloop.last %}, {% endif %}{% empty %}No country assigned{% endfor %}
         </div>
-        <div class="mt-1 text-xs text-slate-500">
+        <div class="mt-1 text-xs text-[#408E86]">
           {% for le in user_entities %}{{ le.name }}{% if not forloop.last %}, {% endif %}{% empty %}Contact your CANNA BU team to map countries{% endfor %}
         </div>
       </div>
 
       {% if can_view_products %}
-      <a href="{% url 'products' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" class="bg-white rounded-xl border border-slate-200 p-5 hover:border-[#0f766e] transition-colors block">
-        <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">Products Catalog</div>
-        <div class="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{{ customer_products_count }}</div>
-        <div class="mt-1 text-xs font-semibold text-[#0f766e]">Browse available formulations →</div>
+      <a href="{% url 'products' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
+        class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-5 hover:border-[#00685E] transition-colors block">
+        <div class="text-xs font-bold uppercase tracking-wider text-[#408E86]">Products Catalog</div>
+        <div class="mt-2 text-2xl font-black text-[#00685E] tabular-nums">{{ customer_products_count }}</div>
+        <div class="mt-1 text-xs font-bold text-[#00685E]">Browse available formulations →</div>
       </a>
       {% endif %}
 
       {% if can_view_documents %}
-      <a href="{% url 'documents' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" class="bg-white rounded-xl border border-slate-200 p-5 hover:border-[#0f766e] transition-colors block">
-        <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+      <a href="{% url 'documents' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
+        class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-5 hover:border-[#00685E] transition-colors block">
+        <div class="text-xs font-bold uppercase tracking-wider text-[#408E86]">
           {% if is_uploader_only %}My Uploaded Documents{% else %}Published Documents{% endif %}
         </div>
-        <div class="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{{ customer_documents_count }}</div>
-        <div class="mt-1 text-xs font-semibold text-[#0f766e]">
+        <div class="mt-2 text-2xl font-black text-[#00685E] tabular-nums">{{ customer_documents_count }}</div>
+        <div class="mt-1 text-xs font-bold text-[#00685E]">
           {% if is_uploader_only %}View uploaded PDFs &amp; review status →{% else %}Open regulatory PDFs &amp; ZIP download →{% endif %}
         </div>
       </a>
@@ -73,15 +81,15 @@
 
     {% if can_view_batches %}
     <!-- Quick Batch QCC Lookup -->
-    <section class="bg-white rounded-xl border border-slate-200 p-6">
+    <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-6">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
         <div>
-          <h2 class="text-base font-semibold text-slate-900">Batch QCC Certificate Search</h2>
-          <p class="text-xs text-slate-500 mt-0.5">
+          <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">Batch QCC Certificate Search</h2>
+          <p class="text-xs text-[#408E86] mt-0.5">
             Enter the exact Batch / Lot Number printed on your CANNA container to retrieve its Quality Control Certificate PDF.
           </p>
         </div>
-        <a href="{% url 'batches' %}" class="text-xs font-semibold text-[#0f766e] hover:text-[#0d9488] whitespace-nowrap">
+        <a href="{% url 'batches' %}" class="text-xs font-bold text-[#00685E] hover:text-[#00443D] whitespace-nowrap">
           Open Batches Tab →
         </a>
       </div>
@@ -89,9 +97,9 @@
         <label for="id_dashboard_batch" class="sr-only">Batch or Lot Number</label>
         <input id="id_dashboard_batch" name="batch" type="text" required
           placeholder="Enter exact Batch / Lot Number"
-          class="flex-1 min-h-11 rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">
+          class="flex-1 min-h-11 rounded border border-[#BFD9D7] px-3.5 py-2 text-sm text-[#00685E] placeholder:text-[#80B4AF] focus:border-[#00685E] focus:outline-none">
         <button type="submit"
-          class="min-h-11 px-5 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white cursor-pointer shrink-0">
+          class="min-h-11 px-5 py-2 rounded bg-[#00685E] hover:bg-[#00443D] text-sm font-bold text-white cursor-pointer shrink-0">
           Search QCC
         </button>
       </form>
@@ -100,24 +108,24 @@
 
     {% if can_view_documents %}
     <!-- Latest Regulatory Documents -->
-    <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
-      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
-        <h2 class="text-base font-semibold text-slate-900">
+    <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+      <div class="px-6 py-4 border-b border-[#E8F1F1] flex items-center justify-between gap-4">
+        <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">
           {% if is_uploader_only %}My Recent Uploaded Documents{% else %}Recently Published Documents{% endif %}
         </h2>
         <div class="flex items-center gap-3">
           {% if perms.portal.add_document %}
-          <a href="{% url 'document_upload' %}" class="text-xs font-semibold text-[#0f766e] hover:text-[#0d9488] whitespace-nowrap">
+          <a href="{% url 'document_upload' %}" class="text-xs font-bold text-[#00685E] hover:text-[#00443D] whitespace-nowrap">
             + Upload PDF
           </a>
           {% endif %}
-          <a href="{% url 'documents' %}" class="text-xs font-semibold text-[#0f766e] hover:text-[#0d9488] whitespace-nowrap">
+          <a href="{% url 'documents' %}" class="text-xs font-bold text-[#00685E] hover:text-[#00443D] whitespace-nowrap">
             View All Documents →
           </a>
         </div>
       </div>
       {% if not recent_published_docs %}
-      <div class="px-6 py-8 text-sm text-slate-500 text-center">
+      <div class="px-6 py-8 text-sm text-[#408E86] text-center">
         {% if is_uploader_only %}
         You have not uploaded any regulatory documents yet.
         {% else %}
@@ -128,7 +136,7 @@
       <div class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
           <thead>
-            <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+            <tr class="border-b border-[#BFD9D7] bg-[#E8F1F1] text-xs font-semibold text-[#408E86]">
               <th scope="col" class="py-3 px-6">Document</th>
               <th scope="col" class="py-3 px-4">Type</th>
               <th scope="col" class="py-3 px-4">Product / Packaging</th>
@@ -139,37 +147,52 @@
               <th scope="col" class="py-3 px-6 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-slate-100 text-sm">
+          <tbody class="divide-y divide-[#E8F1F1] text-sm">
             {% for doc in recent_published_docs %}
-            <tr class="hover:bg-slate-50/80 transition-colors">
-              <td class="py-3 px-6 font-medium text-slate-900">{{ doc.title }}</td>
+            <tr class="hover:bg-[#F1F6F6]/70 transition-colors">
+              <td class="py-3 px-6 font-medium text-[#00685E]">{{ doc.title }}</td>
               <td class="py-3 px-4">
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-700">
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-[#E8F1F1] text-[#00685E]">
                   {{ doc.doc_type.code }}
                 </span>
               </td>
-              <td class="py-3 px-4 text-xs text-slate-600">
+              <td class="py-3 px-4 text-xs text-[#00685E]">
                 {% if doc.product %}{{ doc.product.name }}{% endif %}{% if doc.package %} · {{ doc.package.name }}{% endif %}
                 {% if not doc.product and not doc.package %}General{% endif %}
               </td>
-              <td class="py-3 px-4 text-xs text-slate-600">
+              <td class="py-3 px-4 text-xs text-[#00685E]">
                 {% if doc.country %}{{ doc.country.name }} ({{ doc.country.code }}){% else %}All entity countries{% endif %}
               </td>
               {% if is_uploader_only %}
               <td class="py-3 px-4">
-                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold {% if doc.status == 'published' %}bg-emerald-50 text-emerald-700 border border-emerald-200{% else %}bg-slate-100 text-slate-700 border border-slate-200{% endif %}">
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold {% if doc.status == 'published' %}bg-[#E8F5F0] text-[#007A55] border border-[#A7DAC6]{% else %}bg-[#FDF3EB] text-[#BB4D00] border border-[#F0C4A3]{% endif %}">
                   {{ doc.get_status_display }}
                 </span>
               </td>
               {% endif %}
-              <td class="py-3 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
-                <a href="{% url 'document_preview' doc.slug %}"
-                  data-pdf-viewer
-                  data-pdf-title="{{ doc.title }}"
-                  data-pdf-download="{% url 'document_download' doc.slug %}"
-                  class="text-[#0f766e] hover:underline">Preview</a>
-                <a href="{% url 'document_download' doc.slug %}"
-                  class="text-slate-700 hover:underline">Download</a>
+              <td class="py-3 px-6 text-right whitespace-nowrap">
+                <div class="inline-flex items-center justify-end gap-1">
+                  <a href="{% url 'document_preview' doc.slug %}"
+                    data-pdf-viewer
+                    data-pdf-title="{{ doc.title }}"
+                    data-pdf-download="{% url 'document_download' doc.slug %}"
+                    title="Preview" aria-label="Preview {{ doc.title }}"
+                    class="inline-flex items-center justify-center p-1.5 rounded text-[#00685E] hover:bg-[#E8F1F1] transition-colors">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  </a>
+                  <a href="{% url 'document_download' doc.slug %}"
+                    title="Download" aria-label="Download {{ doc.title }}"
+                    class="inline-flex items-center justify-center p-1.5 rounded text-[#00685E] hover:bg-[#E8F1F1] transition-colors">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <polyline points="7 10 12 15 17 10" />
+                      <line x1="12" x2="12" y1="15" y2="3" />
+                    </svg>
+                  </a>
+                </div>
               </td>
             </tr>
             {% endfor %}
@@ -185,63 +208,63 @@
   <div class="space-y-6">
     <!-- Pending LP Approvals (Global Admin & BU User only) -->
     {% if can_review_approvals %}
-    <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
-      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+    <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+      <div class="px-6 py-4 border-b border-[#E8F1F1] flex items-center justify-between gap-4">
         <div class="flex items-center gap-2.5">
-          <svg class="w-4 h-4 text-[#0f766e]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          <svg class="w-4 h-4 text-[#96B800]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             aria-hidden="true">
             <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
             <circle cx="9" cy="7" r="4" />
             <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
             <path d="M16 3.13a4 4 0 0 1 0 7.75" />
           </svg>
-          <h2 id="pending-approvals-heading" class="text-base font-semibold text-slate-900">
+          <h2 id="pending-approvals-heading" class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">
             Pending LP Approvals
           </h2>
-          <span class="text-xs font-mono tabular-nums text-slate-500">
+          <span class="text-xs font-medium tabular-nums text-[#408E86]">
             · {{ pending_approvals|length }} awaiting review
           </span>
         </div>
         {% if perms.portal.view_user %}
         <a href="{% url 'users' %}?status=pending_approval{% if selected_country_code != 'all' %}&amp;country={{ selected_country_code|urlencode }}{% endif %}"
-          class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0f766e] hover:text-[#0d9488] whitespace-nowrap">
+          class="inline-flex items-center gap-1.5 text-xs font-bold text-[#00685E] hover:text-[#00443D] whitespace-nowrap">
           Open Users &amp; Approvals →
         </a>
         {% endif %}
       </div>
 
       {% if not pending_approvals %}
-      <div class="px-6 py-8 text-sm text-slate-500 text-center">
+      <div class="px-6 py-8 text-sm text-[#408E86] text-center">
         No pending LP registration requests in the current scope.
       </div>
       {% else %}
       <div tabindex="0" role="region" aria-labelledby="pending-approvals-heading" class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
           <thead>
-            <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+            <tr class="border-b border-[#BFD9D7] bg-[#E8F1F1] text-xs font-semibold text-[#408E86]">
               <th scope="col" class="py-3 px-6">Applicant</th>
               <th scope="col" class="py-3 px-4">Countries</th>
               <th scope="col" class="py-3 px-4">Legal Entities</th>
               <th scope="col" class="py-3 px-6 text-right">Submitted</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-slate-100 text-sm">
+          <tbody class="divide-y divide-[#E8F1F1] text-sm">
             {% for u in pending_approvals %}
-            <tr class="hover:bg-slate-50/80 transition-colors">
-              <td class="py-3 px-6 text-slate-900">
-                <div class="font-medium">
+            <tr class="hover:bg-[#F1F6F6]/70 transition-colors">
+              <td class="py-3 px-6 text-[#00685E]">
+                <div class="font-semibold">
                   {{ u.get_full_name|default:u.company_name|default:u.email }}
                 </div>
-                <div class="text-xs font-mono text-slate-400">{{ u.email }}</div>
+                <div class="text-xs font-mono text-[#80B4AF]">{{ u.email }}</div>
               </td>
-              <td class="py-3 px-4 text-slate-700">
+              <td class="py-3 px-4 text-[#00685E] font-medium">
                 {% for c in u.countries.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}
               </td>
-              <td class="py-3 px-4 text-xs text-slate-600">
+              <td class="py-3 px-4 text-xs text-[#00685E]">
                 {% for le in u.legal_entities.all %}{{ le.name }}{% if not forloop.last %}, {% endif %}{% empty %}Unassigned{% endfor %}
               </td>
-              <td class="py-3 px-6 text-right text-xs font-mono tabular-nums text-slate-500">
-                {{ u.created_at|date:"M d, Y H:i" }}
+              <td class="py-3 px-6 text-right text-xs font-mono tabular-nums text-[#80B4AF]">
+                {{ u.created_at|date:"M d, Y, h:i a" }}
               </td>
             </tr>
             {% endfor %}
@@ -255,78 +278,78 @@
     <div class="grid grid-cols-1 {% if can_view_batch_queue and show_dashboard_activity %}lg:grid-cols-2{% endif %} gap-6">
       {% if can_view_batch_queue %}
       <!-- Recent Batch Queue -->
-      <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
-        <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+      <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+        <div class="px-6 py-4 border-b border-[#E8F1F1] flex items-center justify-between gap-4">
           <div class="flex items-center gap-2.5">
-            <svg class="w-4 h-4 text-[#0f766e]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            <svg class="w-4 h-4 text-[#96B800]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               aria-hidden="true">
               <path
                 d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2" />
               <path d="M8.5 2h7" />
               <path d="M7 16h10" />
             </svg>
-            <h2 id="batch-queue-heading" class="text-base font-semibold text-slate-900">
+            <h2 id="batch-queue-heading" class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">
               {% if is_queue_uploader_only %}My Recent Batch Uploads{% else %}Recent Batch Queue{% endif %}
             </h2>
           </div>
           {% if can_view_batches %}
           <a href="{% url 'batches' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
-            class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0f766e] hover:text-[#0d9488] whitespace-nowrap">
+            class="inline-flex items-center gap-1.5 text-xs font-bold text-[#00685E] hover:text-[#00443D] whitespace-nowrap">
             View Queue →
           </a>
           {% elif request.user.is_staff %}
           <a href="/admin/portal/batchuploadqueue/"
-            class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0f766e] hover:text-[#0d9488] whitespace-nowrap">
+            class="inline-flex items-center gap-1.5 text-xs font-bold text-[#00685E] hover:text-[#00443D] whitespace-nowrap">
             View Queue →
           </a>
           {% endif %}
         </div>
 
         {% if not recent_batch_queue %}
-        <div class="px-6 py-8 text-sm text-slate-500 text-center">
+        <div class="px-6 py-8 text-sm text-[#408E86] text-center">
           No recent batch upload items in queue.
         </div>
         {% else %}
         <div tabindex="0" role="region" aria-labelledby="batch-queue-heading" class="overflow-x-auto">
           <table class="w-full text-left border-collapse">
             <thead>
-              <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+              <tr class="border-b border-[#BFD9D7] bg-[#E8F1F1] text-xs font-semibold text-[#408E86]">
                 <th scope="col" class="py-3 px-6">Filename</th>
                 <th scope="col" class="py-3 px-3">Batch No.</th>
                 <th scope="col" class="py-3 px-3">Product</th>
                 <th scope="col" class="py-3 px-6 text-right">Status</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-slate-100 text-sm">
+            <tbody class="divide-y divide-[#E8F1F1] text-sm">
               {% for item in recent_batch_queue %}
-              <tr class="hover:bg-slate-50/80 transition-colors">
+              <tr class="hover:bg-[#F1F6F6]/70 transition-colors">
                 <td class="py-3 px-6">
-                  <div class="font-medium text-slate-900 truncate max-w-[200px]">
+                  <div class="font-semibold text-[#00685E] truncate max-w-[200px]">
                     {{ item.filename }}
                   </div>
-                  <div class="text-xs text-slate-500">
+                  <div class="text-xs text-[#80B4AF]">
                     {% if item.doc_type %}{{ item.doc_type.code }}{% else %}—{% endif %}
                   </div>
                 </td>
-                <td class="py-3 px-3 font-mono text-xs tabular-nums text-slate-700">
+                <td class="py-3 px-3 font-mono text-xs tabular-nums text-[#00685E]">
                   {{ item.extracted_batch_number|default:"—" }}
                 </td>
-                <td class="py-3 px-3 text-xs text-slate-600">
+                <td class="py-3 px-3 text-xs text-[#00685E]">
                   {% if item.matched_product %}{{ item.matched_product.name }}{% else %}Unmatched{% endif %}
                 </td>
-                <td class="py-3 px-6 text-right text-xs font-semibold">
+                <td class="py-3 px-6 text-right text-xs font-bold">
                   {% if item.status == "processed" %}
-                  <span class="text-emerald-700">Processed</span>
+                  <span class="text-[#007A55]">Processed</span>
                   {% elif item.status == "parsed" %}
-                  <span class="text-teal-700">Parsed</span>
+                  <span class="text-[#00685E]">Parsed</span>
                   {% elif item.status == "pending" %}
-                  <span class="text-amber-700">Pending</span>
+                  <span class="text-[#BB4D00]">Pending</span>
                   {% elif item.status == "error" %}
-                  <span class="text-rose-700" {% if item.failure_reason %}title="{{ item.failure_reason }}" {% endif %}>
+                  <span class="text-[#C10007]" {% if item.failure_reason %}title="{{ item.failure_reason }}" {% endif %}>
                     Error
                   </span>
                   {% else %}
-                  <span class="text-red-700" {% if item.failure_reason %}title="{{ item.failure_reason }}" {% endif %}>
+                  <span class="text-[#C10007]" {% if item.failure_reason %}title="{{ item.failure_reason }}" {% endif %}>
                     Failed
                   </span>
                   {% endif %}
@@ -342,37 +365,37 @@
 
       <!-- Recent Activity Log -->
       {% if show_dashboard_activity %}
-      <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
-        <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+      <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+        <div class="px-6 py-4 border-b border-[#E8F1F1] flex items-center justify-between gap-4">
           <div class="flex items-center gap-2.5">
-            <svg class="w-4 h-4 text-[#0f766e]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            <svg class="w-4 h-4 text-[#96B800]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               aria-hidden="true">
               <circle cx="12" cy="12" r="10" />
               <polyline points="12 6 12 12 16 14" />
             </svg>
-            <h2 class="text-base font-semibold text-slate-900">Recent Activity</h2>
+            <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">Recent Activity</h2>
           </div>
           {% if can_view_activity %}
           <a href="{% url 'activity_log' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
-            class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0f766e] hover:text-[#0d9488] whitespace-nowrap">
+            class="inline-flex items-center gap-1.5 text-xs font-bold text-[#00685E] hover:text-[#00443D] whitespace-nowrap">
             Full Log →
           </a>
           {% endif %}
         </div>
 
         {% if not recent_activity %}
-        <div class="px-6 py-8 text-sm text-slate-500 text-center">
+        <div class="px-6 py-8 text-sm text-[#408E86] text-center">
           No activity recorded yet.
         </div>
         {% else %}
-        <div class="divide-y divide-slate-100">
+        <div class="divide-y divide-[#E8F1F1]">
           {% for entry in recent_activity %}
-          <div class="px-6 py-3.5 hover:bg-slate-50/70 transition-colors">
-            <div class="text-sm font-medium text-slate-900">{{ entry.details }}</div>
-            <div class="mt-1 flex items-center gap-2 text-xs text-slate-500">
-              <span>{{ entry.user_name }}</span>
+          <div class="px-6 py-3.5 hover:bg-[#F1F6F6]/70 transition-colors">
+            <div class="text-sm font-semibold text-[#00685E]">{{ entry.details }}</div>
+            <div class="mt-1 flex items-center gap-2 text-xs text-[#80B4AF]">
+              <span class="font-medium text-[#408E86]">{{ entry.user_name }}</span>
               <span aria-hidden="true">·</span>
-              <span class="font-mono tabular-nums">{{ entry.timestamp|date:"M d, Y H:i" }}</span>
+              <span class="font-mono tabular-nums">{{ entry.timestamp|date:"M d, Y, h:i a" }}</span>
             </div>
           </div>
           {% endfor %}

@@ -6,21 +6,25 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}CANNA LP Portal{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261211">
+  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261223c">
 </head>
 
-<body class="min-h-screen bg-[#f8f9fa] text-slate-900 antialiased flex items-center justify-center px-4 py-8">
+<body class="min-h-screen bg-[#F1F6F6] text-[#00685E] antialiased flex items-center justify-center px-4 py-8">
   <main class="w-full {% block card_width %}max-w-md{% endblock %}">
-    <div class="bg-white border border-slate-200 rounded-xl shadow-sm p-8">
-      {% block card_header %}
-      <div class="mb-6 text-center">
-        <p class="text-xs font-bold uppercase tracking-widest text-[#016b67]">CANNA LP Portal</p>
-        <h1 class="mt-1 text-2xl font-bold text-slate-900">{% block heading %}{% endblock %}</h1>
-        {% block subheading %}{% endblock %}
+    <div class="bg-white border border-[#BFD9D7] border-t-4 border-t-[#00685E] rounded-md shadow-[0_4px_16px_rgba(0,26,24,0.08)] overflow-hidden">
+      <div class="flex justify-center border-b border-[#E8F1F1] pb-4">
+        <img src="{% static 'img/canna-agri-logo.png' %}" alt="CANNA Agri Solutions" class="w-[105px] h-[96px] object-contain">
       </div>
-      {% endblock %}
+      <div class="p-8">
+        {% block card_header %}
+        <div class="mb-6 text-center">
+          <h1 class="text-2xl font-black uppercase text-[#00685E] tracking-tight">{% block heading %}{% endblock %}</h1>
+          {% block subheading %}{% endblock %}
+        </div>
+        {% endblock %}
 
-      {% block content %}{% endblock %}
+        {% block content %}{% endblock %}
+      </div>
     </div>
   </main>
 

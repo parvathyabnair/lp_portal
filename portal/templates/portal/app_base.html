@@ -6,52 +6,42 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}CANNA LP Portal{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261221">
+  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261223c">
 </head>
 
-<body class="min-h-screen bg-[#f8fafc] text-slate-900 antialiased">
+<body class="min-h-screen bg-[#F1F6F6] text-[#00685E] antialiased">
   <div class="min-h-screen flex">
     <!-- Left Sidebar (260px on desktop) -->
     <aside id="sidebar-nav"
-      class="hidden lg:flex w-[260px] shrink-0 bg-white border-r border-slate-200 flex-col sticky top-0 h-screen"
+      class="hidden lg:flex w-[260px] shrink-0 bg-white border-r border-[#BFD9D7]/70 flex-col sticky top-0 h-screen shadow-[2px_0_12px_rgba(0,26,24,0.05)]"
       aria-label="Sidebar">
       <!-- Branding -->
-      <div class="h-16 px-5 flex items-center gap-3 border-b border-slate-200 shrink-0">
-        <div class="w-9 h-9 rounded-lg bg-[#0f766e] flex items-center justify-center shrink-0">
-          <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
-            <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
-          </svg>
-        </div>
-        <div class="min-w-0">
-          <div class="text-[15px] font-bold tracking-tight text-slate-900 leading-tight truncate">
-            CANNA LP Portal
-          </div>
-          <div class="text-[10px] font-semibold tracking-[0.16em] text-[#0f766e] uppercase mt-0.5">
-            COMPLIANCE
-          </div>
-        </div>
+      <div class="pt-0 pb-4 px-5 flex flex-col items-center border-b border-[#E8F1F1] shrink-0">
+        <a href="{% if can_view_dashboard %}{% url 'dashboard' %}{% else %}{% url 'products' %}{% endif %}"
+          class="block focus:outline-none">
+          <img src="{% static 'img/canna-agri-logo.png' %}" alt="CANNA Agri Solutions"
+            class="w-[105px] h-[96px] object-contain mx-auto">
+        </a>
       </div>
 
       <!-- Workspace Country Switcher -->
       {% if show_country_workspace %}
-      <div class="px-4 pt-4 pb-3 border-b border-slate-100">
+      <div class="px-5 pt-4 pb-3.5 border-b border-[#E8F1F1]">
         <form method="get"
           action="{% if request.resolver_match.url_name == 'product_categories' %}{% url 'product_categories' %}{% elif request.resolver_match.url_name == 'product_category_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'product_packaging' %}{% url 'product_packaging' %}{% elif request.resolver_match.url_name == 'product_packaging_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'product_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'document_types' %}{% url 'document_types' %}{% elif active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'permissions' %}{% url 'permissions_matrix' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% elif active_section == 'activity' %}{% url 'activity_log' %}{% elif active_section == 'search' %}{% url 'global_search' %}{% else %}{% url 'dashboard' %}{% endif %}"
-          class="space-y-2">
+          class="space-y-1.5">
           {% if active_section == 'users' and status_tab %}
           <input type="hidden" name="status" value="{{ status_tab }}">
           {% endif %}
           {% if active_section == 'search' and request.GET.q %}
           <input type="hidden" name="q" value="{{ request.GET.q }}">
           {% endif %}
-          <label for="id_country_workspace" class="block text-[11px] font-medium text-slate-500">
+          <label for="id_country_workspace" class="block text-[11px] font-medium text-[#80B4AF]">
             Country Workspace
           </label>
           <div class="flex items-center gap-1.5">
             <select id="id_country_workspace" name="country" onchange="this.form.submit()"
-              class="flex-1 min-w-0 px-2.5 py-2 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
+              class="flex-1 min-w-0 px-2.5 py-2 text-xs font-medium text-[#00685E] bg-white border border-[#BFD9D7] rounded focus:outline-none focus:border-[#00685E]">
               <option value="all" {% if selected_country_code == "all" %}selected{% endif %}>All countries</option>
               {% for c in workspace_countries %}
               <option value="{{ c.code }}" {% if selected_country_code == c.code %}selected{% endif %}>
@@ -60,7 +50,7 @@
               {% endfor %}
             </select>
             <button type="submit"
-              class="px-2.5 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg shrink-0 cursor-pointer">
+              class="px-2.5 py-2 text-xs font-semibold text-white bg-[#00685E] hover:bg-[#00443D] rounded shrink-0 cursor-pointer">
               Go
             </button>
           </div>
@@ -69,12 +59,12 @@
       {% endif %}
 
       <!-- Navigation Links -->
-      <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-1" aria-label="Primary">
+      <nav class="flex-1 overflow-y-auto py-3 space-y-0.5" aria-label="Primary">
         {% if can_view_dashboard %}
         <a href="{% url 'dashboard' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "dashboard" %}aria-current="page"{% endif %}
-          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'dashboard' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'dashboard' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'dashboard' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            class="w-4 h-4 shrink-0 {% if active_section == 'dashboard' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <rect width="7" height="9" x="3" y="3" rx="1" />
@@ -88,9 +78,9 @@
 
         {% if can_view_products %}
         <a href="{% url 'products' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "products" %}aria-current="page"{% endif %}
-          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'products' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'products' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'products' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            class="w-4 h-4 shrink-0 {% if active_section == 'products' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path d="m7.5 4.27 9 5.15" />
@@ -105,9 +95,9 @@
 
         {% if can_view_documents or perms.portal.add_document %}
         <a href="{% if can_view_documents %}{% url 'documents' %}{% else %}{% url 'document_upload' %}{% endif %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "documents" %}aria-current="page"{% endif %}
-          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'documents' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'documents' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'documents' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            class="w-4 h-4 shrink-0 {% if active_section == 'documents' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
@@ -122,9 +112,9 @@
 
         {% if can_view_batches %}
         <a href="{% url 'batches' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "batches" %}aria-current="page"{% endif %}
-          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'batches' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'batches' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'batches' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            class="w-4 h-4 shrink-0 {% if active_section == 'batches' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path
@@ -138,9 +128,9 @@
 
         {% if perms.portal.view_legalentity or perms.portal.view_country %}
         <a href="{% url 'entities' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "entities" %}aria-current="page"{% endif %}
-          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'entities' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'entities' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'entities' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            class="w-4 h-4 shrink-0 {% if active_section == 'entities' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z" />
@@ -159,10 +149,10 @@
         {% with in_settings=active_section|default:'' %}
         <details class="group/settings" {% if in_settings == 'general_settings' or in_settings == 'mail_config' or in_settings == 'cron_jobs' %}open{% endif %}>
           <summary
-            class="list-none w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer select-none {% if in_settings == 'general_settings' or in_settings == 'mail_config' or in_settings == 'cron_jobs' %}bg-teal-50/70 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+            class="list-none w-full flex items-center justify-between gap-2 px-5 py-2.5 text-sm font-medium transition-colors cursor-pointer select-none {% if in_settings == 'general_settings' or in_settings == 'mail_config' or in_settings == 'cron_jobs' %}bg-[#E8F1F1] text-[#00685E] font-semibold{% else %}text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
             <span class="flex items-center gap-3 min-w-0">
               <svg
-                class="w-4 h-4 shrink-0 {% if in_settings == 'general_settings' or in_settings == 'mail_config' or in_settings == 'cron_jobs' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+                class="w-4 h-4 shrink-0 {% if in_settings == 'general_settings' or in_settings == 'mail_config' or in_settings == 'cron_jobs' %}text-[#00685E]{% else %}text-[#96B800]{% endif %}"
                 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
                 stroke-linejoin="round" aria-hidden="true">
                 <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
@@ -170,29 +160,29 @@
               </svg>
               <span class="truncate">General Settings</span>
             </span>
-            <svg class="w-4 h-4 shrink-0 text-slate-400 transition-transform group-open/settings:rotate-90" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg class="w-4 h-4 shrink-0 text-[#80B4AF] transition-transform group-open/settings:rotate-90" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="m9 18 6-6-6-6" />
             </svg>
           </summary>
 
-          <div class="mt-1 ml-4 pl-3 border-l border-slate-200 space-y-1">
+          <div class="my-1 ml-7 border-l border-[#BFD9D7] space-y-0.5">
             {% if perms.portal.view_portalsettings or perms.portal.change_portalsettings %}
             <a href="{% url 'general_settings' %}" {% if active_section == "general_settings" %}aria-current="page"{% endif %}
-              class="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'general_settings' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+              class="w-full flex items-center gap-2.5 px-4 py-2 text-[13px] transition-colors whitespace-nowrap {% if active_section == 'general_settings' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
               <span class="truncate">General Configuration</span>
             </a>
             {% endif %}
 
             {% if perms.portal.view_outgoingmailconfig or perms.portal.view_incomingmailconfig %}
             <a href="{% url 'mail_config' %}" {% if active_section == "mail_config" %}aria-current="page"{% endif %}
-              class="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'mail_config' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+              class="w-full flex items-center gap-2.5 px-4 py-2 text-[13px] transition-colors whitespace-nowrap {% if active_section == 'mail_config' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
               <span class="truncate">Email Configuration</span>
             </a>
             {% endif %}
 
             {% if perms.django_q.view_schedule %}
             <a href="{% url 'cron_jobs' %}" {% if active_section == "cron_jobs" %}aria-current="page"{% endif %}
-              class="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'cron_jobs' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+              class="w-full flex items-center gap-2.5 px-4 py-2 text-[13px] transition-colors whitespace-nowrap {% if active_section == 'cron_jobs' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
               <span class="truncate">Cron &amp; Jobs</span>
             </a>
             {% endif %}
@@ -203,9 +193,9 @@
 
         {% if perms.portal.view_user %}
         <a href="{% url 'users' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "users" %}aria-current="page"{% endif %}
-          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'users' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'users' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'users' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            class="w-4 h-4 shrink-0 {% if active_section == 'users' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
@@ -219,9 +209,9 @@
 
         {% if request.user.is_superuser or perms.auth.view_group or perms.auth.change_group %}
         <a href="{% url 'permissions_matrix' %}" {% if active_section == "permissions" %}aria-current="page"{% endif %}
-          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'permissions' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'permissions' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'permissions' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            class="w-4 h-4 shrink-0 {% if active_section == 'permissions' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -232,9 +222,9 @@
 
         {% if perms.portal.view_activity_log %}
         <a href="{% url 'activity_log' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "activity" %}aria-current="page"{% endif %}
-          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'activity' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'activity' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'activity' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            class="w-4 h-4 shrink-0 {% if active_section == 'activity' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
@@ -244,9 +234,9 @@
         {% endif %}
 
         <a href="{% url 'profile' %}" {% if active_section == "profile" %}aria-current="page"{% endif %}
-          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'profile' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'profile' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'profile' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            class="w-4 h-4 shrink-0 {% if active_section == 'profile' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="8" r="4" />
@@ -257,11 +247,11 @@
       </nav>
 
       <!-- Signed-in Scope Summary Footer -->
-      <div class="p-4 border-t border-slate-200 bg-slate-50/70">
-        <div class="text-xs font-semibold text-slate-800 truncate">
+      <div class="px-5 py-4 border-t border-[#E8F1F1] bg-gradient-to-t from-[#E8F1F1]/70 to-white">
+        <div class="text-xs font-semibold text-[#00685E] truncate">
           {{ request.user.get_full_name|default:request.user.email }}
         </div>
-        <div class="text-[11px] text-slate-500 mt-0.5 truncate">
+        <div class="text-[11px] text-[#80B4AF] mt-0.5 truncate">
           © 2026 CANNA AGRI SOLUTIONS
         </div>
       </div>
@@ -269,14 +259,14 @@
 
     <!-- Right Content Shell -->
     <div class="flex-1 flex flex-col min-w-0">
-      <!-- Sticky Topbar (64px) -->
+      <!-- Sticky Topbar (64px CANNA Green Header) -->
       <header
-        class="h-16 sticky top-0 z-30 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-4">
+        class="h-16 sticky top-0 z-30 bg-[#00685E] border-b border-[#00443D] px-6 flex items-center justify-between gap-4 shadow-sm">
         <div class="flex items-center gap-3 flex-1 min-w-0">
           <!-- Mobile Nav Toggle -->
           <button type="button" popovertarget="mobile-nav-menu" popovertargetaction="toggle"
             aria-controls="mobile-nav-menu"
-            class="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
+            class="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded border border-[#408E86]/60 text-white hover:bg-[#00443D] cursor-pointer"
             aria-label="Toggle navigation">
             <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               aria-hidden="true">
@@ -285,60 +275,60 @@
           </button>
 
           <ul id="mobile-nav-menu" popover="auto"
-            class="m-0 p-2 w-64 rounded-xl border border-slate-200 bg-white shadow-lg">
+            class="m-0 p-2 w-64 rounded-md border border-[#BFD9D7] bg-white shadow-lg">
             {% if can_view_dashboard %}
             <li>
               <a href="{% url 'dashboard' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'dashboard' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'dashboard' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Dashboard</a>
+                class="block px-3 py-2 rounded text-sm font-medium {% if active_section == 'dashboard' %}bg-[#00685E] text-white{% else %}text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">Dashboard</a>
             </li>
             {% endif %}
             {% if can_view_products %}
             <li>
               <a href="{% url 'products' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'products' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'products' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Products</a>
+                class="block px-3 py-2 rounded text-sm font-medium {% if active_section == 'products' %}bg-[#00685E] text-white{% else %}text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">Products</a>
             </li>
             {% endif %}
             {% if can_view_documents or perms.portal.add_document %}
             <li>
               <a href="{% if can_view_documents %}{% url 'documents' %}{% else %}{% url 'document_upload' %}{% endif %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
                 {% if active_section == 'documents' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'documents' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Documents</a>
+                class="block px-3 py-2 rounded text-sm font-medium {% if active_section == 'documents' %}bg-[#00685E] text-white{% else %}text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">Documents</a>
             </li>
             {% endif %}
             {% if can_view_batches %}
             <li>
               <a href="{% url 'batches' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'batches' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'batches' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Batches</a>
+                class="block px-3 py-2 rounded text-sm font-medium {% if active_section == 'batches' %}bg-[#00685E] text-white{% else %}text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">Batches</a>
             </li>
             {% endif %}
             {% if perms.portal.view_legalentity or perms.portal.view_country %}
             <li>
               <a href="{% url 'entities' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'entities' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'entities' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Entities
+                class="block px-3 py-2 rounded text-sm font-medium {% if active_section == 'entities' %}bg-[#00685E] text-white{% else %}text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">Entities
                 &amp; Countries</a>
             </li>
             {% endif %}
             {% if perms.portal.view_portalsettings or perms.portal.change_portalsettings or perms.portal.view_outgoingmailconfig or perms.portal.view_incomingmailconfig or perms.django_q.view_schedule %}
-            <li class="pt-2 pb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <li class="pt-2 pb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-[#80B4AF]">
               General Settings
             </li>
             {% if perms.portal.view_portalsettings or perms.portal.change_portalsettings %}
             <li>
               <a href="{% url 'general_settings' %}" {% if active_section == 'general_settings' %}aria-current="page"{% endif %}
-                class="block pl-5 pr-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'general_settings' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">General Configuration</a>
+                class="block pl-5 pr-3 py-2 rounded text-sm font-medium {% if active_section == 'general_settings' %}bg-[#00685E] text-white{% else %}text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">General Configuration</a>
             </li>
             {% endif %}
             {% if perms.portal.view_outgoingmailconfig or perms.portal.view_incomingmailconfig %}
             <li>
               <a href="{% url 'mail_config' %}" {% if active_section == 'mail_config' %}aria-current="page"{% endif %}
-                class="block pl-5 pr-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'mail_config' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Email
+                class="block pl-5 pr-3 py-2 rounded text-sm font-medium {% if active_section == 'mail_config' %}bg-[#00685E] text-white{% else %}text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">Email
                 Configuration</a>
             </li>
             {% endif %}
             {% if perms.django_q.view_schedule %}
             <li>
               <a href="{% url 'cron_jobs' %}" {% if active_section == 'cron_jobs' %}aria-current="page"{% endif %}
-                class="block pl-5 pr-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'cron_jobs' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Cron
+                class="block pl-5 pr-3 py-2 rounded text-sm font-medium {% if active_section == 'cron_jobs' %}bg-[#00685E] text-white{% else %}text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">Cron
                 &amp; Jobs</a>
             </li>
             {% endif %}
@@ -346,30 +336,30 @@
             {% if perms.portal.view_user %}
             <li>
               <a href="{% url 'users' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'users' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'users' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Users
+                class="block px-3 py-2 rounded text-sm font-medium {% if active_section == 'users' %}bg-[#00685E] text-white{% else %}text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">Users
                 &amp; Approvals</a>
             </li>
             {% endif %}
             {% if request.user.is_superuser or perms.auth.view_group or perms.auth.change_group %}
             <li>
               <a href="{% url 'permissions_matrix' %}" {% if active_section == 'permissions' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'permissions' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Permissions</a>
+                class="block px-3 py-2 rounded text-sm font-medium {% if active_section == 'permissions' %}bg-[#00685E] text-white{% else %}text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">Permissions</a>
             </li>
             {% endif %}
             {% if perms.portal.view_activity_log %}
             <li>
               <a href="{% url 'activity_log' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'activity' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'activity' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Activity
+                class="block px-3 py-2 rounded text-sm font-medium {% if active_section == 'activity' %}bg-[#00685E] text-white{% else %}text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">Activity
                 Log</a>
             </li>
             {% endif %}
             <li>
               <a href="{% url 'profile' %}" {% if active_section == 'profile' %}aria-current="page"{% endif %}
-                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'profile' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">My
+                class="block px-3 py-2 rounded text-sm font-medium {% if active_section == 'profile' %}bg-[#00685E] text-white{% else %}text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">My
                 Profile</a>
             </li>
             {% if request.user.is_staff %}
-            <li><a href="/admin/" class="block px-3 py-2 rounded-lg text-sm text-slate-700 hover:bg-slate-50">Django
+            <li><a href="/admin/" class="block px-3 py-2 rounded text-sm text-[#00685E] hover:bg-[#F1F6F6]">Django
                 Admin</a></li>
             {% endif %}
           </ul>
@@ -381,7 +371,7 @@
               <input type="hidden" name="country" value="{{ selected_country_code }}">
               {% endif %}
               <label for="id_global_search" class="sr-only">Global search</label>
-              <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              <svg class="w-4 h-4 text-[#80B4AF] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <circle cx="11" cy="11" r="8" />
                 <path d="m21 21-4.3-4.3" />
@@ -389,48 +379,48 @@
               <input id="id_global_search" name="q" type="search"
                 value="{% if active_section == 'search' %}{{ request.GET.q|default:'' }}{% endif %}"
                 placeholder="{{ global_search_placeholder }}"
-                class="w-full pl-10 pr-10 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#0f766e]">
+                class="w-full pl-10 pr-10 py-2 text-sm bg-white border border-transparent rounded text-[#00685E] placeholder:text-[#80B4AF] focus:outline-none focus:ring-2 focus:ring-[#AED000]/70">
               <span
-                class="hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-mono text-slate-400 bg-white border border-slate-200 rounded">/</span>
+                class="hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-mono text-[#408E86] bg-[#F1F6F6] border border-[#BFD9D7] rounded">/</span>
             </form>
           </search>
         </div>
 
         <!-- Right Header Controls -->
         <div class="flex items-center gap-3 shrink-0">
-          <!--          <div-->
-          <!--            class="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-200 rounded-lg">-->
-          <!--            <span class="text-[#0f766e] font-semibold" aria-hidden="true">●</span>-->
-          <!--            <span class="font-semibold text-slate-900">{{ role_label }}</span>-->
-          <!--          </div>-->
+          <div
+            class="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-white bg-[#00443D]/70 border border-[#408E86]/40 rounded">
+            <span class="w-2 h-2 rounded-full bg-[#AED000] shrink-0" aria-hidden="true"></span>
+            <span class="font-semibold">{{ role_label }}</span>
+          </div>
 
           <!-- Account Popover -->
           <button type="button" popovertarget="account-menu" popovertargetaction="toggle" aria-controls="account-menu"
             aria-label="Account menu"
-            class="w-9 h-9 rounded-full bg-[#0f766e] text-white text-xs font-bold flex items-center justify-center border border-teal-800/20 hover:opacity-95 cursor-pointer">
+            class="w-9 h-9 rounded-full bg-[#AED000] text-white text-xs font-bold flex items-center justify-center border border-white/25 hover:opacity-95 cursor-pointer shadow-xs">
             {{ initials }}
           </button>
 
           <div id="account-menu" popover="auto"
-            class="m-0 mt-14 mr-6 ml-auto w-64 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5">
-            <div class="px-4 py-2.5 border-b border-slate-100">
-              <div class="text-sm font-semibold text-slate-900 truncate">
+            class="m-0 mt-14 mr-6 ml-auto w-64 bg-white border border-[#BFD9D7] rounded-md shadow-lg py-1.5">
+            <div class="px-4 py-2.5 border-b border-[#E8F1F1]">
+              <div class="text-sm font-semibold text-[#00685E] truncate">
                 {{ request.user.get_full_name|default:request.user.email }}
               </div>
-              <div class="text-xs text-slate-500 truncate">{{ request.user.email }}</div>
+              <div class="text-xs text-[#408E86] truncate">{{ request.user.email }}</div>
             </div>
-            <a href="{% url 'profile' %}" class="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-50">
+            <a href="{% url 'profile' %}" class="block px-4 py-2 text-sm text-[#00685E] hover:bg-[#F1F6F6]">
               My Profile
             </a>
             {% if request.user.is_staff %}
-            <a href="{% url 'admin:index' %}" class="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-50">
+            <a href="{% url 'admin:index' %}" class="block px-4 py-2 text-sm text-[#00685E] hover:bg-[#F1F6F6]">
               Open Django Admin
             </a>
             {% endif %}
-            <form method="post" action="{% url 'logout' %}" class="border-t border-slate-100 mt-1 pt-1">
+            <form method="post" action="{% url 'logout' %}" class="border-t border-[#E8F1F1] mt-1 pt-1">
               {% csrf_token %}
               <button type="submit"
-                class="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50 cursor-pointer">
+                class="w-full text-left px-4 py-2 text-sm font-medium text-[#C10007] hover:bg-[#FDF0F0] cursor-pointer">
                 Sign out
               </button>
             </form>
@@ -444,7 +434,7 @@
         <div class="mb-6 space-y-2" role="status" aria-live="polite">
           {% for msg in messages %}
           <div
-            class="rounded-lg border px-4 py-3 text-sm font-medium {% if 'error' in msg.tags %}border-red-200 bg-red-50 text-red-800{% else %}border-emerald-200 bg-emerald-50 text-emerald-900{% endif %}">
+            class="rounded border px-4 py-3 text-sm font-medium {% if 'error' in msg.tags %}border-[#F2B8BA] bg-[#FDF0F0] text-[#C10007]{% else %}border-[#A7DAC6] bg-[#E8F5F0] text-[#007A55]{% endif %}">
             {{ msg }}
           </div>
           {% endfor %}

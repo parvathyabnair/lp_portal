@@ -539,7 +539,7 @@ class CustomerPortalViewsTests(TestCase):
         )
         self.assertContains(
             resp,
-            f'<a href="{reverse("product_detail", args=[self.prod_ca.slug])}" class="hover:text-[#0f766e] transition-colors">',
+            f'<a href="{reverse("product_detail", args=[self.prod_ca.slug])}" class="hover:text-[#00685E] transition-colors">',
         )
         self.assertNotContains(resp, "Germany Exclusive")
 
@@ -600,6 +600,8 @@ class CustomerPortalViewsTests(TestCase):
         self.assertNotContains(resp, "Unpublished Draft CA")
         self.assertNotContains(resp, "Germany SDS")
         self.assertContains(resp, 'id="pdf-viewer-dialog"')
+        self.assertContains(resp, 'id="pdf-viewer-loading-text"')
+        self.assertContains(resp, "pdfBytesCache")
         self.assertContains(resp, "vendor/pdfjs/pdf.min.mjs")
         self.assertContains(resp, "data-pdf-viewer")
         self.assertNotContains(resp, 'target="_blank"')
@@ -3360,6 +3362,12 @@ class SupplierBatchesMenuTests(TestCase):
         self.assertEqual(processed_resp.status_code, 200)
         self.assertContains(processed_resp, "QCC_CA-24118_Supplier1.pdf")
         self.assertNotContains(processed_resp, "QCC_CA-24119_Supplier2.pdf")
+        # Timestamp includes AM/PM indicator ("a.m." or "p.m.")
+        self.assertRegex(processed_resp.content.decode(), r"\b\d{2}:\d{2}\s+(a\.m\.|p\.m\.)")
+
+        docs_resp = self.client.get(reverse("batches"), {"tab": "documents"})
+        self.assertEqual(docs_resp.status_code, 200)
+        self.assertRegex(docs_resp.content.decode(), r"\b\d{2}:\d{2}\s+(a\.m\.|p\.m\.)")
 
         pending_resp = self.client.get(
             reverse("batches"), {"tab": "logs", "status": "pending"}
@@ -3450,6 +3458,13 @@ class MailConfigConnectionTests(TestCase):
         mock_smtp.quit.assert_called_once()
         self.assertContains(resp, "Connected")
         self.assertContains(resp, "connection verified")
+        act_resp = self.client.get(
+            reverse("activity_log"), {"action": "EMAIL_CONFIG_UPDATED"}
+        )
+        self.assertContains(
+            act_resp,
+            "Updated Outbound SMTP configuration (smtp.example.com:587, noreply@example.com) — Connected",
+        )
 
     @patch("portal.views.smtplib.SMTP_SSL")
     @patch("portal.views.smtplib.SMTP")
@@ -3540,6 +3555,13 @@ class MailConfigConnectionTests(TestCase):
         self.assertEqual(mock_imap.login.call_args.args, ("qcc@example.com", "imap-secret"))
         self.assertContains(resp2, "Disconnected")
         self.assertContains(resp2, "LOGIN failed")
+        act_in_resp = self.client.get(
+            reverse("activity_log"), {"action": "EMAIL_CONFIG_UPDATED"}
+        )
+        self.assertContains(
+            act_in_resp,
+            "Updated Inbound IMAP configuration (imap.example.com:993, qcc@example.com) — Connected",
+        )
 
 
 class SluggedUrlTests(TestCase):
@@ -3611,6 +3633,8 @@ class SluggedUrlTests(TestCase):
                 resp = self.client.get(f"{pkg_url}?product={p1.slug}")
                 self.assertEqual(resp.status_code, 200)
                 self.assertContains(resp, reverse("product_detail", args=[p1.slug]))
+                self.assertContains(resp, "<span>Back</span>")
+                self.assertNotContains(resp, f"Back to {p1.name}")
                 self.assertContains(resp, reverse("document_preview", args=[doc.slug]))
 
                 pkg_direct = self.client.get(pkg_url)
@@ -3626,7 +3650,8 @@ class SluggedUrlTests(TestCase):
                 self.assertContains(cat_from_prod, self.category.name)
                 self.assertContains(cat_from_prod, self.category.code)
                 self.assertContains(cat_from_prod, p1.name)
-                self.assertContains(cat_from_prod, f"Back to {p1.name}")
+                self.assertContains(cat_from_prod, "<span>Back</span>")
+                self.assertNotContains(cat_from_prod, f"Back to {p1.name}")
                 self.assertContains(cat_from_prod, reverse("product_categories"))
 
                 cat_direct = self.client.get(cat_url)
@@ -4375,10 +4400,29 @@ class DjangoQ2CronTests(TestCase):
         self.client.force_login(self.basic_user)
         self.assertEqual(self.client.get(reverse("cron_jobs")).status_code, 403)
 
-        # Viewer with view_schedule can read page, cannot edit/toggle/run/delete
+        # Viewer with view_schedule can read page with user-friendly labels, cannot edit/toggle/run/delete
+        from django_q.models import Task
+
+        Task.objects.create(
+            id="task-cron-friendly-001",
+            name="QCC Poller",
+            func="portal.tasks.run_fetch_qcc_emails",
+            group="QCC Poller",
+            started=timezone.now(),
+            stopped=timezone.now(),
+            success=True,
+            result="unread=0, queued=0, duplicates=0, email_errors=0, processed=0, failed=0",
+        )
         self.client.force_login(self.viewer)
         resp = self.client.get(reverse("cron_jobs"))
         self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Queued Jobs")
+        self.assertContains(resp, "Checks incoming QCC emails and processes attached batch certificates.")
+        self.assertContains(resp, "0 unread emails · 0 queued · 0 processed")
+        self.assertNotContains(resp, "portal.tasks.run_fetch_qcc_emails")
+        self.assertNotContains(resp, "Broker Queue (OrmQ)")
+        self.assertNotContains(resp, "ack_failures")
+        self.assertNotContains(resp, "python manage.py qcluster")
         self.assertNotContains(resp, "New Schedule")
         self.assertNotContains(resp, "Run Now")
         self.assertNotContains(resp, "Deactivate")
@@ -4411,6 +4455,15 @@ class DjangoQ2CronTests(TestCase):
             repeats=-1,
         )
         self.client.force_login(self.admin)
+
+        # Admin view renders inline status toggle switch and icon actions
+        self.client.force_login(self.admin)
+        admin_resp = self.client.get(reverse("cron_jobs"))
+        self.assertEqual(admin_resp.status_code, 200)
+        self.assertContains(admin_resp, 'role="switch"')
+        self.assertContains(admin_resp, 'title="Run Now"')
+        self.assertContains(admin_resp, 'title="Edit schedule"')
+        self.assertContains(admin_resp, 'title="Delete schedule"')
 
         # Invalid cron expression shows validation error inside edit modal
         bad_resp = self.client.post(
@@ -4535,6 +4588,20 @@ class DjangoQ2CronTests(TestCase):
         self.assertRedirects(del_resp, reverse("cron_jobs"))
         self.assertFalse(self.Schedule.objects.filter(pk=sched.pk).exists())
 
+        # Cron schedule edit, toggle, run_now, and delete appear in Activity Log
+        cron_updated_log = self.client.get(
+            reverse("activity_log"), {"action": "CRON_SCHEDULE_UPDATED"}
+        )
+        self.assertContains(cron_updated_log, "Activated scheduled job &#x27;QCC Interval&#x27;")
+        cron_triggered_log = self.client.get(
+            reverse("activity_log"), {"action": "CRON_SCHEDULE_TRIGGERED"}
+        )
+        self.assertContains(cron_triggered_log, "Triggered manual run for scheduled job &#x27;QCC Interval&#x27;")
+        cron_deleted_log = self.client.get(
+            reverse("activity_log"), {"action": "CRON_SCHEDULE_DELETED"}
+        )
+        self.assertContains(cron_deleted_log, "Deleted scheduled job &#x27;QCC Interval Preserved&#x27;")
+
     def test_ormq_stale_lock_purge(self):
         from django_q.models import OrmQ
 
@@ -4554,6 +4621,8 @@ class DjangoQ2CronTests(TestCase):
         self.assertRedirects(resp, f"{reverse('cron_jobs')}?tab=queued")
         self.assertFalse(OrmQ.objects.filter(pk=stale_row.pk).exists())
         self.assertTrue(OrmQ.objects.filter(pk=fresh_row.pk).exists())
+        queue_log = self.client.get(reverse("activity_log"), {"action": "CRON_QUEUE_CLEARED"})
+        self.assertContains(queue_log, "Cleared 1 delayed job(s) from pending queue")
 
     def test_seed_schedules_is_idempotent(self):
         from portal.tasks import (
@@ -4871,6 +4940,22 @@ class GeneralSettingsTests(TestCase):
         bu_grp = Group.objects.get(name="BU User")
 
         self.client.force_login(self.superuser)
+        settings_get = self.client.get(reverse("general_settings"))
+        self.assertEqual(settings_get.status_code, 200)
+        self.assertNotContains(settings_get, "Updated ")
+        self.assertNotContains(settings_get, "Default configuration")
+        self.assertContains(settings_get, '<option value="" disabled hidden')
+        # Default LP User Role is mandatory
+        missing_role_resp = self.client.post(
+            reverse("general_settings"),
+            {
+                "default_customer_group": "",
+                "weekly_qcc_mail_groups": [str(dm_grp.pk)],
+            },
+        )
+        self.assertEqual(missing_role_resp.status_code, 200)
+        self.assertContains(missing_role_resp, "Please select a default LP user role.")
+
         resp = self.client.post(
             reverse("general_settings"),
             {
@@ -4882,6 +4967,15 @@ class GeneralSettingsTests(TestCase):
         )
         self.assertRedirects(resp, reverse("general_settings"))
         self.assertContains(resp, "General settings updated.")
+        self.assertNotContains(resp, "Updated ")
+
+        act_gs_resp = self.client.get(
+            reverse("activity_log"), {"action": "GENERAL_SETTINGS_UPDATED"}
+        )
+        self.assertContains(
+            act_gs_resp,
+            "Updated General Settings — Default LP User Role: Distributor Partner",
+        )
 
         cfg = PortalSettings.get_solo()
         self.assertEqual(cfg.default_customer_group, custom_customer)

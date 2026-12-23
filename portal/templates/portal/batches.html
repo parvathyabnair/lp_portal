@@ -6,21 +6,21 @@
 <div class="space-y-6">
   <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
     <div>
-      <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Batches</h1>
+      <h1 class="text-2xl sm:text-[28px] font-black uppercase text-[#00685E] tracking-tight">Batches</h1>
     </div>
 
     {% if can_upload_qcc %}
     <button type="button" data-open-dialog="upload-qcc-dialog"
-      class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white shrink-0 cursor-pointer">
+      class="inline-flex items-center gap-2 px-4 py-2 rounded bg-[#00685E] hover:bg-[#00443D] text-sm font-semibold text-white shrink-0 cursor-pointer">
       + Upload QCC PDF
     </button>
     {% endif %}
   </div>
 
   <!-- Batch QCC Exact-Match Search -->
-  <section class="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
+  <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-6 space-y-4">
     <div>
-      <h2 class="text-base font-semibold text-slate-900">Batch QCC Search</h2>
+      <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">Batch QCC Search</h2>
       
     </div>
 
@@ -40,16 +40,16 @@
         </svg>
         <input id="id_batch_search" name="batch" type="text" value="{{ batch_query }}" required
           placeholder="Enter Batch / Lot Number"
-          class="w-full min-h-11 pl-10 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:border-[#0f766e]">
+          class="w-full min-h-11 pl-10 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded text-slate-900 focus:bg-white focus:outline-none focus:border-[#00685E]">
       </div>
       <div class="flex items-center gap-2">
         <button type="submit"
-          class="min-h-11 px-5 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white cursor-pointer">
+          class="min-h-11 px-5 py-2 rounded bg-[#00685E] hover:bg-[#00443D] text-sm font-semibold text-white cursor-pointer">
           Search
         </button>
         {% if searched %}
         <a href="{% url 'batches' %}{% if active_tab %}?tab={{ active_tab|urlencode }}{% if active_tab == 'logs' and log_status %}&status={{ log_status|urlencode }}{% endif %}{% endif %}"
-          class="min-h-11 inline-flex items-center px-3 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50">
+          class="min-h-11 inline-flex items-center px-3 py-2 rounded border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50">
           Clear
         </a>
         {% endif %}
@@ -58,10 +58,10 @@
 
     {% if searched %}
       {% if matched_batch %}
-      <div class="rounded-xl border border-teal-200 bg-teal-50/50 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div class="rounded-md border border-teal-200 bg-teal-50/50 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div class="space-y-1">
           <div class="flex flex-wrap items-center gap-2">
-            <span class="font-mono text-base font-bold text-slate-900">{{ matched_batch.batch_number }}</span>
+            <span class="font-mono text-base font-black uppercase text-[#00685E] tracking-tight">{{ matched_batch.batch_number }}</span>
             <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold {% if matched_batch.status == 'released' %}bg-emerald-100 text-emerald-800{% else %}bg-amber-100 text-amber-800{% endif %}">
               {{ matched_batch.get_status_display }}
             </span>
@@ -80,18 +80,27 @@
           </div>
         </div>
 
-        <div class="flex items-center gap-2.5 shrink-0">
+        <div class="flex items-center gap-1.5 shrink-0">
           {% if matched_batch.certificate %}
           <a href="{% url 'batch_certificate_preview' matched_batch.pk %}"
             data-pdf-viewer
             data-pdf-title="Batch {{ matched_batch.batch_number }} — QCC"
             data-pdf-download="{% url 'batch_certificate_download' matched_batch.pk %}"
-            class="px-4 py-2 rounded-lg border border-[#0f766e] text-xs font-semibold text-[#0f766e] hover:bg-teal-50">
-            Preview QCC
+            title="Preview QCC" aria-label="Preview Batch {{ matched_batch.batch_number }} QCC"
+            class="inline-flex items-center justify-center p-2 rounded border border-[#00685E] bg-white text-[#00685E] hover:bg-[#E8F1F1] transition-colors">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
           </a>
           <a href="{% url 'batch_certificate_download' matched_batch.pk %}"
-            class="px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-xs font-semibold text-white">
-            Download QCC PDF
+            title="Download QCC PDF" aria-label="Download Batch {{ matched_batch.batch_number }} QCC PDF"
+            class="inline-flex items-center justify-center p-2 rounded bg-[#00685E] hover:bg-[#00443D] text-white transition-colors">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" x2="12" y1="15" y2="3" />
+            </svg>
           </a>
           {% else %}
           <span class="text-xs text-slate-500">Certificate PDF not uploaded yet.</span>
@@ -99,7 +108,7 @@
         </div>
       </div>
       {% else %}
-      <div role="status" class="rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm text-slate-600">
+      <div role="status" class="rounded-md border border-slate-200 bg-slate-50 p-5 text-sm text-slate-600">
         No released batch certificate matched exact lot number <strong class="font-mono text-slate-900">{{ batch_query }}</strong>.
         Please verify the exact batch code printed on your container.
       </div>
@@ -109,20 +118,20 @@
 
   {% if can_view_batch_documents or can_view_batch_logs %}
   {# Batch Documents & Batch Document Logs Tabs #}
-  <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+  <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
     <div class="px-6 pt-4 border-b border-slate-200 flex items-center justify-between gap-4 flex-wrap">
       <nav class="flex items-center gap-6 -mb-px" aria-label="Batch sections">
         {% if can_view_batch_documents %}
         <a href="?tab=documents{% if batch_query %}&batch={{ batch_query|urlencode }}{% endif %}{% if selected_country_code and selected_country_code != 'all' %}&country={{ selected_country_code|urlencode }}{% endif %}"
           aria-current="{% if active_tab == 'documents' %}page{% else %}false{% endif %}"
-          class="pb-3 text-sm font-semibold border-b-2 transition-colors {% if active_tab == 'documents' %}border-[#0f766e] text-[#0f766e]{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
+          class="pb-3 text-sm font-semibold border-b-2 transition-colors {% if active_tab == 'documents' %}border-[#00685E] text-[#00685E]{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
           Batch Documents
         </a>
         {% endif %}
         {% if can_view_batch_logs %}
         <a href="?tab=logs{% if batch_query %}&batch={{ batch_query|urlencode }}{% endif %}{% if selected_country_code and selected_country_code != 'all' %}&country={{ selected_country_code|urlencode }}{% endif %}"
           aria-current="{% if active_tab == 'logs' %}page{% else %}false{% endif %}"
-          class="pb-3 text-sm font-semibold border-b-2 transition-colors {% if active_tab == 'logs' %}border-[#0f766e] text-[#0f766e]{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
+          class="pb-3 text-sm font-semibold border-b-2 transition-colors {% if active_tab == 'logs' %}border-[#00685E] text-[#00685E]{% else %}border-transparent text-slate-500 hover:text-slate-700{% endif %}">
           Batch Document Logs
         </a>
         {% endif %}
@@ -130,11 +139,11 @@
       {% if request.user.is_staff %}
       <div class="pb-3">
         {% if active_tab == 'documents' %}
-        <a href="/admin/portal/batch/" class="text-xs font-semibold text-[#0f766e] hover:underline">
+        <a href="/admin/portal/batch/" class="text-xs font-semibold text-[#00685E] hover:underline">
           Manage Batches in Admin →
         </a>
         {% elif active_tab == 'logs' %}
-        <a href="/admin/portal/batchuploadqueue/" class="text-xs font-semibold text-[#0f766e] hover:underline">
+        <a href="/admin/portal/batchuploadqueue/" class="text-xs font-semibold text-[#00685E] hover:underline">
           Manage Logs in Admin →
         </a>
         {% endif %}
@@ -155,13 +164,13 @@
     <div class="overflow-x-auto">
       <table class="w-full text-left border-collapse">
         <thead>
-          <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+          <tr class="border-b border-[#BFD9D7] bg-[#E8F1F1] text-xs font-semibold text-[#408E86]">
             <th scope="col" class="py-3 px-6">Batch No</th>
             <th scope="col" class="py-3 px-4">Product</th>
             <th scope="col" class="py-3 px-4">Type</th>
             <th scope="col" class="py-3 px-4">Production Date</th>
             <th scope="col" class="py-3 px-4">Created</th>
-            <th scope="col" class="py-3 px-6 text-right">Certificate</th>
+            <th scope="col" class="py-3 px-6 text-right">Actions</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100 text-sm">
@@ -173,18 +182,33 @@
             </td>
             <td class="py-3 px-4 text-xs text-slate-600">{% if batch.doc_type %}{{ batch.doc_type.code }}{% else %}—{% endif %}</td>
             <td class="py-3 px-4 font-mono text-xs text-slate-600">{% if batch.production_date %}{{ batch.production_date|date:"M d, Y" }}{% else %}—{% endif %}</td>
-            <td class="py-3 px-4 font-mono text-xs tabular-nums text-slate-500">{{ batch.created_at|date:"M d, Y H:i" }}</td>
-            <td class="py-3 px-6 text-right whitespace-nowrap text-xs font-semibold">
+            <td class="py-3 px-4 font-mono text-xs tabular-nums text-slate-500">{{ batch.created_at|date:"M d, Y, h:i a" }}</td>
+            <td class="py-3 px-6 text-right whitespace-nowrap">
               {% if batch.certificate %}
-              <a href="{% url 'batch_certificate_preview' batch.pk %}"
-                data-pdf-viewer
-                data-pdf-title="Batch {{ batch.batch_number }} — QCC"
-                data-pdf-download="{% url 'batch_certificate_download' batch.pk %}"
-                class="text-[#0f766e] hover:underline mr-3">Preview</a>
-              <a href="{% url 'batch_certificate_download' batch.pk %}"
-                class="text-slate-700 hover:underline">Download</a>
+              <div class="inline-flex items-center justify-end gap-1">
+                <a href="{% url 'batch_certificate_preview' batch.pk %}"
+                  data-pdf-viewer
+                  data-pdf-title="Batch {{ batch.batch_number }} — QCC"
+                  data-pdf-download="{% url 'batch_certificate_download' batch.pk %}"
+                  title="Preview" aria-label="Preview Batch {{ batch.batch_number }}"
+                  class="inline-flex items-center justify-center p-1.5 rounded text-[#00685E] hover:bg-[#E8F1F1] transition-colors">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                </a>
+                <a href="{% url 'batch_certificate_download' batch.pk %}"
+                  title="Download" aria-label="Download Batch {{ batch.batch_number }}"
+                  class="inline-flex items-center justify-center p-1.5 rounded text-[#00685E] hover:bg-[#E8F1F1] transition-colors">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" x2="12" y1="15" y2="3" />
+                  </svg>
+                </a>
+              </div>
               {% else %}
-              <span class="text-slate-400 font-normal">No file</span>
+              <span class="text-xs text-slate-400 font-normal">No file</span>
               {% endif %}
             </td>
           </tr>
@@ -205,7 +229,7 @@
         <input type="hidden" name="country" value="{{ selected_country_code }}">
         {% endif %}
         <select id="id_log_status_filter" name="status" onchange="this.form.submit()"
-          class="min-h-9 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-[#0f766e]">
+          class="min-h-9 rounded border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-[#00685E]">
           <option value="">All Statuses</option>
           {% for val, label in log_status_choices %}
           <option value="{{ val }}" {% if log_status == val %}selected{% endif %}>{{ label }}</option>
@@ -225,7 +249,7 @@
     <div class="overflow-x-auto">
       <table class="w-full text-left border-collapse">
         <thead>
-          <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+          <tr class="border-b border-[#BFD9D7] bg-[#E8F1F1] text-xs font-semibold text-[#408E86]">
             <th scope="col" class="py-3 px-6">Filename</th>
             <th scope="col" class="py-3 px-4">Type</th>
             <th scope="col" class="py-3 px-4">Extracted Batch No</th>
@@ -246,7 +270,7 @@
             <td class="py-3 px-4 text-xs text-slate-600">{% if item.doc_type %}{{ item.doc_type.code }}{% else %}—{% endif %}</td>
             <td class="py-3 px-4 font-mono text-xs text-slate-700">{{ item.extracted_batch_number|default:"—" }}</td>
             <td class="py-3 px-4 text-xs text-slate-600">{% if item.matched_product %}{{ item.matched_product.name }}{% else %}Unmatched{% endif %}</td>
-            <td class="py-3 px-4 font-mono text-xs tabular-nums text-slate-500">{{ item.created_at|date:"M d, Y H:i" }}</td>
+            <td class="py-3 px-4 font-mono text-xs tabular-nums text-slate-500">{{ item.created_at|date:"M d, Y, h:i a" }}</td>
             <td class="py-3 px-6 text-right text-xs font-semibold">
               {% if item.status == "processed" %}
               <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Processed</span>
@@ -273,12 +297,12 @@
 
 {% if can_upload_qcc and upload_form %}
 <dialog id="upload-qcc-dialog" aria-labelledby="upload-qcc-title" closedby="any"
-  class="m-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
+  class="m-auto w-full max-w-lg rounded-md border border-[#BFD9D7] bg-white p-0 shadow-xl">
   <form method="post" action="{% url 'batches_upload' %}" enctype="multipart/form-data" class="p-6 space-y-4">
     {% csrf_token %}
     <div class="flex items-start justify-between gap-4">
       <div>
-        <h2 id="upload-qcc-title" class="text-lg font-bold text-slate-900">Upload QCC PDF</h2>
+        <h2 id="upload-qcc-title" class="text-lg font-black uppercase text-[#00685E] tracking-tight">Upload QCC PDF</h2>
       </div>
       <button type="button" data-close-dialog="upload-qcc-dialog" aria-label="Close"
         class="text-slate-400 hover:text-slate-600 text-lg leading-none cursor-pointer">&times;</button>
@@ -298,7 +322,7 @@
         Cancel
       </button>
       <button type="submit"
-        class="px-4 py-2 text-sm font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg cursor-pointer">
+        class="px-4 py-2 text-sm font-semibold text-white bg-[#00685E] hover:bg-[#00443D] rounded cursor-pointer">
         Upload &amp; Process
       </button>
     </div>

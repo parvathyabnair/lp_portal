@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 import imaplib
 import io
 import mimetypes
+import re
 import smtplib
 import zipfile
 from pathlib import Path
@@ -64,6 +65,7 @@ from .forms import (
     is_customer_role_group,
 )
 from .models import (
+    ActivityEvent,
     Batch,
     BatchUploadQueue,
     Country,
@@ -1218,8 +1220,23 @@ ACTIVITY_ACTION_CHOICES = [
     ("USER_CREATED", "User Created"),
     ("USER_UPDATED", "User Updated"),
     ("USER_DEACTIVATED", "User Deactivated"),
+    ("GENERAL_SETTINGS_UPDATED", "General Settings Updated"),
+    ("EMAIL_CONFIG_UPDATED", "Email Configuration Updated"),
+    ("CRON_SCHEDULE_UPDATED", "Cron Schedule Updated"),
+    ("CRON_SCHEDULE_TRIGGERED", "Cron Job Run Triggered"),
+    ("CRON_SCHEDULE_DELETED", "Cron Schedule Deleted"),
+    ("CRON_QUEUE_CLEARED", "Cron Queue Cleared"),
 ]
 _ACTIVITY_ACTION_LABELS = dict(ACTIVITY_ACTION_CHOICES)
+
+
+def _record_activity_event(actor, action, details):
+    """Persist an immutable system/configuration activity log entry."""
+    return ActivityEvent.objects.create(
+        actor=actor if getattr(actor, "is_authenticated", False) else None,
+        action=action,
+        details=details,
+    )
 
 
 def _format_event_countries(countries, allowed_codes=None):
@@ -1313,6 +1330,18 @@ def _collect_activity_events(user, is_global, selected_country_code, per_source_
         .prefetch_related("countries")
         .order_by("-updated_at")
     )
+    if target_country_codes is None:
+        act_system_events = ActivityEvent.objects.select_related("actor").order_by(
+            "-created_at"
+        )
+    elif not is_admin_viewer:
+        act_system_events = (
+            ActivityEvent.objects.select_related("actor")
+            .filter(actor=user)
+            .order_by("-created_at")
+        )
+    else:
+        act_system_events = ActivityEvent.objects.none()
 
     if target_country_codes is not None:
         act_docs = act_docs.filter(
@@ -1378,6 +1407,7 @@ def _collect_activity_events(user, is_global, selected_country_code, per_source_
         act_products = act_products[:per_source_limit]
         act_categories = act_categories[:per_source_limit]
         act_packaging = act_packaging[:per_source_limit]
+        act_system_events = act_system_events[:per_source_limit]
 
     events = []
 
@@ -1553,6 +1583,15 @@ def _collect_activity_events(user, is_global, selected_country_code, per_source_
             "PACKAGING_CREATED" if is_new else "PACKAGING_UPDATED",
             _format_event_countries(pkg.countries.all(), allowed_codes_set),
             f"Packaging '{pkg.name}' ({pkg.code}) — {'Created' if is_new else 'Updated'}",
+        )
+
+    for ev in act_system_events:
+        _append_event(
+            ev.created_at,
+            ev.actor,
+            ev.action,
+            "Global",
+            ev.details,
         )
 
     if not is_admin_viewer:
@@ -4612,6 +4651,34 @@ def general_settings_view(request):
             saved.updated_by = request.user
             saved.save()
             form.save_m2m()
+            role_name = (
+                saved.default_customer_group.name
+                if saved.default_customer_group
+                else "None"
+            )
+            qcc_groups = (
+                ", ".join(
+                    saved.weekly_qcc_mail_groups.order_by("name").values_list(
+                        "name", flat=True
+                    )
+                )
+                or "None"
+            )
+            other_groups = (
+                ", ".join(
+                    saved.weekly_other_doc_mail_groups.order_by("name").values_list(
+                        "name", flat=True
+                    )
+                )
+                or "None"
+            )
+            _record_activity_event(
+                request.user,
+                "GENERAL_SETTINGS_UPDATED",
+                f"Updated General Settings — Default LP User Role: {role_name}; "
+                f"Weekly QCC Mail Groups: {qcc_groups}; "
+                f"Weekly Other Document Mail Groups: {other_groups}",
+            )
             messages.success(request, "General settings updated.")
             return redirect("general_settings")
         messages.error(request, "Please correct the highlighted General Settings errors.")
@@ -4623,7 +4690,6 @@ def general_settings_view(request):
             "settings_obj": settings_obj,
             "form": form,
             "can_edit_settings": can_edit_settings,
-            "settings_updated_at": settings_obj.updated_at if settings_obj.updated_by_id else None,
         }
     )
     return render(request, "portal/general_settings.html", ctx)
@@ -4734,6 +4800,12 @@ def mail_config_view(request):
                 OutgoingMailConfig.objects.exclude(pk=out_cfg.pk).filter(
                     is_active=True
                 ).update(is_active=False)
+                _record_activity_event(
+                    request.user,
+                    "EMAIL_CONFIG_UPDATED",
+                    f"Updated Outbound SMTP configuration ({host}:{port}, {username}) — "
+                    f"{'Connected' if is_connected else 'Connection failed'}",
+                )
                 if is_connected:
                     messages.success(
                         request,
@@ -4782,6 +4854,12 @@ def mail_config_view(request):
                 IncomingMailConfig.objects.exclude(pk=in_cfg.pk).filter(
                     is_active=True
                 ).update(is_active=False)
+                _record_activity_event(
+                    request.user,
+                    "EMAIL_CONFIG_UPDATED",
+                    f"Updated Inbound IMAP configuration ({imap_url}, {username}) — "
+                    f"{'Connected' if is_connected else 'Connection failed'}",
+                )
                 if is_connected:
                     messages.success(
                         request,
@@ -4818,23 +4896,130 @@ def mail_config_view(request):
     return render(request, "portal/mail_config.html", ctx)
 
 
+_CRON_TASK_DESCRIPTIONS = {
+    "portal.tasks.run_fetch_qcc_emails": (
+        "Checks incoming QCC emails and processes attached batch certificates."
+    ),
+    "portal.tasks.run_fetch_qcc_emails_only": (
+        "Checks incoming QCC emails and queues new PDF attachments."
+    ),
+    "portal.tasks.run_process_qcc_queue": (
+        "Processes pending batch certificate PDFs waiting in the queue."
+    ),
+    "portal.tasks.run_prune_task_history": (
+        "Removes old completed job history records automatically."
+    ),
+    "portal.tasks.run_weekly_status_mails": (
+        "Sends weekly QCC and document status summary emails to selected groups."
+    ),
+}
+
+
+def _schedule_friendly_description(func_path: str | None) -> str:
+    """Return a plain-English description for a background job."""
+    func = (func_path or "").strip()
+    if func in _CRON_TASK_DESCRIPTIONS:
+        return _CRON_TASK_DESCRIPTIONS[func]
+    if func:
+        return func.rsplit(".", 1)[-1].replace("_", " ").strip().capitalize()
+    return "Automated background job"
+
+
+def _format_cron_result(raw_result, *, success: bool = True) -> str:
+    """Format worker output or error details into plain, non-technical text."""
+    if raw_result is None:
+        return ""
+    text = str(raw_result).strip()
+    if not text:
+        return ""
+
+    prune_match = re.fullmatch(
+        r"deleted_successful_tasks=(\d+)\s*\(older than (\d+)d\)",
+        text,
+    )
+    if prune_match:
+        count = int(prune_match.group(1))
+        days = int(prune_match.group(2))
+        noun = "record" if count == 1 else "records"
+        return f"Removed {count} old completed {noun} (older than {days} days)"
+
+    if text.startswith("Skipped:"):
+        return "Skipped — another run of this job was already in progress"
+    skip_match = re.match(r"Skipped \(([^)]+)\)", text)
+    if skip_match:
+        reason_code = skip_match.group(1).strip()
+        friendly_reasons = {
+            "no_new_data": "No new updates to send",
+            "no_recipients": "No recipient roles selected in General Settings",
+        }
+        return f"Skipped — {friendly_reasons.get(reason_code, reason_code.replace('_', ' '))}"
+
+    kv = dict(re.findall(r"([a-z_]+)=(\d+)", text))
+    if kv:
+        if "sent" in kv:
+            sent = int(kv["sent"])
+            failed = int(kv.get("failed", 0))
+            qcc_items = int(kv.get("qcc_items", 0))
+            other_docs = int(kv.get("other_docs", 0))
+            parts = [f"Sent {sent} email{'s' if sent != 1 else ''}"]
+            if failed:
+                parts[0] += f" ({failed} failed)"
+            parts.append(f"{qcc_items} QCC item{'s' if qcc_items != 1 else ''}")
+            parts.append(f"{other_docs} other document{'s' if other_docs != 1 else ''}")
+            return " · ".join(parts)
+        if "unread" in kv:
+            unread = int(kv["unread"])
+            queued = int(kv.get("queued", 0))
+            duplicates = int(kv.get("duplicates", 0))
+            email_errors = int(kv.get("email_errors", 0))
+            processed = int(kv.get("processed", 0))
+            failed = int(kv.get("failed", 0))
+            parts = [
+                f"{unread} unread email{'s' if unread != 1 else ''}",
+                f"{queued} queued",
+                f"{processed} processed",
+            ]
+            if duplicates:
+                parts.append(f"{duplicates} duplicate{'s' if duplicates != 1 else ''}")
+            if email_errors:
+                parts.append(f"{email_errors} email error{'s' if email_errors != 1 else ''}")
+            if failed:
+                parts.append(f"{failed} failed")
+            return " · ".join(parts)
+        if "processed" in kv:
+            processed = int(kv["processed"])
+            failed = int(kv.get("failed", 0))
+            return f"{processed} processed · {failed} failed"
+
+    if not success:
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        if lines:
+            last_line = lines[-1]
+            if last_line.startswith("CommandError:"):
+                return last_line[len("CommandError:"):].strip()
+            return last_line
+    return text
+
+
 def _schedule_cadence_label(schedule: Schedule) -> str:
-    """Return a concise human-readable cadence description for a Django Q2 Schedule."""
+    """Return a concise human-readable frequency description for a scheduled job."""
     if schedule.schedule_type == Schedule.MINUTES:
         mins = schedule.minutes or 1
-        return f"Every {mins} min"
+        return "Every minute" if mins == 1 else f"Every {mins} minutes"
     if schedule.schedule_type == Schedule.DAILY:
         if schedule.next_run:
             local_nr = timezone.localtime(schedule.next_run)
-            return f"Daily at {local_nr.strftime('%H:%M')} UTC"
+            time_str = local_nr.strftime("%I:%M %p").lstrip("0")
+            return f"Daily at {time_str} UTC"
         return "Daily"
     if schedule.schedule_type == Schedule.WEEKLY:
         if schedule.next_run:
             local_nr = timezone.localtime(schedule.next_run)
-            return f"Weekly · {local_nr.strftime('%a')} at {local_nr.strftime('%H:%M')} UTC"
+            time_str = local_nr.strftime("%I:%M %p").lstrip("0")
+            return f"Weekly · {local_nr.strftime('%A')} at {time_str} UTC"
         return "Weekly"
     if schedule.schedule_type == Schedule.CRON:
-        return f"Cron: {schedule.cron or '-'}"
+        return f"Custom schedule ({schedule.cron or '-'})"
     return dict(Schedule.TYPE).get(schedule.schedule_type, schedule.schedule_type)
 
 
@@ -4942,9 +5127,15 @@ def _build_cron_jobs_context(
         schedule_rows.append(
             {
                 "schedule": sched,
+                "description": _schedule_friendly_description(sched.func),
                 "cadence_label": _schedule_cadence_label(sched),
                 "is_active": is_active,
                 "last_task": last_task,
+                "last_result_summary": (
+                    _format_cron_result(last_task.result, success=last_task.success)
+                    if last_task
+                    else ""
+                ),
                 "kwargs_text": sched.kwargs or "",
                 "next_run_input": local_nr.strftime("%Y-%m-%dT%H:%M") if local_nr else "",
                 "run_time_input": local_nr.strftime("%H:%M") if local_nr else "02:00",
@@ -4963,9 +5154,15 @@ def _build_cron_jobs_context(
     else:
         recent_tasks = list(Task.objects.order_by("-stopped")[:30])
 
+    for task in recent_tasks:
+        task.friendly_description = _schedule_friendly_description(task.func)
+        task.formatted_result = _format_cron_result(task.result, success=task.success)
+
     retry_seconds = int(getattr(settings, "Q_CLUSTER", {}).get("retry", 600))
     stale_cutoff = timezone.now() - timedelta(seconds=retry_seconds)
     queued_items = list(OrmQ.objects.order_by("lock", "id")[:50])
+    for item in queued_items:
+        item.friendly_description = _schedule_friendly_description(item.func())
     queued_count = OrmQ.objects.count()
     stale_queued_count = OrmQ.objects.filter(lock__lt=stale_cutoff).count()
 
@@ -4987,6 +5184,11 @@ def _build_cron_jobs_context(
             "open_modal": open_modal,
             "editing_schedule_id": str(editing_schedule.pk) if editing_schedule else "",
             "editing_schedule_func": editing_schedule.func if editing_schedule else "",
+            "editing_schedule_description": (
+                _schedule_friendly_description(editing_schedule.func)
+                if editing_schedule
+                else ""
+            ),
             "q_cluster_cfg": getattr(settings, "Q_CLUSTER", {}),
             "stale_cutoff": stale_cutoff,
         }
@@ -5043,6 +5245,12 @@ def cron_schedule_edit_view(request, schedule_id):
         prev_next_run=prev_next_run,
     )
     schedule.save()
+    _record_activity_event(
+        request.user,
+        "CRON_SCHEDULE_UPDATED",
+        f"Updated scheduled job '{schedule.name or schedule.func}' "
+        f"({_schedule_cadence_label(schedule)}, {'Active' if cd['is_active'] else 'Inactive'})",
+    )
     messages.success(request, f"Schedule '{schedule.name or schedule.func}' updated.")
     return redirect("cron_jobs")
 
@@ -5088,10 +5296,20 @@ def cron_schedule_toggle_view(request, schedule_id):
             else:
                 schedule.next_run = now
         schedule.save()
+        _record_activity_event(
+            request.user,
+            "CRON_SCHEDULE_UPDATED",
+            f"Activated scheduled job '{schedule.name or schedule.func}'",
+        )
         messages.success(request, f"Schedule '{schedule.name or schedule.func}' activated.")
     else:
         schedule.repeats = 0
         schedule.save(update_fields=["repeats"])
+        _record_activity_event(
+            request.user,
+            "CRON_SCHEDULE_UPDATED",
+            f"Deactivated scheduled job '{schedule.name or schedule.func}'",
+        )
         messages.success(request, f"Schedule '{schedule.name or schedule.func}' deactivated.")
     return redirect("cron_jobs")
 
@@ -5122,9 +5340,14 @@ def cron_schedule_run_now_view(request, schedule_id):
     )
     schedule.task = task_id
     schedule.save(update_fields=["task"])
+    _record_activity_event(
+        request.user,
+        "CRON_SCHEDULE_TRIGGERED",
+        f"Triggered manual run for scheduled job '{schedule.name or schedule.func}'",
+    )
     messages.success(
         request,
-        f"Queued immediate run for '{schedule.name or schedule.func}' (task {task_id[:8]}).",
+        f"Queued immediate run for '{schedule.name or schedule.func}'.",
     )
     return redirect("cron_jobs")
 
@@ -5132,12 +5355,17 @@ def cron_schedule_run_now_view(request, schedule_id):
 @login_required
 @require_POST
 def cron_schedule_delete_view(request, schedule_id):
-    """Delete a Django Q2 Schedule."""
+    """Delete a scheduled job."""
     if not request.user.has_perm("django_q.delete_schedule"):
         raise PermissionDenied("You do not have permission to delete cron schedules.")
     schedule = get_object_or_404(Schedule, pk=schedule_id)
     label = schedule.name or schedule.func
     schedule.delete()
+    _record_activity_event(
+        request.user,
+        "CRON_SCHEDULE_DELETED",
+        f"Deleted scheduled job '{label}'",
+    )
     messages.success(request, f"Schedule '{label}' deleted.")
     return redirect("cron_jobs")
 
@@ -5145,21 +5373,31 @@ def cron_schedule_delete_view(request, schedule_id):
 @login_required
 @require_POST
 def cron_ormq_purge_view(request):
-    """Remove stale or specific orphaned OrmQ broker items when manual recovery is needed."""
+    """Remove delayed or specific orphaned queue items when manual recovery is needed."""
     if not request.user.has_perm("django_q.delete_schedule"):
-        raise PermissionDenied("You do not have permission to manage broker queue items.")
+        raise PermissionDenied("You do not have permission to manage queued jobs.")
     ormq_id = (request.POST.get("ormq_id") or "").strip()
     if ormq_id:
         item = get_object_or_404(OrmQ, pk=ormq_id)
         item.delete()
-        messages.success(request, f"Removed queued task #{ormq_id} from OrmQ broker.")
+        _record_activity_event(
+            request.user,
+            "CRON_QUEUE_CLEARED",
+            f"Removed queued job #{ormq_id} from pending queue",
+        )
+        messages.success(request, f"Removed queued job #{ormq_id} from pending queue.")
     else:
         retry_seconds = int(getattr(settings, "Q_CLUSTER", {}).get("retry", 600))
         stale_cutoff = timezone.now() - timedelta(seconds=retry_seconds)
         deleted_count, _ = OrmQ.objects.filter(lock__lt=stale_cutoff).delete()
+        _record_activity_event(
+            request.user,
+            "CRON_QUEUE_CLEARED",
+            f"Cleared {deleted_count} delayed job(s) from pending queue",
+        )
         messages.success(
             request,
-            f"Purged {deleted_count} stale locked task(s) from OrmQ broker.",
+            f"Cleared {deleted_count} delayed job(s) from pending queue.",
         )
     return redirect(f"{reverse('cron_jobs')}?tab=queued")
 

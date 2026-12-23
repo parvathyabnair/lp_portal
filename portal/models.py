@@ -659,6 +659,29 @@ class PortalSettings(AuditModel):
         return "Portal General Settings"
 
 
+class ActivityEvent(models.Model):
+    """Immutable audit log entries for portal settings, email config, and scheduled jobs."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="activity_events",
+    )
+    action = models.CharField(max_length=64, db_index=True)
+    details = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "activity_events"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.action}: {self.details[:60]}"
+
+
 @receiver(m2m_changed, sender=User.countries.through)
 def sync_user_legal_entities_on_country_change(
     sender, instance, action, reverse, **kwargs
