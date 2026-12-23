@@ -247,8 +247,10 @@ def _target_country_codes(user, is_global, selected_country_code):
     """
     Resolve allowed Country ISO-2 codes for queryset filtering.
 
-    Returns None when Global scope views "all", [] when out-of-scope or no
-    countries are assigned, or a list of uppercase country codes.
+    Returns None when Global scope views "all", [] when no countries are assigned,
+    or a list of uppercase country codes. If a non-global user supplies a country
+    code no longer in their assigned scope (e.g., stale URL after admin reassignment),
+    safely falls back to all currently assigned countries.
     """
     raw = (selected_country_code or "all").strip()
     normalized = "all" if not raw or raw.lower() == "all" else raw.upper()
@@ -257,8 +259,8 @@ def _target_country_codes(user, is_global, selected_country_code):
     user_codes = list(user.countries.values_list("code", flat=True))
     if not user_codes:
         return []
-    if normalized != "all":
-        return [normalized] if normalized in user_codes else []
+    if normalized != "all" and normalized in user_codes:
+        return [normalized]
     return user_codes
 
 
@@ -543,11 +545,8 @@ def _shell_context(request, active_section):
     if not raw_country or raw_country.lower() == "all":
         selected_country_code = "all"
     else:
-        matched_country = Country.objects.filter(code__iexact=raw_country).first()
-        if matched_country is not None:
-            selected_country_code = matched_country.code
-        else:
-            selected_country_code = "all" if is_global else raw_country.upper()
+        matched_country = workspace_countries.filter(code__iexact=raw_country).first()
+        selected_country_code = matched_country.code if matched_country is not None else "all"
 
     initials = (
         f"{user.first_name[:1]}{user.last_name[:1]}".upper()

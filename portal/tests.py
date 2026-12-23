@@ -3015,7 +3015,7 @@ class ActivityLogTests(TestCase):
         )
         self.assertEqual(blocked_country.status_code, 200)
         self.assertNotContains(blocked_country, "DE_Terra_Flores_SDS.pdf")
-        self.assertContains(blocked_country, "No audit events match your filters")
+        self.assertContains(blocked_country, "bu_approved@northstar.ca")
 
     def test_activity_log_filters_and_pagination(self):
         # Create 22 additional CA documents to span 2 pages (20 per page)
@@ -4152,9 +4152,10 @@ class ProductCountryScopingAndMigrationTests(TestCase):
         )
         self.assertNotContains(self.client.get(reverse("product_packaging")), "25 L UK Barrel")
         self.assertNotContains(self.client.get(reverse("documents")), "Bio GB SDS")
-        # Attempting to force GB via query param yields empty (no leak)
-        self.assertNotContains(self.client.get(reverse("products"), {"country": "GB"}), "CANNA Bio GB")
-        self.assertNotContains(self.client.get(reverse("products"), {"country": "GB"}), "CANNA Aqua NL")
+        # Attempting to force GB via query param falls back safely to own NL scope (no leak)
+        forced_gb = self.client.get(reverse("products"), {"country": "GB"})
+        self.assertNotContains(forced_gb, "CANNA Bio GB")
+        self.assertContains(forced_gb, "CANNA Aqua NL")
         self.assertEqual(
             self.client.get(reverse("product_detail", args=[prod_gb.slug])).status_code, 404
         )
@@ -4162,7 +4163,7 @@ class ProductCountryScopingAndMigrationTests(TestCase):
             self.client.get(reverse("document_preview", args=[doc_gb.slug])).status_code, 404
         )
 
-        # Multi-country user [CA, NL] sees switcher with CA + NL and All countries, never GB
+        # Multi-country user [CA, NL] sees switcher without Go button and never GB
         dm_multi = User.objects.create_user(
             email="dm.multi@canna.com",
             password="Password123!",
@@ -4176,6 +4177,7 @@ class ProductCountryScopingAndMigrationTests(TestCase):
         self.client.force_login(dm_multi)
         multi_all = self.client.get(reverse("products"))
         self.assertContains(multi_all, "Country Workspace")
+        self.assertNotContains(multi_all, ">Go<")
         self.assertContains(multi_all, "CANNA Coco A")
         self.assertContains(multi_all, "CANNA Aqua NL")
         self.assertNotContains(multi_all, "CANNA Bio GB")
@@ -4187,6 +4189,44 @@ class ProductCountryScopingAndMigrationTests(TestCase):
         self.assertEqual(
             self.client.get(reverse("document_download", args=[doc_nl.slug])).status_code, 200
         )
+
+        # Admin reassigning BU/DM countries dynamically updates products/categories/packaging
+        # even when refreshing a URL carrying the previously selected ?country=CA param.
+        bu_grp = Group.objects.get(name="BU User")
+        bu_user = User.objects.create_user(
+            email="bu.reassigned@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        bu_user.groups.add(bu_grp)
+        bu_user.user_permissions.set(bu_grp.permissions.all())
+        bu_user.countries.set([self.country_ca, country_nl])
+
+        # BU user is currently viewing ?country=CA before admin removes CA
+        self.client.force_login(bu_user)
+        before_prods = self.client.get(reverse("products"), {"country": "CA"})
+        self.assertContains(before_prods, "CANNA Coco A")
+        self.assertNotContains(before_prods, "CANNA Aqua NL")
+        self.assertNotContains(before_prods, ">Go<")
+
+        # Separate admin action reassigns BU user from [CA, NL] to [NL, GB]
+        bu_user.countries.set([country_nl, country_gb])
+
+        # Refreshing the same ?country=CA URL immediately falls back to [NL, GB] across all catalog tabs
+        refreshed_prods = self.client.get(reverse("products"), {"country": "CA"})
+        self.assertEqual(refreshed_prods.context["selected_country_code"], "all")
+        self.assertContains(refreshed_prods, "CANNA Aqua NL")
+        self.assertContains(refreshed_prods, "CANNA Bio GB")
+        self.assertNotContains(refreshed_prods, "CANNA Coco A")
+
+        refreshed_cats = self.client.get(reverse("product_categories"), {"country": "CA"})
+        self.assertContains(refreshed_cats, "Hydroponics")
+        self.assertContains(refreshed_cats, "Bio Line")
+
+        refreshed_pkgs = self.client.get(reverse("product_packaging"), {"country": "CA"})
+        self.assertContains(refreshed_pkgs, "10 L Dutch Jug")
+        self.assertContains(refreshed_pkgs, "25 L UK Barrel")
 
     def test_add_and_edit_product_per_country_publish_controls_and_toggle_independence(self):
         admin_grp = Group.objects.get(name="Global Admin")
