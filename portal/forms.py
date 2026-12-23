@@ -359,12 +359,18 @@ class CustomerRegistrationForm(forms.Form):
 
 
 class InviteUserForm(forms.Form):
-    """Admin/BU invite form: email only mandatory, single optional country."""
+    """Admin/BU invite form: email only mandatory, pre-selected default role, single optional country."""
 
     first_name = forms.CharField(label=_("First Name"), max_length=150, required=False)
     last_name = forms.CharField(label=_("Last Name"), max_length=150, required=False)
     email = forms.EmailField(label=_("Work Email"), required=True)
     phone = forms.CharField(label=_("Phone"), max_length=50, required=False)
+    role = forms.ModelChoiceField(
+        label=_("Role Template (Group)"),
+        queryset=Group.objects.all().order_by("name"),
+        required=False,
+        empty_label=_("— Select a role (optional) —"),
+    )
     country = forms.ModelChoiceField(
         label=_("Assigned Country"),
         queryset=Country.objects.select_related("legal_entity").all(),
@@ -372,6 +378,11 @@ class InviteUserForm(forms.Form):
         empty_label=_("— Select a country (optional) —"),
         widget=forms.Select,
     )
+
+    def __init__(self, *args, role_queryset=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if role_queryset is not None:
+            self.fields["role"].queryset = role_queryset
 
     def clean_email(self):
         email = User.objects.normalize_email(self.cleaned_data["email"])
@@ -1677,6 +1688,9 @@ class PortalSettingsForm(forms.ModelForm):
         required=True,
         empty_label=_("Select Default LP User Role"),
         error_messages={"required": _("Please select a default LP user role.")},
+        help_text=_(
+            "Role group used as the default customer role and single-country assignment target."
+        ),
     )
     weekly_qcc_mail_groups = forms.ModelMultipleChoiceField(
         label=_("Weekly QCC Mail Groups"),

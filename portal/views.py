@@ -902,8 +902,14 @@ def _build_users_context(
         grp.is_customer_role = is_customer_role_group(grp)
         grp.is_bu_role = is_bu_role_group(grp)
 
+    default_invite_role_id = _default_invite_role_id(role_groups)
     if invite_form is None:
-        invite_form = InviteUserForm()
+        invite_form = InviteUserForm(
+            role_queryset=assignable_groups,
+            initial={"role": default_invite_role_id} if default_invite_role_id else None,
+        )
+    else:
+        invite_form.fields["role"].queryset = assignable_groups
     invite_form.fields["country"].queryset = assignable_countries
 
     if create_form is None:
@@ -948,6 +954,7 @@ def _build_users_context(
             "assignable_countries": assignable_countries,
             "assignable_entities": assignable_entities,
             "role_groups": role_groups,
+            "default_invite_role_id": default_invite_role_id,
             "selected_create_countries": selected_create_countries,
             "invite_form": invite_form,
             "create_form": create_form,
@@ -1840,13 +1847,27 @@ def users_view(request):
     )
 
 
+def _default_invite_role_id(role_groups):
+    """Return configured General Settings Default Customer Group ID when assignable."""
+    default_id = (
+        PortalSettings.objects.filter(pk=PortalSettings.SINGLETON_PK)
+        .values_list("default_customer_group_id", flat=True)
+        .first()
+    )
+    if default_id and any(g.pk == default_id for g in role_groups):
+        return default_id
+    return None
+
+
 @login_required
 @require_POST
 @permission_required("portal.invite_user", raise_exception=True)
 def invite_user_view(request):
-    """Invite an LP user via email only mandatory; sends onboarding link."""
+    """Invite an LP user via email with pre-selected Default Customer Group; sends onboarding link."""
     is_global = _is_global_scope(request.user)
-    form = InviteUserForm(request.POST)
+    assignable_perms = _assignable_permissions_queryset(request.user)
+    assignable_groups = _assignable_groups_queryset(request.user, assignable_perms)
+    form = InviteUserForm(request.POST, role_queryset=assignable_groups)
     form.fields["country"].queryset = _assignable_countries_queryset(request, is_global)
 
     if not form.is_valid():
@@ -1875,6 +1896,21 @@ def invite_user_view(request):
     )
     invited_user.set_unusable_password()
     invited_user.save()
+
+    selected_group = form.cleaned_data.get("role")
+    if selected_group is None and "role" not in request.POST:
+        default_role_id = _default_invite_role_id(list(assignable_groups))
+        if default_role_id:
+            selected_group = assignable_groups.filter(pk=default_role_id).first()
+
+    if selected_group is not None:
+        invited_user.groups.add(selected_group)
+        _sync_group_permissions_to_user(
+            invited_user,
+            selected_group,
+            assignable_perms,
+            request.user.is_superuser,
+        )
 
     country = form.cleaned_data.get("country")
     if country:
