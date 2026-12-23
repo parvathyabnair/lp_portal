@@ -299,8 +299,7 @@
                     class="inline-flex items-center justify-center p-1.5 rounded text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer">
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <circle cx="12" cy="12" r="10" />
-                      <line x1="10" x2="10" y1="15" y2="9" />
-                      <line x1="14" x2="14" y1="15" y2="9" />
+                      <path d="m4.9 4.9 14.2 14.2" />
                     </svg>
                   </button>
                   {% else %}
@@ -341,7 +340,7 @@
     </button>
   </div>
 
-  <form method="post" action="{% url 'invite_user' %}" class="p-6 space-y-4">
+  <form method="post" action="{% url 'invite_user' %}" data-single-submit="Sending Invite..." class="p-6 space-y-4">
     {% csrf_token %}
     <input type="hidden" name="status_tab" value="{{ status_tab }}">
     <input type="hidden" name="country" value="{{ selected_country_code }}">
@@ -446,7 +445,7 @@
     </button>
   </div>
 
-  <form method="post" action="{% url 'create_user' %}" class="p-6 space-y-4">
+  <form method="post" action="{% url 'create_user' %}" data-single-submit="Creating User..." class="p-6 space-y-4">
     {% csrf_token %}
     <input type="hidden" name="status_tab" value="{{ status_tab }}">
     <input type="hidden" name="country" value="{{ selected_country_code }}">
@@ -869,10 +868,50 @@
     group.addEventListener("change", () => updateDerivedEntities(group));
   });
 
+  // Guard invite/create modal forms against duplicate submits while a request is in flight
+  function resetSingleSubmitState(root) {
+    if (!root) return;
+    root.querySelectorAll("form[data-single-submit]").forEach((form) => {
+      form.dataset.submitting = "";
+      const submitBtn = form.querySelector('button[type="submit"]');
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.classList.remove("opacity-60", "cursor-not-allowed");
+        if (submitBtn.dataset.defaultLabel) {
+          submitBtn.textContent = submitBtn.dataset.defaultLabel;
+        }
+      }
+    });
+  }
+
+  document.querySelectorAll("form[data-single-submit]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      if (form.dataset.submitting === "1") {
+        event.preventDefault();
+        return;
+      }
+      form.dataset.submitting = "1";
+      const submitBtn = form.querySelector('button[type="submit"]');
+      if (submitBtn) {
+        if (!submitBtn.dataset.defaultLabel) {
+          submitBtn.dataset.defaultLabel = submitBtn.textContent.trim();
+        }
+        const pendingLabel = form.getAttribute("data-single-submit");
+        if (pendingLabel) submitBtn.textContent = pendingLabel;
+        submitBtn.disabled = true;
+        submitBtn.classList.add("opacity-60", "cursor-not-allowed");
+      }
+    });
+  });
+
+  window.addEventListener("pageshow", () => resetSingleSubmitState(document));
+
   // Open / close native <dialog> modals
   document.querySelectorAll("[data-open-dialog]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.getElementById(btn.getAttribute("data-open-dialog"))?.showModal();
+      const dialog = document.getElementById(btn.getAttribute("data-open-dialog"));
+      resetSingleSubmitState(dialog);
+      dialog?.showModal();
     });
   });
 

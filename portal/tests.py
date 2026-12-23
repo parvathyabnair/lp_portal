@@ -3015,7 +3015,7 @@ class ActivityLogTests(TestCase):
         )
         self.assertEqual(blocked_country.status_code, 200)
         self.assertNotContains(blocked_country, "DE_Terra_Flores_SDS.pdf")
-        self.assertContains(blocked_country, "No audit events match your filters")
+        self.assertContains(blocked_country, "bu_approved@northstar.ca")
 
     def test_activity_log_filters_and_pagination(self):
         # Create 22 additional CA documents to span 2 pages (20 per page)
@@ -4152,9 +4152,10 @@ class ProductCountryScopingAndMigrationTests(TestCase):
         )
         self.assertNotContains(self.client.get(reverse("product_packaging")), "25 L UK Barrel")
         self.assertNotContains(self.client.get(reverse("documents")), "Bio GB SDS")
-        # Attempting to force GB via query param yields empty (no leak)
-        self.assertNotContains(self.client.get(reverse("products"), {"country": "GB"}), "CANNA Bio GB")
-        self.assertNotContains(self.client.get(reverse("products"), {"country": "GB"}), "CANNA Aqua NL")
+        # Attempting to force GB via query param falls back safely to own NL scope (no leak)
+        forced_gb = self.client.get(reverse("products"), {"country": "GB"})
+        self.assertNotContains(forced_gb, "CANNA Bio GB")
+        self.assertContains(forced_gb, "CANNA Aqua NL")
         self.assertEqual(
             self.client.get(reverse("product_detail", args=[prod_gb.slug])).status_code, 404
         )
@@ -4162,7 +4163,7 @@ class ProductCountryScopingAndMigrationTests(TestCase):
             self.client.get(reverse("document_preview", args=[doc_gb.slug])).status_code, 404
         )
 
-        # Multi-country user [CA, NL] sees switcher with CA + NL and All countries, never GB
+        # Multi-country user [CA, NL] sees switcher without Go button and never GB
         dm_multi = User.objects.create_user(
             email="dm.multi@canna.com",
             password="Password123!",
@@ -4176,6 +4177,7 @@ class ProductCountryScopingAndMigrationTests(TestCase):
         self.client.force_login(dm_multi)
         multi_all = self.client.get(reverse("products"))
         self.assertContains(multi_all, "Country Workspace")
+        self.assertNotContains(multi_all, ">Go<")
         self.assertContains(multi_all, "CANNA Coco A")
         self.assertContains(multi_all, "CANNA Aqua NL")
         self.assertNotContains(multi_all, "CANNA Bio GB")
@@ -4187,6 +4189,44 @@ class ProductCountryScopingAndMigrationTests(TestCase):
         self.assertEqual(
             self.client.get(reverse("document_download", args=[doc_nl.slug])).status_code, 200
         )
+
+        # Admin reassigning BU/DM countries dynamically updates products/categories/packaging
+        # even when refreshing a URL carrying the previously selected ?country=CA param.
+        bu_grp = Group.objects.get(name="BU User")
+        bu_user = User.objects.create_user(
+            email="bu.reassigned@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        bu_user.groups.add(bu_grp)
+        bu_user.user_permissions.set(bu_grp.permissions.all())
+        bu_user.countries.set([self.country_ca, country_nl])
+
+        # BU user is currently viewing ?country=CA before admin removes CA
+        self.client.force_login(bu_user)
+        before_prods = self.client.get(reverse("products"), {"country": "CA"})
+        self.assertContains(before_prods, "CANNA Coco A")
+        self.assertNotContains(before_prods, "CANNA Aqua NL")
+        self.assertNotContains(before_prods, ">Go<")
+
+        # Separate admin action reassigns BU user from [CA, NL] to [NL, GB]
+        bu_user.countries.set([country_nl, country_gb])
+
+        # Refreshing the same ?country=CA URL immediately falls back to [NL, GB] across all catalog tabs
+        refreshed_prods = self.client.get(reverse("products"), {"country": "CA"})
+        self.assertEqual(refreshed_prods.context["selected_country_code"], "all")
+        self.assertContains(refreshed_prods, "CANNA Aqua NL")
+        self.assertContains(refreshed_prods, "CANNA Bio GB")
+        self.assertNotContains(refreshed_prods, "CANNA Coco A")
+
+        refreshed_cats = self.client.get(reverse("product_categories"), {"country": "CA"})
+        self.assertContains(refreshed_cats, "Hydroponics")
+        self.assertContains(refreshed_cats, "Bio Line")
+
+        refreshed_pkgs = self.client.get(reverse("product_packaging"), {"country": "CA"})
+        self.assertContains(refreshed_pkgs, "10 L Dutch Jug")
+        self.assertContains(refreshed_pkgs, "25 L UK Barrel")
 
     def test_add_and_edit_product_per_country_publish_controls_and_toggle_independence(self):
         admin_grp = Group.objects.get(name="Global Admin")
@@ -5135,3 +5175,66 @@ class GeneralSettingsTests(TestCase):
             set(invited_override.user_permissions.values_list("pk", flat=True)),
             set(supplier_grp.permissions.values_list("pk", flat=True)),
         )
+
+    def test_invite_user_redirects_cleanly_without_blocking_on_smtp(self):
+        import threading
+        from portal.mail import DEFAULT_EMAIL_TIMEOUT, DatabaseSmtpEmailBackend, send_portal_email
+
+        call_command("seed_portal")
+        ca = Country.objects.get(code="CA")
+        cust_grp = Group.objects.get(name="Customer (LP User)")
+
+        OutgoingMailConfig.objects.create(
+            host="smtp.example.com",
+            port=587,
+            username="noreply@example.com",
+            password="secret",
+            is_active=True,
+        )
+        backend = DatabaseSmtpEmailBackend()
+        self.assertEqual(backend.host, "smtp.example.com")
+        self.assertTrue(backend.use_tls)
+        self.assertEqual(backend.timeout, DEFAULT_EMAIL_TIMEOUT)
+
+        # Invite form enforces single submit lock and closes dialog after redirect
+        self.client.force_login(self.superuser)
+        users_get = self.client.get(reverse("users"))
+        self.assertContains(users_get, 'data-single-submit="Sending Invite..."')
+
+        mail.outbox.clear()
+        invite_resp = self.client.post(
+            reverse("invite_user"),
+            {
+                "first_name": "Async",
+                "last_name": "Invitee",
+                "email": "async-invite@canna.com",
+                "role": str(cust_grp.pk),
+                "country": ca.code,
+            },
+            follow=True,
+        )
+        self.assertRedirects(invite_resp, f"{reverse('users')}?status=invited&country={ca.code}")
+        self.assertContains(invite_resp, 'const reopenModal = "";')
+        self.assertContains(invite_resp, "Invitation sent to async-invite@canna.com.")
+        self.assertContains(invite_resp, "async-invite@canna.com")
+        self.assertEqual(len(mail.outbox), 1)
+
+        # Live SMTP backend + async_dispatch=True runs off the request thread
+        dispatched = threading.Event()
+        fake_smtp = DatabaseSmtpEmailBackend(fail_silently=True)
+
+        def _fake_send(messages):
+            dispatched.set()
+            return len(messages)
+
+        with (
+            patch("portal.mail.get_connection", return_value=fake_smtp),
+            patch.object(fake_smtp, "send_messages", side_effect=_fake_send),
+        ):
+            send_portal_email(
+                "async-invite@canna.com",
+                "Test Subject",
+                "Test Body",
+                async_dispatch=True,
+            )
+            self.assertTrue(dispatched.wait(timeout=2.0))
