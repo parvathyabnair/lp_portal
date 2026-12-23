@@ -8,7 +8,7 @@
 
 {% block content %}
 <div class="space-y-3 text-sm text-slate-700">
-  <div class="rounded-lg border border-teal-200 bg-teal-50 p-3 space-y-1">
+  <div class="rounded border border-teal-200 bg-teal-50 p-3 space-y-1">
     <p><span class="font-medium">Status:</span> {{ request.user.get_status_display }}</p>
     <p>
       <span class="font-medium">Countries:</span>
@@ -23,7 +23,7 @@
   {% if request.user.is_staff %}
     <a
       href="{% url 'admin:index' %}"
-      class="flex w-full min-h-12 items-center justify-center rounded-lg border border-[#00a09d] px-4 py-2 text-sm font-semibold text-[#016b67] hover:bg-teal-50"
+      class="flex w-full min-h-12 items-center justify-center rounded border border-[#00685E] px-4 py-2 text-sm font-semibold text-[#00685E] hover:bg-teal-50"
     >
       Open Django Admin
     </a>
@@ -33,7 +33,7 @@
     {% csrf_token %}
     <button
       type="submit"
-      class="w-full min-h-12 rounded-lg bg-[#00a09d] px-4 py-2.5 text-base font-semibold text-white hover:bg-[#016b67] cursor-pointer"
+      class="w-full min-h-12 rounded bg-[#00685E] px-4 py-2.5 text-base font-semibold text-white hover:bg-[#00443D] cursor-pointer"
     >
       Sign out
     </button>

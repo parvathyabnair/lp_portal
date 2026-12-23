@@ -7,32 +7,32 @@
   <!-- Header -->
   <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
     <div>
-      <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Entities &amp; Countries</h1>
+      <h1 class="text-2xl sm:text-[28px] font-black uppercase text-[#00685E] tracking-tight">Entities &amp; Countries</h1>
       <p class="text-sm text-slate-500 mt-1">
-        Configure CANNA Legal Entities.
+        Configure CANNA Legal Entities and Countries.
       </p>
     </div>
     {% if search_query %}
     <a href="{% url 'entities' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
-      class="inline-flex items-center px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50 self-start">
+      class="inline-flex items-center px-3 py-1.5 rounded border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50 self-start">
       Clear search "{{ search_query }}"
     </a>
     {% endif %}
   </div>
 
   <form method="get" action="{% url 'entities' %}"
-    class="bg-white rounded-xl border border-slate-200 p-3 flex flex-col sm:flex-row gap-3">
+    class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-3 flex flex-col sm:flex-row gap-3">
     {% if selected_country_code != "all" %}
     <input type="hidden" name="country" value="{{ selected_country_code }}">
     {% endif %}
-    <input name="q" type="search" value="{{ search_query }}" placeholder="Filter legal entities or countries..."
-      class="flex-1 px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:border-[#0f766e]">
+    <input name="q" type="search" value="{{ search_query }}" placeholder="Search legal entities or countries..."
+      class="flex-1 px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded text-slate-900 focus:bg-white focus:outline-none focus:border-[#00685E]">
     <div class="flex items-center gap-2">
       <button type="submit"
-        class="px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white cursor-pointer">Filter</button>
+        class="px-4 py-2 rounded bg-[#00685E] hover:bg-[#00443D] text-sm font-semibold text-white cursor-pointer">Filter</button>
       {% if search_query %}
       <a href="{% url 'entities' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
-        class="px-3 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50">Reset</a>
+        class="px-3 py-2 rounded border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50">Reset</a>
       {% endif %}
     </div>
   </form>
@@ -40,10 +40,10 @@
   <!-- Side-by-Side Tables -->
   <div class="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
     <!-- Left Card: Legal Entities -->
-    <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
       <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
         <div class="flex items-center gap-2.5">
-          <svg class="w-4 h-4 text-[#0f766e]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          <svg class="w-4 h-4 text-[#00685E]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             aria-hidden="true">
             <path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z" />
             <path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2" />
@@ -53,12 +53,12 @@
             <path d="M10 14h4" />
             <path d="M10 18h4" />
           </svg>
-          <h2 class="text-base font-semibold text-slate-900">Legal Entities</h2>
+          <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">Legal Entities</h2>
         </div>
 
         {% if perms.portal.add_legalentity %}
         <button type="button" data-open-dialog="create-entity-dialog"
-          class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg transition-colors whitespace-nowrap cursor-pointer">
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#00685E] hover:bg-[#00443D] rounded transition-colors whitespace-nowrap cursor-pointer">
           + Add Entity
         </button>
         {% endif %}
@@ -72,7 +72,7 @@
       <div class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
           <thead>
-            <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+            <tr class="border-b border-[#BFD9D7] bg-[#E8F1F1] text-xs font-semibold text-[#408E86]">
               <th scope="col" class="py-3 px-6">Code</th>
               <th scope="col" class="py-3 px-4">Legal Entity Name</th>
               <th scope="col" class="py-3 px-4">Countries</th>
@@ -86,7 +86,7 @@
             <tr class="hover:bg-slate-50/80 transition-colors">
               <td class="py-3.5 px-6 whitespace-nowrap">
                 <span
-                  class="inline-flex items-center px-2 py-0.5 rounded bg-teal-50 text-[#0f766e] font-mono text-xs font-semibold">
+                  class="inline-flex items-center px-2 py-0.5 rounded bg-teal-50 text-[#00685E] font-mono text-xs font-semibold">
                   {{ le.code }}
                 </span>
               </td>
@@ -95,21 +95,34 @@
                 {% for c in le.countries.all %}{{ c.code }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}
               </td>
               {% if perms.portal.change_legalentity or perms.portal.delete_legalentity %}
-              <td class="py-3.5 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
-                {% if perms.portal.change_legalentity %}
-                <button type="button" data-edit-entity data-action="{% url 'entity_edit' le.pk %}"
-                  data-code="{{ le.code }}" data-name="{{ le.name }}"
-                  class="text-slate-700 hover:text-slate-950 hover:underline cursor-pointer">
-                  Edit
-                </button>
-                {% endif %}
-                {% if perms.portal.delete_legalentity %}
-                <button type="button" data-delete-item data-action="{% url 'entity_delete' le.pk %}"
-                  data-label="legal entity {{ le.name }} ({{ le.code }})"
-                  class="text-red-600 hover:text-red-800 hover:underline cursor-pointer">
-                  Delete
-                </button>
-                {% endif %}
+              <td class="py-3.5 px-6 text-right whitespace-nowrap">
+                <div class="inline-flex items-center justify-end gap-1">
+                  {% if perms.portal.change_legalentity %}
+                  <button type="button" data-edit-entity data-action="{% url 'entity_edit' le.pk %}"
+                    data-code="{{ le.code }}" data-name="{{ le.name }}"
+                    title="Edit" aria-label="Edit {{ le.name }}"
+                    class="inline-flex items-center justify-center p-1.5 rounded text-[#00685E] hover:bg-[#E8F1F1] transition-colors cursor-pointer">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                      <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" />
+                    </svg>
+                  </button>
+                  {% endif %}
+                  {% if perms.portal.delete_legalentity %}
+                  <button type="button" data-delete-item data-action="{% url 'entity_delete' le.pk %}"
+                    data-label="legal entity {{ le.name }} ({{ le.code }})"
+                    title="Delete" aria-label="Delete {{ le.name }}"
+                    class="inline-flex items-center justify-center p-1.5 rounded text-[#00685E] hover:text-[#C10007] hover:bg-[#FDF0F0] transition-colors cursor-pointer">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3 6h18" />
+                      <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+                      <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+                      <line x1="10" x2="10" y1="11" y2="17" />
+                      <line x1="14" x2="14" y1="11" y2="17" />
+                    </svg>
+                  </button>
+                  {% endif %}
+                </div>
               </td>
               {% endif %}
             </tr>
@@ -121,21 +134,21 @@
     </section>
 
     <!-- Right Card: Countries -->
-    <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
       <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
         <div class="flex items-center gap-2.5">
-          <svg class="w-4 h-4 text-[#0f766e]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          <svg class="w-4 h-4 text-[#00685E]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             aria-hidden="true">
             <circle cx="12" cy="12" r="10" />
             <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
             <path d="M2 12h20" />
           </svg>
-          <h2 class="text-base font-semibold text-slate-900">Countries</h2>
+          <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">Countries</h2>
         </div>
 
         {% if perms.portal.add_country %}
         <button type="button" data-open-dialog="create-country-dialog"
-          class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg transition-colors whitespace-nowrap cursor-pointer">
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#00685E] hover:bg-[#00443D] rounded transition-colors whitespace-nowrap cursor-pointer">
           + Add Country
         </button>
         {% endif %}
@@ -149,7 +162,7 @@
       <div class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
           <thead>
-            <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+            <tr class="border-b border-[#BFD9D7] bg-[#E8F1F1] text-xs font-semibold text-[#408E86]">
               <th scope="col" class="py-3 px-6">ISO-2</th>
               <th scope="col" class="py-3 px-4">Country Name</th>
               <th scope="col" class="py-3 px-4">Governing Legal Entity</th>
@@ -168,25 +181,38 @@
                 <div class="text-[11px] font-mono text-slate-400">{{ c.legal_entity.code }}</div>
               </td>
               {% if perms.portal.change_country or perms.portal.delete_country %}
-              <td class="py-3.5 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
-                {% if perms.portal.change_country %}
-                <button type="button" data-edit-country
-                  data-action="{% url 'country_edit' c.code %}"
-                  data-code="{{ c.code }}"
-                  data-name="{{ c.name }}"
-                  data-entity-id="{{ c.legal_entity_id }}"
-                  class="text-slate-700 hover:text-slate-950 hover:underline cursor-pointer">
-                  Edit
-                </button>
-                {% endif %}
-                {% if perms.portal.delete_country %}
-                <button type="button" data-delete-item
-                  data-action="{% url 'country_delete' c.code %}"
-                  data-label="country {{ c.name }} ({{ c.code }})"
-                  class="text-red-600 hover:text-red-800 hover:underline cursor-pointer">
-                  Delete
-                </button>
-                {% endif %}
+              <td class="py-3.5 px-6 text-right whitespace-nowrap">
+                <div class="inline-flex items-center justify-end gap-1">
+                  {% if perms.portal.change_country %}
+                  <button type="button" data-edit-country
+                    data-action="{% url 'country_edit' c.code %}"
+                    data-code="{{ c.code }}"
+                    data-name="{{ c.name }}"
+                    data-entity-id="{{ c.legal_entity_id }}"
+                    title="Edit" aria-label="Edit {{ c.name }}"
+                    class="inline-flex items-center justify-center p-1.5 rounded text-[#00685E] hover:bg-[#E8F1F1] transition-colors cursor-pointer">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                      <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" />
+                    </svg>
+                  </button>
+                  {% endif %}
+                  {% if perms.portal.delete_country %}
+                  <button type="button" data-delete-item
+                    data-action="{% url 'country_delete' c.code %}"
+                    data-label="country {{ c.name }} ({{ c.code }})"
+                    title="Delete" aria-label="Delete {{ c.name }}"
+                    class="inline-flex items-center justify-center p-1.5 rounded text-[#00685E] hover:text-[#C10007] hover:bg-[#FDF0F0] transition-colors cursor-pointer">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3 6h18" />
+                      <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+                      <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+                      <line x1="10" x2="10" y1="11" y2="17" />
+                      <line x1="14" x2="14" y1="11" y2="17" />
+                    </svg>
+                  </button>
+                  {% endif %}
+                </div>
               </td>
               {% endif %}
             </tr>
@@ -202,19 +228,19 @@
 <!-- Add Legal Entity Dialog -->
 {% if perms.portal.add_legalentity %}
 <dialog id="create-entity-dialog"
-  class="m-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
+  class="m-auto w-full max-w-md rounded-md border border-[#BFD9D7] bg-white p-0 shadow-xl">
   <form method="post" action="{% url 'entity_create' %}" class="p-6 space-y-4">
     {% csrf_token %}
     <input type="hidden" name="country" value="{{ selected_country_code }}">
     <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-      <h2 class="text-base font-bold text-slate-900">Add Legal Entity</h2>
+      <h2 class="text-base font-black uppercase text-[#00685E] tracking-tight">Add Legal Entity</h2>
       <button type="button" data-close-dialog="create-entity-dialog"
         class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer"
         aria-label="Close">&times;</button>
     </div>
 
     {% if open_modal == "create-entity" and entity_form.non_field_errors %}
-    <div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+    <div role="alert" class="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
       {{ entity_form.non_field_errors|join:", " }}
     </div>
     {% endif %}
@@ -226,7 +252,7 @@
       <input id="id_create_entity_code" name="code" type="text" required maxlength="50"
         value="{% if open_modal == 'create-entity' %}{{ entity_form.code.value|default:'' }}{% endif %}"
         placeholder="e.g., CANNA-CA"
-        class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 uppercase focus:border-[#0f766e] focus:outline-none">
+        class="w-full min-h-11 rounded border border-slate-300 px-3 py-2 text-sm text-slate-900 uppercase focus:border-[#00685E] focus:outline-none">
       {% if open_modal == "create-entity" and entity_form.code.errors %}
       <p class="mt-1 text-xs text-red-600">{{ entity_form.code.errors|join:", " }}</p>
       {% endif %}
@@ -239,7 +265,7 @@
       <input id="id_create_entity_name" name="name" type="text" required maxlength="150"
         value="{% if open_modal == 'create-entity' %}{{ entity_form.name.value|default:'' }}{% endif %}"
         placeholder="e.g., CANNA Canada Corp."
-        class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">
+        class="w-full min-h-11 rounded border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#00685E] focus:outline-none">
       {% if open_modal == "create-entity" and entity_form.name.errors %}
       <p class="mt-1 text-xs text-red-600">{{ entity_form.name.errors|join:", " }}</p>
       {% endif %}
@@ -247,11 +273,11 @@
 
     <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
       <button type="button" data-close-dialog="create-entity-dialog"
-        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded cursor-pointer">
         Cancel
       </button>
       <button type="submit"
-        class="px-4 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg cursor-pointer">
+        class="px-4 py-2 text-xs font-semibold text-white bg-[#00685E] hover:bg-[#00443D] rounded cursor-pointer">
         Save Entity
       </button>
     </div>
@@ -262,12 +288,12 @@
 <!-- Edit Legal Entity Dialog -->
 {% if perms.portal.change_legalentity %}
 <dialog id="edit-entity-dialog"
-  class="m-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
+  class="m-auto w-full max-w-md rounded-md border border-[#BFD9D7] bg-white p-0 shadow-xl">
   <form id="edit-entity-form" method="post" action="{{ edit_action }}" class="p-6 space-y-4">
     {% csrf_token %}
     <input type="hidden" name="country" value="{{ selected_country_code }}">
     <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-      <h2 class="text-base font-bold text-slate-900">Edit Legal Entity</h2>
+      <h2 class="text-base font-black uppercase text-[#00685E] tracking-tight">Edit Legal Entity</h2>
       <button type="button" data-close-dialog="edit-entity-dialog"
         class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer"
         aria-label="Close">&times;</button>
@@ -279,7 +305,7 @@
       </label>
       <input id="id_edit_entity_code" name="code" type="text" required maxlength="50"
         value="{% if open_modal == 'edit-entity' %}{{ entity_form.code.value|default:'' }}{% endif %}"
-        class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 uppercase focus:border-[#0f766e] focus:outline-none">
+        class="w-full min-h-11 rounded border border-slate-300 px-3 py-2 text-sm text-slate-900 uppercase focus:border-[#00685E] focus:outline-none">
       {% if open_modal == "edit-entity" and entity_form.code.errors %}
       <p class="mt-1 text-xs text-red-600">{{ entity_form.code.errors|join:", " }}</p>
       {% endif %}
@@ -291,7 +317,7 @@
       </label>
       <input id="id_edit_entity_name" name="name" type="text" required maxlength="150"
         value="{% if open_modal == 'edit-entity' %}{{ entity_form.name.value|default:'' }}{% endif %}"
-        class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">
+        class="w-full min-h-11 rounded border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#00685E] focus:outline-none">
       {% if open_modal == "edit-entity" and entity_form.name.errors %}
       <p class="mt-1 text-xs text-red-600">{{ entity_form.name.errors|join:", " }}</p>
       {% endif %}
@@ -299,11 +325,11 @@
 
     <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
       <button type="button" data-close-dialog="edit-entity-dialog"
-        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded cursor-pointer">
         Cancel
       </button>
       <button type="submit"
-        class="px-4 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg cursor-pointer">
+        class="px-4 py-2 text-xs font-semibold text-white bg-[#00685E] hover:bg-[#00443D] rounded cursor-pointer">
         Update Entity
       </button>
     </div>
@@ -314,12 +340,12 @@
 <!-- Add Country Dialog -->
 {% if perms.portal.add_country %}
 <dialog id="create-country-dialog"
-  class="m-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
+  class="m-auto w-full max-w-md rounded-md border border-[#BFD9D7] bg-white p-0 shadow-xl">
   <form method="post" action="{% url 'country_create' %}" class="p-6 space-y-4">
     {% csrf_token %}
     <input type="hidden" name="country" value="{{ selected_country_code }}">
     <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-      <h2 class="text-base font-bold text-slate-900">Add Country</h2>
+      <h2 class="text-base font-black uppercase text-[#00685E] tracking-tight">Add Country</h2>
       <button type="button" data-close-dialog="create-country-dialog"
         class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer"
         aria-label="Close">&times;</button>
@@ -332,7 +358,7 @@
       <input id="id_create_country_code" name="code" type="text" required minlength="2" maxlength="2"
         value="{% if open_modal == 'create-country' %}{{ country_form.code.value|default:'' }}{% endif %}"
         placeholder="e.g., CA"
-        class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 uppercase focus:border-[#0f766e] focus:outline-none">
+        class="w-full min-h-11 rounded border border-slate-300 px-3 py-2 text-sm text-slate-900 uppercase focus:border-[#00685E] focus:outline-none">
       {% if open_modal == "create-country" and country_form.code.errors %}
       <p class="mt-1 text-xs text-red-600">{{ country_form.code.errors|join:", " }}</p>
       {% endif %}
@@ -345,7 +371,7 @@
       <input id="id_create_country_name" name="name" type="text" required maxlength="100"
         value="{% if open_modal == 'create-country' %}{{ country_form.name.value|default:'' }}{% endif %}"
         placeholder="e.g., Canada"
-        class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">
+        class="w-full min-h-11 rounded border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#00685E] focus:outline-none">
       {% if open_modal == "create-country" and country_form.name.errors %}
       <p class="mt-1 text-xs text-red-600">{{ country_form.name.errors|join:", " }}</p>
       {% endif %}
@@ -356,7 +382,7 @@
         Governing Legal Entity <span class="text-red-600">*</span>
       </label>
       <select id="id_create_country_entity" name="legal_entity" required
-        class="w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">
+        class="w-full min-h-11 rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#00685E] focus:outline-none">
         <option value="">Select governing legal entity</option>
         {% for le in legal_entities %}
         <option value="{{ le.pk }}" {% if open_modal == 'create-country' and country_form.legal_entity.value|stringformat:"s" == le.pk|stringformat:"s" %}selected{% endif %}>
@@ -371,11 +397,11 @@
 
     <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
       <button type="button" data-close-dialog="create-country-dialog"
-        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded cursor-pointer">
         Cancel
       </button>
       <button type="submit"
-        class="px-4 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg cursor-pointer">
+        class="px-4 py-2 text-xs font-semibold text-white bg-[#00685E] hover:bg-[#00443D] rounded cursor-pointer">
         Save Country
       </button>
     </div>
@@ -386,12 +412,12 @@
 <!-- Edit Country Dialog -->
 {% if perms.portal.change_country %}
 <dialog id="edit-country-dialog"
-  class="m-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
+  class="m-auto w-full max-w-md rounded-md border border-[#BFD9D7] bg-white p-0 shadow-xl">
   <form id="edit-country-form" method="post" action="{{ edit_action }}" class="p-6 space-y-4">
     {% csrf_token %}
     <input type="hidden" name="country" value="{{ selected_country_code }}">
     <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-      <h2 class="text-base font-bold text-slate-900">Edit Country</h2>
+      <h2 class="text-base font-black uppercase text-[#00685E] tracking-tight">Edit Country</h2>
       <button type="button" data-close-dialog="edit-country-dialog"
         class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer"
         aria-label="Close">&times;</button>
@@ -403,7 +429,7 @@
       </label>
       <input id="id_edit_country_code" name="code" type="text" readonly
         value="{% if open_modal == 'edit-country' %}{{ edit_target_code }}{% endif %}"
-        class="w-full min-h-11 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-600">
+        class="w-full min-h-11 rounded border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-600">
     </div>
 
     <div>
@@ -412,7 +438,7 @@
       </label>
       <input id="id_edit_country_name" name="name" type="text" required maxlength="100"
         value="{% if open_modal == 'edit-country' %}{{ country_form.name.value|default:'' }}{% endif %}"
-        class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">
+        class="w-full min-h-11 rounded border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#00685E] focus:outline-none">
       {% if open_modal == "edit-country" and country_form.name.errors %}
       <p class="mt-1 text-xs text-red-600">{{ country_form.name.errors|join:", " }}</p>
       {% endif %}
@@ -423,7 +449,7 @@
         Governing Legal Entity <span class="text-red-600">*</span>
       </label>
       <select id="id_edit_country_entity" name="legal_entity" required
-        class="w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">
+        class="w-full min-h-11 rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#00685E] focus:outline-none">
         <option value="">Select governing legal entity</option>
         {% for le in legal_entities %}
         <option value="{{ le.pk }}"
@@ -439,11 +465,11 @@
 
     <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
       <button type="button" data-close-dialog="edit-country-dialog"
-        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded cursor-pointer">
         Cancel
       </button>
       <button type="submit"
-        class="px-4 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg cursor-pointer">
+        class="px-4 py-2 text-xs font-semibold text-white bg-[#00685E] hover:bg-[#00443D] rounded cursor-pointer">
         Update Country
       </button>
     </div>
@@ -454,12 +480,12 @@
 <!-- Delete Confirmation Dialog -->
 {% if perms.portal.delete_legalentity or perms.portal.delete_country %}
 <dialog id="delete-confirm-dialog"
-  class="m-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
+  class="m-auto w-full max-w-md rounded-md border border-[#BFD9D7] bg-white p-0 shadow-xl">
   <form id="delete-confirm-form" method="post" action="" class="p-6 space-y-4">
     {% csrf_token %}
     <input type="hidden" name="country" value="{{ selected_country_code }}">
     <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-      <h2 class="text-base font-bold text-slate-900">Confirm Delete</h2>
+      <h2 class="text-base font-black uppercase text-[#00685E] tracking-tight">Confirm Delete</h2>
       <button type="button" data-close-dialog="delete-confirm-dialog"
         class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer"
         aria-label="Close">&times;</button>
@@ -470,11 +496,11 @@
     </p>
     <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
       <button type="button" data-close-dialog="delete-confirm-dialog"
-        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded cursor-pointer">
         Cancel
       </button>
       <button type="submit"
-        class="px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer">
+        class="px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded cursor-pointer">
         Delete
       </button>
     </div>

@@ -648,7 +648,7 @@ class PortalSettings(AuditModel):
             return []
         labels = []
         if cfg.default_customer_group_id == group.pk:
-            labels.append("Default Customer Group")
+            labels.append("Default LP User Role")
         if cfg.weekly_qcc_mail_groups.filter(pk=group.pk).exists():
             labels.append("Weekly QCC Mail Group")
         if cfg.weekly_other_doc_mail_groups.filter(pk=group.pk).exists():
@@ -657,6 +657,29 @@ class PortalSettings(AuditModel):
 
     def __str__(self):
         return "Portal General Settings"
+
+
+class ActivityEvent(models.Model):
+    """Immutable audit log entries for portal settings, email config, and scheduled jobs."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="activity_events",
+    )
+    action = models.CharField(max_length=64, db_index=True)
+    details = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "activity_events"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.action}: {self.details[:60]}"
 
 
 @receiver(m2m_changed, sender=User.countries.through)

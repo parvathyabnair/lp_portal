@@ -5,21 +5,21 @@
 {% block content %}
 <div class="space-y-6 max-w-3xl">
   <div>
-    <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Email Configuration</h1>
+    <h1 class="text-2xl sm:text-[28px] font-black uppercase text-[#00685E] tracking-tight">Email Configuration</h1>
   </div>
 
   {% if can_view_outgoing and outgoing_form %}
-    <form method="post" action="{% url 'mail_config' %}" class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <form method="post" action="{% url 'mail_config' %}" class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
       {% csrf_token %}
       <input type="hidden" name="action" value="save_outgoing" />
 
       <div class="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <svg class="w-4 h-4 text-[#0f766e] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg class="w-4 h-4 text-[#00685E] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect width="20" height="16" x="2" y="4" rx="2" />
             <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
           </svg>
-          <h2 class="text-base font-semibold text-slate-900">
+          <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">
             Outgoing Mail Server
           </h2>
           {% if outgoing_configured %}
@@ -47,7 +47,7 @@
       </div>
 
       {% if outgoing_form.non_field_errors %}
-        <div role="alert" class="mx-6 mt-6 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div role="alert" class="mx-6 mt-6 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {% for error in outgoing_form.non_field_errors %}
             <p>{{ error }}</p>
           {% endfor %}
@@ -102,7 +102,7 @@
         <div class="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end">
           <button
             type="submit"
-            class="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#0f766e] hover:bg-[#0d9488] rounded-lg transition-colors cursor-pointer"
+            class="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#00685E] hover:bg-[#00443D] rounded transition-colors cursor-pointer"
           >
             <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
@@ -117,17 +117,17 @@
   {% endif %}
 
   {% if can_view_incoming and incoming_form %}
-    <form method="post" action="{% url 'mail_config' %}" class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <form method="post" action="{% url 'mail_config' %}" class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
       {% csrf_token %}
       <input type="hidden" name="action" value="save_incoming" />
 
       <div class="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <svg class="w-4 h-4 text-[#0f766e] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg class="w-4 h-4 text-[#00685E] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
             <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
           </svg>
-          <h2 class="text-base font-semibold text-slate-900">
+          <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">
             Incoming Mail Server
           </h2>
           {% if incoming_configured %}
@@ -155,7 +155,7 @@
       </div>
 
       {% if incoming_form.non_field_errors %}
-        <div role="alert" class="mx-6 mt-6 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div role="alert" class="mx-6 mt-6 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {% for error in incoming_form.non_field_errors %}
             <p>{{ error }}</p>
           {% endfor %}
@@ -199,7 +199,7 @@
         <div class="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end">
           <button
             type="submit"
-            class="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#0f766e] hover:bg-[#0d9488] rounded-lg transition-colors cursor-pointer"
+            class="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#00685E] hover:bg-[#00443D] rounded transition-colors cursor-pointer"
           >
             <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />

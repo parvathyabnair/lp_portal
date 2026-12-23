@@ -22,9 +22,9 @@ from .models import (
 
 
 _BASE_INPUT_CLASS = (
-    "w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm "
-    "text-slate-900 focus:border-[#00a09d] focus-visible:outline-2 "
-    "focus-visible:outline-offset-2 focus-visible:outline-[#016b67]"
+    "w-full min-h-11 rounded border border-[#BFD9D7] px-3 py-2 text-sm "
+    "text-[#00685E] placeholder:text-[#80B4AF] focus:border-[#00685E] focus-visible:outline-2 "
+    "focus-visible:outline-offset-2 focus-visible:outline-[#00685E]"
 )
 
 
@@ -1286,7 +1286,7 @@ class BatchQccUploadForm(forms.Form):
         _apply_input_classes(
             self,
             extra_classes={
-                "file": "file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-teal-50 file:text-[#0f766e]",
+                "file": "file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-teal-50 file:text-[#00685E]",
             },
         )
 
@@ -1472,14 +1472,14 @@ class IncomingMailConfigForm(forms.Form):
 
 
 class ScheduleConfigForm(forms.Form):
-    """Form for editing existing Django Q2 scheduled jobs (task function stays fixed)."""
+    """Form for editing existing scheduled jobs (task target stays fixed)."""
 
     SCHEDULE_TYPE_CHOICES = (
         (Schedule.MINUTES, _("Every N Minutes")),
         (Schedule.HOURLY, _("Hourly")),
         (Schedule.DAILY, _("Daily")),
         (Schedule.WEEKLY, _("Weekly")),
-        (Schedule.CRON, _("Cron Expression")),
+        (Schedule.CRON, _("Custom Schedule (Cron)")),
         (Schedule.ONCE, _("Run Once")),
     )
     WEEKDAY_CHOICES = (
@@ -1545,7 +1545,7 @@ class ScheduleConfigForm(forms.Form):
         ),
     )
     cron = forms.CharField(
-        label=_("Cron Expression"),
+        label=_("Custom Schedule Pattern"),
         max_length=100,
         required=False,
         widget=forms.TextInput(
@@ -1585,7 +1585,7 @@ class ScheduleConfigForm(forms.Form):
         ),
     )
     is_active = forms.BooleanField(
-        label=_("Active (enabled in scheduler)"),
+        label=_("Active (runs automatically on schedule)"),
         required=False,
         initial=True,
         widget=forms.CheckboxInput(attrs={"id": "id_schedule_is_active"}),
@@ -1683,10 +1683,11 @@ class PortalSettingsForm(forms.ModelForm):
     """Form for configuring General Settings role-group mappings."""
 
     default_customer_group = forms.ModelChoiceField(
-        label=_("Default Customer Group"),
+        label=_("Default LP User Role"),
         queryset=Group.objects.order_by("name"),
-        required=False,
-        empty_label=_("— Select Default Customer Group —"),
+        required=True,
+        empty_label=_("Select Default LP User Role"),
+        error_messages={"required": _("Please select a default LP user role.")},
         help_text=_(
             "Role group used as the default customer role and single-country assignment target."
         ),

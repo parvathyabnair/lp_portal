@@ -1,6 +1,6 @@
 {% load static %}
 <dialog id="pdf-viewer-dialog" aria-labelledby="pdf-viewer-title" closedby="any"
-  class="m-auto w-[96vw] max-w-5xl h-[90vh] max-h-[90vh] rounded-2xl border border-slate-200 bg-white p-0 shadow-2xl overflow-hidden backdrop:bg-slate-900/50">
+  class="m-auto w-[96vw] max-w-5xl h-[90vh] max-h-[90vh] rounded-md border border-[#BFD9D7] bg-white p-0 shadow-2xl overflow-hidden backdrop:bg-slate-900/50">
   <div class="flex flex-col h-full w-full overflow-hidden">
     <!-- Viewer Toolbar -->
     <div class="px-4 sm:px-5 py-3 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
@@ -10,7 +10,7 @@
       </div>
 
       <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-        <div class="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold text-slate-700">
+        <div class="inline-flex items-center rounded border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold text-slate-700">
           <button type="button" id="pdf-viewer-prev" aria-label="Previous page"
             class="px-2 py-1 rounded hover:bg-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
             &lsaquo;
@@ -22,7 +22,7 @@
           </button>
         </div>
 
-        <div class="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold text-slate-700">
+        <div class="inline-flex items-center rounded border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold text-slate-700">
           <button type="button" id="pdf-viewer-zoom-out" aria-label="Zoom out"
             class="px-2 py-1 rounded hover:bg-white cursor-pointer">
             &minus;
@@ -38,27 +38,31 @@
         </div>
 
         <a id="pdf-viewer-download" href="#"
-          class="hidden px-3 py-1.5 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-xs font-semibold text-white">
+          class="hidden px-3 py-1.5 rounded bg-[#00685E] hover:bg-[#00443D] text-xs font-semibold text-white">
           Download PDF
         </a>
 
         <button type="button" id="pdf-viewer-close" aria-label="Close PDF preview"
-          class="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer">
+          class="px-2.5 py-1.5 rounded border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer">
           Close
         </button>
       </div>
     </div>
 
     <!-- Scrollable PDF Canvas Stage -->
-    <div id="pdf-viewer-stage" class="flex-1 min-h-0 overflow-y-auto bg-slate-100 p-4 sm:p-6">
-      <div id="pdf-viewer-loading" class="h-full flex flex-col items-center justify-center gap-2 text-sm text-slate-600">
-        <span class="font-medium">Rendering PDF preview...</span>
+    <div id="pdf-viewer-stage" class="relative flex-1 min-h-0 overflow-y-auto bg-slate-100 p-4 sm:p-6">
+      <div id="pdf-viewer-loading" class="min-h-[260px] h-full flex flex-col items-center justify-center gap-3 text-sm text-slate-600">
+        <svg class="w-6 h-6 text-[#00685E] animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
+          <path class="opacity-85" fill="currentColor" d="M4 12a8 8 0 0 1 8-8v3a5 5 0 0 0-5 5H4z"></path>
+        </svg>
+        <span id="pdf-viewer-loading-text" class="font-medium">Loading PDF preview...</span>
       </div>
 
-      <div id="pdf-viewer-error" class="hidden max-w-md mx-auto mt-12 rounded-xl border border-red-200 bg-white p-6 text-center space-y-3">
+      <div id="pdf-viewer-error" class="hidden max-w-md mx-auto mt-12 rounded-md border border-red-200 bg-white p-6 text-center space-y-3">
         <p id="pdf-viewer-error-msg" class="text-sm font-medium text-red-700">Unable to load this PDF preview.</p>
         <a id="pdf-viewer-error-download" href="#"
-          class="inline-flex items-center px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-xs font-semibold text-white">
+          class="inline-flex items-center px-4 py-2 rounded bg-[#00685E] hover:bg-[#00443D] text-xs font-semibold text-white">
           Download PDF Instead
         </a>
       </div>
@@ -85,6 +89,7 @@
     const closeBtn = document.getElementById("pdf-viewer-close");
     const stageEl = document.getElementById("pdf-viewer-stage");
     const loadingEl = document.getElementById("pdf-viewer-loading");
+    const loadingTextEl = document.getElementById("pdf-viewer-loading-text");
     const errorEl = document.getElementById("pdf-viewer-error");
     const errorMsgEl = document.getElementById("pdf-viewer-error-msg");
     const errorDownloadLink = document.getElementById("pdf-viewer-error-download");
@@ -94,12 +99,18 @@
     const pdfWorkerUrl = "{% static 'vendor/pdfjs/pdf.worker.min.mjs' %}";
 
     let pdfjsPromise = null;
+    let sharedWorker = null;
     let currentPdfDoc = null;
+    let currentLoadingTask = null;
+    let currentRenderTask = null;
     let currentAbort = null;
+    let cleanupPromise = Promise.resolve();
     let renderToken = 0;
     let zoomMode = "fit";
     let customScale = 1.0;
     let currentPageNum = 1;
+    const pdfBytesCache = new Map();
+    const MAX_PDF_CACHE = 10;
 
     function getPdfJs() {
       if (!pdfjsPromise) {
@@ -109,6 +120,37 @@
         });
       }
       return pdfjsPromise;
+    }
+
+    function getSharedWorker(pdfjsLib) {
+      if ((!sharedWorker || sharedWorker.destroyed) && typeof pdfjsLib.PDFWorker === "function") {
+        sharedWorker = new pdfjsLib.PDFWorker({ name: "portal-pdf-worker" });
+      }
+      return sharedWorker;
+    }
+
+    async function fetchPdfBuffer(url, signal) {
+      if (pdfBytesCache.has(url)) {
+        const cached = pdfBytesCache.get(url);
+        pdfBytesCache.delete(url);
+        pdfBytesCache.set(url, cached);
+        return cached.slice(0);
+      }
+      const response = await fetch(url, { credentials: "same-origin", signal });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const contentType = (response.headers.get("content-type") || "").toLowerCase();
+      if (contentType.includes("text/html")) {
+        throw new Error("Session or permission error while loading PDF.");
+      }
+      const buffer = await response.arrayBuffer();
+      if (pdfBytesCache.size >= MAX_PDF_CACHE) {
+        const oldestKey = pdfBytesCache.keys().next().value;
+        pdfBytesCache.delete(oldestKey);
+      }
+      pdfBytesCache.set(url, buffer);
+      return buffer.slice(0);
     }
 
     function updatePageIndicators() {
@@ -130,8 +172,18 @@
       return Math.min(Math.max(available / pageViewportWidth, 0.5), 2.5);
     }
 
+    function nextAnimationFrame() {
+      return new Promise((resolve) => window.requestAnimationFrame(resolve));
+    }
+
     async function renderAllPages(sessionToken) {
       if (!currentPdfDoc || sessionToken !== renderToken) return;
+      if (currentRenderTask) {
+        try { currentRenderTask.cancel(); } catch (_) {}
+        currentRenderTask = null;
+      }
+      if (loadingTextEl) loadingTextEl.textContent = "Rendering PDF preview...";
+      loadingEl.classList.remove("hidden");
       pagesEl.innerHTML = "";
 
       const firstPage = await currentPdfDoc.getPage(1);
@@ -142,14 +194,15 @@
       zoomFitBtn.textContent = zoomMode === "fit" ? "Fit" : `${Math.round(scale * 100)}%`;
 
       const dpr = window.devicePixelRatio || 1;
-      for (let num = 1; num <= currentPdfDoc.numPages; num++) {
+      const totalPages = currentPdfDoc.numPages;
+      for (let num = 1; num <= totalPages; num++) {
         if (sessionToken !== renderToken) return;
         const page = num === 1 ? firstPage : await currentPdfDoc.getPage(num);
         if (sessionToken !== renderToken) return;
 
         const viewport = page.getViewport({ scale });
         const wrapper = document.createElement("div");
-        wrapper.className = "bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden";
+        wrapper.className = "bg-white rounded shadow-sm border border-slate-200 overflow-hidden";
         wrapper.dataset.pageNumber = String(num);
 
         const canvas = document.createElement("canvas");
@@ -159,18 +212,41 @@
         canvas.style.width = `${Math.floor(viewport.width)}px`;
         canvas.style.height = `${Math.floor(viewport.height)}px`;
         wrapper.appendChild(canvas);
-        pagesEl.appendChild(wrapper);
 
         const renderContext = {
           canvasContext: ctx,
           viewport,
           transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null,
         };
-        await page.render(renderContext).promise;
+        const renderTask = page.render(renderContext);
+        currentRenderTask = renderTask;
+        try {
+          await renderTask.promise;
+        } catch (renderErr) {
+          if (renderErr && renderErr.name === "RenderingCancelledException") {
+            return;
+          }
+          throw renderErr;
+        } finally {
+          if (currentRenderTask === renderTask) {
+            currentRenderTask = null;
+          }
+        }
+        if (sessionToken !== renderToken) return;
+
+        pagesEl.appendChild(wrapper);
+        if (num === 1) {
+          loadingEl.classList.add("hidden");
+          currentPageNum = Math.min(currentPageNum, totalPages);
+          updatePageIndicators();
+          if (totalPages > 1) {
+            await nextAnimationFrame();
+          }
+        }
       }
 
       loadingEl.classList.add("hidden");
-      currentPageNum = Math.min(currentPageNum, currentPdfDoc.numPages);
+      currentPageNum = Math.min(currentPageNum, totalPages);
       updatePageIndicators();
     }
 
@@ -180,15 +256,29 @@
         currentAbort.abort();
         currentAbort = null;
       }
-      if (currentPdfDoc) {
-        currentPdfDoc.destroy().catch(() => {});
-        currentPdfDoc = null;
+      if (currentRenderTask) {
+        try { currentRenderTask.cancel(); } catch (_) {}
+        currentRenderTask = null;
       }
+      const loadingTask = currentLoadingTask;
+      currentLoadingTask = null;
+      const pdfDoc = currentPdfDoc;
+      currentPdfDoc = null;
       pagesEl.innerHTML = "";
+
+      const runTeardown = async () => {
+        if (pdfDoc) {
+          await pdfDoc.destroy().catch(() => {});
+        } else if (loadingTask) {
+          await loadingTask.destroy().catch(() => {});
+        }
+      };
+      cleanupPromise = cleanupPromise.then(runTeardown, runTeardown);
+      return cleanupPromise;
     }
 
     async function openPdfViewer({ url, title, downloadUrl }) {
-      cleanupViewer();
+      const pendingCleanup = cleanupViewer();
       const sessionToken = ++renderToken;
       zoomMode = "fit";
       customScale = 1.0;
@@ -213,34 +303,37 @@
       }
 
       errorEl.classList.add("hidden");
+      if (loadingTextEl) loadingTextEl.textContent = "Loading PDF preview...";
       loadingEl.classList.remove("hidden");
-      stageEl.scrollTop = 0;
 
       if (!dialog.open) {
         dialog.showModal();
       }
+      stageEl.scrollTop = 0;
 
       currentAbort = new AbortController();
+      const signal = currentAbort.signal;
       try {
-        const [pdfjsLib, response] = await Promise.all([
+        const [pdfjsLib, buffer] = await Promise.all([
           getPdfJs(),
-          fetch(url, { credentials: "same-origin", signal: currentAbort.signal }),
+          fetchPdfBuffer(url, signal),
+          pendingCleanup,
         ]);
         if (sessionToken !== renderToken) return;
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-        const contentType = (response.headers.get("content-type") || "").toLowerCase();
-        if (contentType.includes("text/html")) {
-          throw new Error("Session or permission error while loading PDF.");
-        }
-        const buffer = await response.arrayBuffer();
-        if (sessionToken !== renderToken) return;
 
-        const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+        const worker = getSharedWorker(pdfjsLib);
+        const docParams = { data: new Uint8Array(buffer) };
+        if (worker) {
+          docParams.worker = worker;
+        }
+        const loadingTask = pdfjsLib.getDocument(docParams);
+        currentLoadingTask = loadingTask;
         const pdfDoc = await loadingTask.promise;
+        if (currentLoadingTask === loadingTask) {
+          currentLoadingTask = null;
+        }
         if (sessionToken !== renderToken) {
-          pdfDoc.destroy().catch(() => {});
+          await pdfDoc.destroy().catch(() => {});
           return;
         }
         currentPdfDoc = pdfDoc;

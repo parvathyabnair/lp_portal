@@ -184,7 +184,7 @@ class Command(BaseCommand):
                 settings_obj.default_customer_group = default_cust_grp
                 settings_obj.save()
                 self.stdout.write(
-                    f"General Settings Initialized: Default Customer Group -> {default_cust_grp.name}"
+                    f"General Settings Initialized: Default LP User Role -> {default_cust_grp.name}"
                 )
 
         for dt_data in STARTER_DOCUMENT_TYPES:

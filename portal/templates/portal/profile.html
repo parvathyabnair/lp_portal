@@ -5,7 +5,7 @@
 {% block content %}
 <div class="space-y-6 max-w-4xl">
   <div>
-    <h1 class="text-2xl font-bold text-slate-900 tracking-tight">My Profile</h1>
+    <h1 class="text-2xl sm:text-[28px] font-black uppercase text-[#00685E] tracking-tight">My Profile</h1>
     <p class="text-sm text-slate-500 mt-1">
       {% if is_customer_profile %}
       Review your account details, update your contact information, or change your password.
@@ -17,8 +17,8 @@
 
   {% if not is_customer_profile %}
   <!-- Account Scope Summary -->
-  <section class="bg-white rounded-xl border border-slate-200 p-6">
-    <h2 class="text-base font-semibold text-slate-900 mb-4">Account &amp; Scope</h2>
+  <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-6">
+    <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight mb-4">Account &amp; Scope</h2>
     <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
       <div>
         <dt class="text-xs font-semibold uppercase tracking-wider text-slate-400">Work Email</dt>
@@ -45,10 +45,10 @@
   {% endif %}
 
   {% if is_customer_profile %}
-  <section class="bg-white rounded-xl border border-slate-200 p-6">
+  <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-6">
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
       <div>
-        <h2 class="text-base font-semibold text-slate-900 mb-4">Contact Information</h2>
+        <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight mb-4">Contact Information</h2>
         <dl class="space-y-4 mb-4 text-sm">
           <div>
             <dt class="text-xs font-semibold uppercase tracking-wider text-slate-400">Work Email</dt>
@@ -64,8 +64,8 @@
   {% else %}
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     <!-- Contact Details Form -->
-    <section class="bg-white rounded-xl border border-slate-200 p-6">
-      <h2 class="text-base font-semibold text-slate-900 mb-4">Contact Information</h2>
+    <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-6">
+      <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight mb-4">Contact Information</h2>
   {% endif %}
       <form method="post" action="{% url 'profile' %}" class="space-y-4">
         {% csrf_token %}
@@ -112,7 +112,7 @@
         </div>
 
         <button type="submit"
-          class="min-h-11 px-5 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white cursor-pointer">
+          class="min-h-11 px-5 py-2 rounded bg-[#00685E] hover:bg-[#00443D] text-sm font-semibold text-white cursor-pointer">
           Save Contact Info
         </button>
       </form>
@@ -121,13 +121,13 @@
 
       <!-- Change Password Form (Inside Same Outer Section) -->
       <div class="pt-6 border-t border-slate-200 lg:pt-0 lg:border-t-0 lg:border-l lg:pl-8">
-        <h2 class="text-base font-semibold text-slate-900 mb-4">Change Password</h2>
+        <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight mb-4">Change Password</h2>
   {% else %}
     </section>
 
     <!-- Change Password Form -->
-    <section class="bg-white rounded-xl border border-slate-200 p-6">
-      <h2 class="text-base font-semibold text-slate-900 mb-4">Change Password</h2>
+    <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-6">
+      <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight mb-4">Change Password</h2>
   {% endif %}
       <form method="post" action="{% url 'profile' %}" class="space-y-4">
         {% csrf_token %}
@@ -164,7 +164,7 @@
         </div>
 
         <button type="submit"
-          class="min-h-11 px-5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-sm font-semibold text-white cursor-pointer">
+          class="min-h-11 px-5 py-2 rounded bg-[#00685E] hover:bg-[#00443D] text-sm font-semibold text-white cursor-pointer">
           Update Password
         </button>
       </form>
