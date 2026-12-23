@@ -5135,3 +5135,66 @@ class GeneralSettingsTests(TestCase):
             set(invited_override.user_permissions.values_list("pk", flat=True)),
             set(supplier_grp.permissions.values_list("pk", flat=True)),
         )
+
+    def test_invite_user_redirects_cleanly_without_blocking_on_smtp(self):
+        import threading
+        from portal.mail import DEFAULT_EMAIL_TIMEOUT, DatabaseSmtpEmailBackend, send_portal_email
+
+        call_command("seed_portal")
+        ca = Country.objects.get(code="CA")
+        cust_grp = Group.objects.get(name="Customer (LP User)")
+
+        OutgoingMailConfig.objects.create(
+            host="smtp.example.com",
+            port=587,
+            username="noreply@example.com",
+            password="secret",
+            is_active=True,
+        )
+        backend = DatabaseSmtpEmailBackend()
+        self.assertEqual(backend.host, "smtp.example.com")
+        self.assertTrue(backend.use_tls)
+        self.assertEqual(backend.timeout, DEFAULT_EMAIL_TIMEOUT)
+
+        # Invite form enforces single submit lock and closes dialog after redirect
+        self.client.force_login(self.superuser)
+        users_get = self.client.get(reverse("users"))
+        self.assertContains(users_get, 'data-single-submit="Sending Invite..."')
+
+        mail.outbox.clear()
+        invite_resp = self.client.post(
+            reverse("invite_user"),
+            {
+                "first_name": "Async",
+                "last_name": "Invitee",
+                "email": "async-invite@canna.com",
+                "role": str(cust_grp.pk),
+                "country": ca.code,
+            },
+            follow=True,
+        )
+        self.assertRedirects(invite_resp, f"{reverse('users')}?status=invited&country={ca.code}")
+        self.assertContains(invite_resp, 'const reopenModal = "";')
+        self.assertContains(invite_resp, "Invitation sent to async-invite@canna.com.")
+        self.assertContains(invite_resp, "async-invite@canna.com")
+        self.assertEqual(len(mail.outbox), 1)
+
+        # Live SMTP backend + async_dispatch=True runs off the request thread
+        dispatched = threading.Event()
+        fake_smtp = DatabaseSmtpEmailBackend(fail_silently=True)
+
+        def _fake_send(messages):
+            dispatched.set()
+            return len(messages)
+
+        with (
+            patch("portal.mail.get_connection", return_value=fake_smtp),
+            patch.object(fake_smtp, "send_messages", side_effect=_fake_send),
+        ):
+            send_portal_email(
+                "async-invite@canna.com",
+                "Test Subject",
+                "Test Body",
+                async_dispatch=True,
+            )
+            self.assertTrue(dispatched.wait(timeout=2.0))

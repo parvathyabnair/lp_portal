@@ -744,8 +744,14 @@ def _resolve_portal_from_email():
 
 
 def _send_portal_email(recipient_email, subject, message, html_message=None):
-    """Send a portal notification email without failing requests on SMTP errors."""
-    send_portal_email(recipient_email, subject, message, html_message=html_message)
+    """Send a portal notification email without blocking HTTP requests on slow SMTP."""
+    send_portal_email(
+        recipient_email,
+        subject,
+        message,
+        html_message=html_message,
+        async_dispatch=True,
+    )
 
 
 def _send_invitation_email(request, invited_user):
