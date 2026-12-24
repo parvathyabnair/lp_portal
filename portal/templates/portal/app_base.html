@@ -6,7 +6,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}CANNA LP Portal{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261223c">
+  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261224">
 </head>
 
 <body class="min-h-screen bg-[#F1F6F6] text-[#00685E] antialiased">
@@ -185,7 +185,7 @@
         {% endwith %}
         {% endif %}
 
-        {% if perms.portal.view_user %}
+        {% if can_access_users %}
         <a href="{% url 'users' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "users" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'users' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
@@ -327,7 +327,7 @@
             </li>
             {% endif %}
             {% endif %}
-            {% if perms.portal.view_user %}
+            {% if can_access_users %}
             <li>
               <a href="{% url 'users' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'users' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded text-sm font-medium {% if active_section == 'users' %}bg-[#00685E] text-white{% else %}text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">Users
@@ -385,7 +385,7 @@
           <div
             class="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-white bg-[#00443D]/70 border border-[#408E86]/40 rounded">
             <span class="w-2 h-2 rounded-full bg-[#AED000] shrink-0" aria-hidden="true"></span>
-            <span class="font-semibold">{{ role_label }}</span>
+            <span class="font-semibold">{{ request.user.get_full_name|default:request.user.email }}</span>
           </div>
 
           <!-- Account Popover -->

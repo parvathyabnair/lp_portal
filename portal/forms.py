@@ -1,4 +1,5 @@
 import ast
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from django import forms
@@ -136,6 +137,10 @@ class LoginForm(forms.Form):
                 "required": True,
             }
         ),
+    )
+    remember_me = forms.BooleanField(
+        label=_("Remember me"),
+        required=False,
     )
 
     def __init__(self, request=None, *args, **kwargs):
@@ -359,18 +364,12 @@ class CustomerRegistrationForm(forms.Form):
 
 
 class InviteUserForm(forms.Form):
-    """Admin/BU invite form: email only mandatory, pre-selected default role, single optional country."""
+    """Admin/BU invite form: email only mandatory, default role auto-assigned, single optional country."""
 
     first_name = forms.CharField(label=_("First Name"), max_length=150, required=False)
     last_name = forms.CharField(label=_("Last Name"), max_length=150, required=False)
     email = forms.EmailField(label=_("Work Email"), required=True)
     phone = forms.CharField(label=_("Phone"), max_length=50, required=False)
-    role = forms.ModelChoiceField(
-        label=_("Role Template (Group)"),
-        queryset=Group.objects.all().order_by("name"),
-        required=False,
-        empty_label=_("— Select a role (optional) —"),
-    )
     country = forms.ModelChoiceField(
         label=_("Assigned Country"),
         queryset=Country.objects.select_related("legal_entity").all(),
@@ -378,11 +377,6 @@ class InviteUserForm(forms.Form):
         empty_label=_("— Select a country (optional) —"),
         widget=forms.Select,
     )
-
-    def __init__(self, *args, role_queryset=None, **kwargs):
-        super().__init__(*args, **kwargs)
-        if role_queryset is not None:
-            self.fields["role"].queryset = role_queryset
 
     def clean_email(self):
         email = User.objects.normalize_email(self.cleaned_data["email"])
@@ -413,9 +407,6 @@ class CreateUserForm(forms.Form):
         error_messages={"required": _("Please select a mandatory Role Template.")},
     )
     phone = forms.CharField(label=_("Phone"), max_length=50, required=False)
-    password = forms.CharField(
-        label=_("Initial Password"), min_length=8, strip=False, required=True
-    )
     legal_entities = forms.ModelMultipleChoiceField(
         label=_("Legal Entities"),
         queryset=LegalEntity.objects.order_by("name"),
@@ -448,8 +439,17 @@ class CreateUserForm(forms.Form):
                 elif raw_countries == "":
                     data = {**data, "countries": []}
         super().__init__(data, *args, **kwargs)
-        if role_queryset is not None:
-            self.fields["role"].queryset = role_queryset
+        base_qs = role_queryset if role_queryset is not None else Group.objects.order_by("name")
+        internal_ids = [g.pk for g in base_qs if not is_customer_role_group(g)]
+        self.fields["role"].queryset = base_qs.filter(pk__in=internal_ids)
+
+    def clean_role(self):
+        role = self.cleaned_data.get("role")
+        if role and is_customer_role_group(role):
+            raise forms.ValidationError(
+                _("Customer role accounts must be onboarded via Invite User rather than Create Internal User.")
+            )
+        return role
 
     def clean_company_name(self):
         return _clean_required_company_name(self.cleaned_data.get("company_name"))
@@ -472,11 +472,6 @@ class CreateUserForm(forms.Form):
                 legal_entity__in=legal_entities
             ).distinct()
             cleaned["countries"] = countries
-        if role and is_customer_role_group(role) and countries and countries.count() > 1:
-            self.add_error(
-                "countries",
-                _("Customer (LP User) accounts can only be assigned to a single country."),
-            )
         return cleaned
 
 
@@ -637,7 +632,7 @@ class PasswordResetConfirmForm(forms.Form):
 
 
 class LegalEntityForm(forms.Form):
-    """Create or update a regional CANNA LegalEntity."""
+    """Create or update a CANNA LegalEntity."""
 
     code = forms.CharField(
         label=_("Entity Code"),
@@ -851,9 +846,14 @@ class ProductForm(forms.Form):
         required=False,
         widget=forms.Textarea(attrs={"rows": 4}),
     )
+    ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+
     image = forms.ImageField(
-        label=_("Product Image (.png, .jpg, .jpeg)"),
+        label=_("Product Image (.png, .jpg, .jpeg, .webp)"),
         required=False,
+        widget=forms.ClearableFileInput(
+            attrs={"accept": ".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"}
+        ),
     )
 
     def __init__(
@@ -881,6 +881,16 @@ class ProductForm(forms.Form):
 
     def clean_name(self):
         return self.cleaned_data["name"].strip()
+
+    def clean_image(self):
+        uploaded = self.cleaned_data.get("image")
+        if uploaded and hasattr(uploaded, "name"):
+            ext = Path(uploaded.name).suffix.lower()
+            if ext and ext not in self.ALLOWED_IMAGE_EXTENSIONS:
+                raise forms.ValidationError(
+                    _("Only PNG, JPG, JPEG, and WebP images are allowed.")
+                )
+        return uploaded
 
     def clean(self):
         cleaned = super().clean()
@@ -1028,7 +1038,7 @@ class DocumentForm(forms.Form):
         ),
     )
     product = forms.ModelChoiceField(
-        label=_("Mapped Product"),
+        label=_("Product"),
         queryset=Product.objects.filter(is_active=True).order_by("name"),
         required=False,
         empty_label=_("Select product"),
@@ -1683,11 +1693,11 @@ class PortalSettingsForm(forms.ModelForm):
     """Form for configuring General Settings role-group mappings."""
 
     default_customer_group = forms.ModelChoiceField(
-        label=_("Default LP User Role"),
+        label=_("Default User Role"),
         queryset=Group.objects.order_by("name"),
         required=True,
-        empty_label=_("Select Default LP User Role"),
-        error_messages={"required": _("Please select a default LP user role.")},
+        empty_label=_("Select Default User Role"),
+        error_messages={"required": _("Please select a default user role.")},
         help_text=_(
             "Role group used as the default customer role and single-country assignment target."
         ),

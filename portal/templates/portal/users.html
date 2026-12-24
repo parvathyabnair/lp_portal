@@ -38,7 +38,7 @@
           <line x1="19" x2="19" y1="8" y2="14" />
           <line x1="22" x2="16" y1="11" y2="11" />
         </svg>
-        + Create User
+        + Create Internal User
       </button>
       {% endif %}
     </div>
@@ -63,6 +63,7 @@
   </div>
   {% endif %}
 
+  {% if can_view_users_directory %}
   <form method="get" action="{% url 'users' %}"
     class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-3 flex flex-col sm:flex-row gap-3">
     <input type="hidden" name="status" value="{{ status_tab }}">
@@ -324,9 +325,15 @@
     </div>
     {% endif %}
   </div>
+  {% else %}
+  <div class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-6 text-sm text-[#00685E]">
+    Use the onboarding actions above to invite Licensed Producers or create internal portal users.
+  </div>
+  {% endif %}
 </div>
 
-<!-- Invite LP User Modal (Email mandatory, all others optional & empty by default) -->
+{% if perms.portal.invite_user %}
+<!-- Invite LP User Modal (Email mandatory, role auto-assigned from General Settings) -->
 <dialog id="invite-dialog" aria-labelledby="invite-dialog-title" closedby="any"
   class="m-auto w-full max-w-lg rounded-md border border-slate-200 bg-white p-0 shadow-2xl">
   <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -385,22 +392,6 @@
       </div>
     </div>
 
-    <div>
-      <label for="id_invite_role" class="block text-xs font-semibold text-slate-700 mb-1.5">Role Template (Group)</label>
-      <select id="id_invite_role" name="role"
-        class="w-full px-3 py-2 text-sm border border-slate-200 rounded bg-white focus:outline-none focus:border-[#00685E]">
-        <option value="">— Select a role (optional) —</option>
-        {% for g in role_groups %}
-        <option value="{{ g.id }}" {% if invite_form.role.value|stringformat:"s" == g.id|stringformat:"s" or not invite_form.is_bound and default_invite_role_id == g.id %}selected{% endif %}>
-          {{ g.name }}
-        </option>
-        {% endfor %}
-      </select>
-      <p class="mt-1 text-[11px] text-slate-500">
-        Pre-selected from General Settings (Default Customer Group); can be changed now or via Edit.
-      </p>
-    </div>
-
     <div data-country-group>
       <label for="id_invite_country" class="block text-xs font-semibold text-slate-700 mb-1.5">Assigned Country</label>
       <select id="id_invite_country" name="country"
@@ -430,13 +421,15 @@
     </div>
   </form>
 </dialog>
+{% endif %}
 
-<!-- Create User Modal -->
+{% if perms.portal.add_user %}
+<!-- Create Internal User Modal -->
 <dialog id="create-dialog" aria-labelledby="create-dialog-title" closedby="any"
   class="m-auto w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-md border border-slate-200 bg-white p-0 shadow-2xl">
   <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-    <h1 id="create-dialog-title" class="text-base font-black uppercase text-[#00685E] tracking-tight">Create User</h1>
-    <button type="button" data-close-dialog="create-dialog" aria-label="Close Create User modal"
+    <h1 id="create-dialog-title" class="text-base font-black uppercase text-[#00685E] tracking-tight">Create Internal User</h1>
+    <button type="button" data-close-dialog="create-dialog" aria-label="Close Create Internal User modal"
       class="p-1.5 text-slate-400 hover:text-slate-700 rounded cursor-pointer">
       <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <path d="M18 6 6 18" />
@@ -445,7 +438,7 @@
     </button>
   </div>
 
-  <form method="post" action="{% url 'create_user' %}" data-single-submit="Creating User..." class="p-6 space-y-4">
+  <form method="post" action="{% url 'create_user' %}" data-single-submit="Creating Internal User..." class="p-6 space-y-4">
     {% csrf_token %}
     <input type="hidden" name="status_tab" value="{{ status_tab }}">
     <input type="hidden" name="country" value="{{ selected_country_code }}">
@@ -498,27 +491,20 @@
         <select id="id_create_role" name="role" data-role-template required
           class="w-full px-3 py-2 text-sm border border-slate-200 rounded bg-white focus:outline-none focus:border-[#00685E]">
           <option value="" disabled {% if not create_form.role.value %}selected{% endif %}>Select a role template</option>
-          {% for g in role_groups %}
-          <option value="{{ g.id }}" data-single-country="{% if g.is_customer_role %}1{% else %}0{% endif %}" data-bu-role="{% if g.is_bu_role %}1{% else %}0{% endif %}" {% if create_form.role.value == g.id|stringformat:"s" %}selected{% endif %}>{{ g.name }}</option>
+          {% for g in internal_role_groups %}
+          <option value="{{ g.id }}" data-single-country="0" data-bu-role="{% if g.is_bu_role %}1{% else %}0{% endif %}" {% if create_form.role.value == g.id|stringformat:"s" %}selected{% endif %}>{{ g.name }}</option>
           {% endfor %}
         </select>
       </div>
     </div>
 
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <div>
-        <label for="id_create_phone" class="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
-        <input id="id_create_phone" name="phone" type="tel" value="{{ create_form.phone.value|default:'' }}"
-          class="w-full px-3 py-2 text-sm border border-slate-200 rounded focus:outline-none focus:border-[#00685E]">
-      </div>
-      <div>
-        <label for="id_create_password" class="block text-xs font-semibold text-slate-700 mb-1">
-          Initial Password <span aria-hidden="true" class="text-red-600">*</span>
-        </label>
-        <input id="id_create_password" name="password" type="password" required minlength="8"
-          autocomplete="new-password"
-          class="w-full px-3 py-2 text-sm border border-slate-200 rounded focus:outline-none focus:border-[#00685E]">
-      </div>
+    <div>
+      <label for="id_create_phone" class="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
+      <input id="id_create_phone" name="phone" type="tel" value="{{ create_form.phone.value|default:'' }}"
+        class="w-full px-3 py-2 text-sm border border-slate-200 rounded focus:outline-none focus:border-[#00685E]">
+      <p class="mt-1.5 text-[11px] text-[#408E86]">
+        A random temporary password and login link will be emailed automatically to this user.
+      </p>
     </div>
 
     <div id="create-country-group" data-country-group class="space-y-3">
@@ -588,11 +574,12 @@
       </button>
       <button type="submit"
         class="px-4 py-2 text-sm font-semibold text-white bg-[#00685E] hover:bg-[#00443D] rounded cursor-pointer">
-        Create User
+        Create Internal User
       </button>
     </div>
   </form>
 </dialog>
+{% endif %}
 
 <!-- Edit User Modal -->
 <dialog id="edit-dialog" aria-labelledby="edit-dialog-title" closedby="any"

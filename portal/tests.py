@@ -1001,7 +1001,7 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertContains(missing_role_edit, "Role Template (Group) is mandatory.")
         self.assertFalse(pending.groups.exists())
 
-        # Create User form also requires a mandatory role template and company name
+        # Create Internal User form also requires a mandatory role template and company name
         create_missing_role = self.client.post(
             reverse("create_user"),
             {
@@ -1010,7 +1010,6 @@ class SeedPortalAndPermissionsTests(TestCase):
                 "company_name": "CANNA Partner",
                 "email": "norole-created@canna.com",
                 "role": "",
-                "password": "Password123!",
             },
         )
         self.assertEqual(create_missing_role.status_code, 200)
@@ -1083,8 +1082,10 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertNotContains(invited_resp, "User action needed")
         self.assertContains(invited_resp, 'id="id_create_company_name"')
         self.assertContains(invited_resp, 'id="id_create_country_single"')
-        self.assertContains(invited_resp, f'<option value="{customer_grp.pk}" data-single-country="1"')
-        self.assertContains(invited_resp, f'<option value="{bu_grp.pk}" data-single-country="0"')
+        self.assertNotContains(invited_resp, 'id="id_create_password"')
+        create_select_html = invited_resp.content.decode().split('id="id_create_role"')[1].split("</select>")[0]
+        self.assertNotIn(f'value="{customer_grp.pk}"', create_select_html)
+        self.assertIn(f'value="{bu_grp.pk}"', create_select_html)
 
         inactive_resp = self.client.get(f"{reverse('users')}?status=inactive")
         self.assertContains(inactive_resp, inactive.email)
@@ -1099,74 +1100,54 @@ class SeedPortalAndPermissionsTests(TestCase):
                 "last_name": "Company",
                 "company_name": "   ",
                 "email": "nocompany@canna.com",
-                "role": str(customer_grp.pk),
-                "password": "Password123!",
-                "countries": ca.code,
+                "role": str(bu_grp.pk),
+                "countries": [ca.code],
             },
         )
         self.assertEqual(missing_company.status_code, 200)
         self.assertContains(missing_company, "Please enter a company name.")
 
-        # Customer (LP User) rejects multiple countries
-        multi_country_customer = self.client.post(
+        # Customer (LP User) is rejected in Create Internal User
+        customer_in_create = self.client.post(
             reverse("create_user"),
+            {
+                "first_name": "Customer",
+                "last_name": "Attempt",
+                "company_name": "Canada LP",
+                "email": "customer-viacreate@canna.com",
+                "role": str(customer_grp.pk),
+                "countries": [ca.code],
+            },
+        )
+        self.assertEqual(customer_in_create.status_code, 200)
+        self.assertFalse(User.objects.filter(email="customer-viacreate@canna.com").exists())
+
+        # Customer (LP User) single-country restriction still applies on Edit User
+        edit_lp = User.objects.create_user(
+            email="single-lp@canna.com",
+            password="Password123!",
+            company_name="Single Country LP",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        multi_country_customer = self.client.post(
+            reverse("user_edit", args=[edit_lp.pk]),
             {
                 "first_name": "Multi",
                 "last_name": "Country",
-                "company_name": "Canada LP",
-                "email": "multicountry-lp@canna.com",
+                "phone": "",
                 "role": str(customer_grp.pk),
-                "password": "Password123!",
                 "countries": [ca.code, de.code],
             },
+            follow=True,
         )
-        self.assertEqual(multi_country_customer.status_code, 200)
         self.assertContains(
             multi_country_customer,
             "Customer (LP User) accounts can only be assigned to a single country.",
         )
 
-        # Customer (LP User) with empty single-select placeholder or 1 country works and syncs perms
-        create_lp_blank_country = self.client.post(
-            reverse("create_user"),
-            {
-                "first_name": "Blank",
-                "last_name": "Country",
-                "company_name": "Blank Country LP",
-                "email": "blankcountry-lp@canna.com",
-                "role": str(customer_grp.pk),
-                "password": "Password123!",
-                "countries": "",
-            },
-        )
-        self.assertRedirects(create_lp_blank_country, f"{reverse('users')}?status=active")
-        self.assertEqual(
-            User.objects.get(email="blankcountry-lp@canna.com").countries.count(),
-            0,
-        )
-
-        create_lp = self.client.post(
-            reverse("create_user"),
-            {
-                "first_name": "Single",
-                "last_name": "LP",
-                "company_name": "Single Country LP",
-                "email": "single-lp@canna.com",
-                "role": str(customer_grp.pk),
-                "password": "Password123!",
-                "countries": ca.code,
-            },
-        )
-        self.assertRedirects(create_lp, f"{reverse('users')}?status=active")
-        lp_user = User.objects.get(email="single-lp@canna.com")
-        self.assertEqual(lp_user.company_name, "Single Country LP")
-        self.assertEqual(list(lp_user.countries.values_list("code", flat=True)), ["CA"])
-        self.assertEqual(
-            set(lp_user.user_permissions.values_list("pk", flat=True)),
-            set(customer_grp.permissions.values_list("pk", flat=True)),
-        )
-
-        # Other roles (e.g., BU User) support multi-country checkbox assignment
+        # Internal roles (e.g., BU User) support multi-country checkbox assignment and random email password
+        mail.outbox.clear()
         create_bu = self.client.post(
             reverse("create_user"),
             {
@@ -1175,7 +1156,6 @@ class SeedPortalAndPermissionsTests(TestCase):
                 "company_name": "CANNA Regional",
                 "email": "multi-bu@canna.com",
                 "role": str(bu_grp.pk),
-                "password": "Password123!",
                 "countries": [ca.code, de.code],
             },
         )
@@ -1194,7 +1174,7 @@ class SeedPortalAndPermissionsTests(TestCase):
     def test_create_user_clears_mismatched_country_filter_and_shows_banner(self):
         call_command("seed_portal")
         ca = Country.objects.get(code="CA")
-        customer_grp = Group.objects.get(name="Customer (LP User)")
+        dm_grp = Group.objects.get(name="DM Role")
 
         self.client.force_login(self.superuser)
 
@@ -1207,14 +1187,13 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertContains(filtered_resp, "Germany (DE)")
         self.assertContains(filtered_resp, "Show all countries")
 
-        # Creating a CA user while country=DE was active redirects to all countries
+        # Creating a CA internal user while country=DE was active redirects to all countries
         resp = self.client.post(
             reverse("create_user"),
             {
                 "company_name": "NorthStar CA",
                 "email": "northstar-ca@test.com",
-                "role": str(customer_grp.pk),
-                "password": "Password123!",
+                "role": str(dm_grp.pk),
                 "countries": [ca.code],
                 "country": "DE",
             },
@@ -1245,7 +1224,6 @@ class SeedPortalAndPermissionsTests(TestCase):
                 "company_name": "CANNA International",
                 "email": "bu-intl-all@canna.com",
                 "role": str(bu_grp.pk),
-                "password": "Password123!",
                 "legal_entities": [str(entity_intl.pk)],
             },
         )
@@ -1269,7 +1247,6 @@ class SeedPortalAndPermissionsTests(TestCase):
                 "company_name": "CANNA NL",
                 "email": "bu-intl-nl@canna.com",
                 "role": str(bu_grp.pk),
-                "password": "Password123!",
                 "legal_entities": [str(entity_intl.pk)],
                 "countries": ["NL"],
             },
@@ -1316,7 +1293,6 @@ class SeedPortalAndPermissionsTests(TestCase):
                 "company_name": "CANNA DM",
                 "email": "dm-no-entity@canna.com",
                 "role": str(dm_grp.pk),
-                "password": "Password123!",
                 "legal_entities": [str(entity_intl.pk)],
             },
         )
@@ -1405,7 +1381,6 @@ class SeedPortalAndPermissionsTests(TestCase):
                 "company_name": "Escalated Co",
                 "email": "escalated-ga@canna.com",
                 "role": str(global_admin_grp.pk),
-                "password": "Password123!",
             },
         )
         self.assertEqual(ga_create_admin.status_code, 200)
@@ -1420,13 +1395,15 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.client.force_login(bu_actor)
         bu_resp = self.client.get(f"{reverse('users')}?status=active")
         self.assertEqual(bu_resp.status_code, 200)
-        self.assertContains(bu_resp, "+ Create User")
+        self.assertContains(bu_resp, "+ Create Internal User")
         self.assertNotContains(bu_resp, self.superuser.email)
         self.assertNotContains(bu_resp, global_admin.email)
         self.assertContains(bu_resp, cust_user.email)
         self.assertNotContains(bu_resp, f'value="{global_admin_grp.pk}"')
         self.assertNotContains(bu_resp, f'value="{bu_grp.pk}"')
         self.assertContains(bu_resp, f'value="{customer_grp.pk}"')
+        bu_create_select = bu_resp.content.decode().split('id="id_create_role"')[1].split("</select>")[0]
+        self.assertNotIn(f'value="{customer_grp.pk}"', bu_create_select)
 
         bu_all_resp = self.client.get(f"{reverse('users')}?status=all")
         self.assertNotContains(bu_all_resp, self.superuser.email)
@@ -1440,7 +1417,6 @@ class SeedPortalAndPermissionsTests(TestCase):
                     "company_name": "Blocked Role Co",
                     "email": f"blocked-{forbidden_grp.pk}@canna.com",
                     "role": str(forbidden_grp.pk),
-                    "password": "Password123!",
                 },
             )
             self.assertEqual(bu_create_forbidden.status_code, 200)
@@ -5019,7 +4995,7 @@ class GeneralSettingsTests(TestCase):
             },
         )
         self.assertEqual(missing_role_resp.status_code, 200)
-        self.assertContains(missing_role_resp, "Please select a default LP user role.")
+        self.assertContains(missing_role_resp, "Please select a default user role.")
 
         resp = self.client.post(
             reverse("general_settings"),
@@ -5063,12 +5039,30 @@ class GeneralSettingsTests(TestCase):
                 "company_name": "Partner Co",
                 "email": "partner@canna.com",
                 "role": str(custom_customer.pk),
-                "password": "Password123!",
-                "countries": ["CA", "DE"],
             }
         )
         self.assertFalse(form.is_valid())
-        self.assertIn("countries", form.errors)
+        self.assertIn("role", form.errors)
+
+        partner_user = User.objects.create_user(
+            email="partner@canna.com",
+            password="Password123!",
+            company_name="Partner Co",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        edit_multi_resp = self.client.post(
+            reverse("user_edit", args=[partner_user.pk]),
+            {
+                "role": str(custom_customer.pk),
+                "countries": ["CA", "DE"],
+            },
+            follow=True,
+        )
+        self.assertContains(
+            edit_multi_resp,
+            "Customer (LP User) accounts can only be assigned to a single country.",
+        )
 
     def test_permissions_and_group_delete_guard_for_general_settings(self):
         from django.contrib import admin
@@ -5118,7 +5112,7 @@ class GeneralSettingsTests(TestCase):
         req.user = self.superuser
         self.assertFalse(group_admin.has_delete_permission(req, mail_only_role))
 
-    def test_invite_user_preselects_default_customer_group_and_allows_change(self):
+    def test_invite_user_auto_assigns_default_customer_group_without_dropdown(self):
         call_command("seed_portal")
         ca = Country.objects.get(code="CA")
         cust_grp = Group.objects.get(name="Customer (LP User)")
@@ -5132,22 +5126,16 @@ class GeneralSettingsTests(TestCase):
 
         self.client.force_login(self.superuser)
 
-        # Invite modal renders with General Settings default customer group pre-selected
+        # Invite modal removes the role selection dropdown altogether
         users_page = self.client.get(reverse("users"))
         self.assertEqual(users_page.status_code, 200)
-        self.assertContains(users_page, 'id="id_invite_role"')
-        self.assertContains(
-            users_page,
-            f'<option value="{custom_cust.pk}" selected>',
-            html=False,
-        )
+        self.assertNotContains(users_page, 'id="id_invite_role"')
 
-        # Submitting invite with the pre-selected role assigns group and permissions immediately
+        # Submitting invite automatically assigns the General Settings default role & permissions
         resp_default = self.client.post(
             reverse("invite_user"),
             {
                 "email": "default-invited@canna.com",
-                "role": str(custom_cust.pk),
                 "country": ca.code,
             },
         )
@@ -5159,21 +5147,21 @@ class GeneralSettingsTests(TestCase):
             set(custom_cust.permissions.values_list("pk", flat=True)),
         )
 
-        # Admin can change the role in the Invite modal (e.g. to Supplier) before sending
-        resp_override = self.client.post(
+        # Submitting a spoofed role field on invite POST is ignored in favor of default group
+        resp_ignored = self.client.post(
             reverse("invite_user"),
             {
-                "email": "supplier-invited@canna.com",
+                "email": "forced-default-invited@canna.com",
                 "role": str(supplier_grp.pk),
                 "country": ca.code,
             },
         )
-        self.assertRedirects(resp_override, f"{reverse('users')}?status=invited&country={ca.code}")
-        invited_override = User.objects.get(email="supplier-invited@canna.com")
-        self.assertEqual(invited_override.groups.get(), supplier_grp)
+        self.assertRedirects(resp_ignored, f"{reverse('users')}?status=invited&country={ca.code}")
+        invited_forced = User.objects.get(email="forced-default-invited@canna.com")
+        self.assertEqual(invited_forced.groups.get(), custom_cust)
         self.assertEqual(
-            set(invited_override.user_permissions.values_list("pk", flat=True)),
-            set(supplier_grp.permissions.values_list("pk", flat=True)),
+            set(invited_forced.user_permissions.values_list("pk", flat=True)),
+            set(custom_cust.permissions.values_list("pk", flat=True)),
         )
 
     def test_invite_user_redirects_cleanly_without_blocking_on_smtp(self):
@@ -5182,7 +5170,6 @@ class GeneralSettingsTests(TestCase):
 
         call_command("seed_portal")
         ca = Country.objects.get(code="CA")
-        cust_grp = Group.objects.get(name="Customer (LP User)")
 
         OutgoingMailConfig.objects.create(
             host="smtp.example.com",
@@ -5208,7 +5195,6 @@ class GeneralSettingsTests(TestCase):
                 "first_name": "Async",
                 "last_name": "Invitee",
                 "email": "async-invite@canna.com",
-                "role": str(cust_grp.pk),
                 "country": ca.code,
             },
             follow=True,
@@ -5238,3 +5224,294 @@ class GeneralSettingsTests(TestCase):
                 async_dispatch=True,
             )
             self.assertTrue(dispatched.wait(timeout=2.0))
+
+
+class InternalOnboardingLoginAndProductEnhancementTests(TestCase):
+    """Verify Create Internal User email flow, split access, WebP, odd country card, header, and login UI."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.media_override = override_settings(MEDIA_ROOT=self.temp_dir.name)
+        self.media_override.enable()
+        self.addCleanup(self.media_override.disable)
+
+        self.superuser = User.objects.create_superuser(
+            email="enhance-admin@canna.com",
+            password="Password123!",
+        )
+        self.entity_ca = LegalEntity.objects.create(code="ENH_CA", name="CANNA Enhance CA")
+        self.country_ca = Country.objects.create(
+            code="CA", name="Canada", legal_entity=self.entity_ca
+        )
+        self.country_de = Country.objects.create(
+            code="DE", name="Germany", legal_entity=self.entity_ca
+        )
+        self.cat_base = ProductCategory.objects.create(code="ENH", name="Enhance Nutrients")
+        self.cat_base.countries.add(self.country_ca, self.country_de)
+
+    def test_create_internal_user_generates_random_password_and_emails_reset_caution(self):
+        import re
+
+        call_command("seed_portal")
+        ca = Country.objects.get(code="CA")
+        dm_grp = Group.objects.get(name="DM Role")
+        cust_grp = Group.objects.get(name="Customer (LP User)")
+
+        self.client.force_login(self.superuser)
+        users_get = self.client.get(reverse("users"))
+        self.assertContains(users_get, "+ Create Internal User")
+        self.assertContains(users_get, "Create Internal User")
+        self.assertNotContains(users_get, 'id="id_create_password"')
+        create_select = users_get.content.decode().split('id="id_create_role"')[1].split("</select>")[0]
+        self.assertNotIn(f'value="{cust_grp.pk}"', create_select)
+        self.assertIn(f'value="{dm_grp.pk}"', create_select)
+
+        mail.outbox.clear()
+        resp1 = self.client.post(
+            reverse("create_user"),
+            {
+                "first_name": "Alex",
+                "last_name": "Reg",
+                "company_name": "CANNA Regulatory",
+                "email": "alex.reg@canna.com",
+                "role": str(dm_grp.pk),
+                "countries": [ca.code],
+            },
+        )
+        self.assertRedirects(resp1, f"{reverse('users')}?status=active")
+        self.assertEqual(len(mail.outbox), 1)
+        body1 = mail.outbox[0].body
+        self.assertEqual(mail.outbox[0].to, ["alex.reg@canna.com"])
+        self.assertIn(f"http://testserver{reverse('login')}", body1)
+        self.assertIn("My Profile", body1)
+        self.assertIn("change or reset", body1.lower())
+        match1 = re.search(r"Temporary Password:\s*(\S+)", body1)
+        self.assertIsNotNone(match1)
+        pw1 = match1.group(1)
+        self.assertGreaterEqual(len(pw1), 12)
+
+        resp2 = self.client.post(
+            reverse("create_user"),
+            {
+                "first_name": "Sam",
+                "last_name": "Reg",
+                "company_name": "CANNA Regulatory",
+                "email": "sam.reg@canna.com",
+                "role": str(dm_grp.pk),
+                "countries": [ca.code],
+            },
+        )
+        self.assertRedirects(resp2, f"{reverse('users')}?status=active")
+        self.assertEqual(len(mail.outbox), 2)
+        match2 = re.search(r"Temporary Password:\s*(\S+)", mail.outbox[1].body)
+        self.assertIsNotNone(match2)
+        self.assertNotEqual(pw1, match2.group(1))
+
+        # Newly created internal user can sign in with emailed random temporary password
+        self.client.logout()
+        login_resp = self.client.post(
+            reverse("login"),
+            {"email": "alex.reg@canna.com", "password": pw1},
+        )
+        self.assertEqual(login_resp.status_code, 302)
+
+    def test_separate_access_for_invite_user_and_create_internal_user(self):
+        call_command("seed_portal")
+        ca = Country.objects.get(code="CA")
+        dm_grp = Group.objects.get(name="DM Role")
+        cust_grp = Group.objects.get(name="Customer (LP User)")
+
+        self.client.force_login(self.superuser)
+        matrix_resp = self.client.get(reverse("permissions_matrix"))
+        self.assertContains(matrix_resp, "Create Internal User")
+        self.assertContains(matrix_resp, "Invite User")
+        self.assertContains(matrix_resp, "LP User Approvals")
+
+        invite_perm = Permission.objects.get(content_type__app_label="portal", codename="invite_user")
+        add_perm = Permission.objects.get(content_type__app_label="portal", codename="add_user")
+        view_prod_perm = Permission.objects.get(content_type__app_label="portal", codename="view_product")
+
+        invite_only = User.objects.create_user(
+            email="invite-only@canna.com",
+            password="Password123!",
+            first_name="Invite",
+            last_name="Only",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        invite_only.user_permissions.add(invite_perm)
+        invite_only.countries.add(ca)
+
+        self.client.force_login(invite_only)
+        page_inv = self.client.get(reverse("users"))
+        self.assertEqual(page_inv.status_code, 200)
+        self.assertContains(page_inv, reverse("users"))
+        self.assertContains(page_inv, 'id="invite-dialog"')
+        self.assertNotContains(page_inv, 'id="create-dialog"')
+        self.assertNotContains(page_inv, "+ Create Internal User")
+
+        # Invite-only actor can invite LP user (receiving General Settings default role),
+        # and gets 403 on Create Internal User
+        mail.outbox.clear()
+        inv_post = self.client.post(
+            reverse("invite_user"),
+            {"email": "scoped-lp@canna.com", "country": ca.code},
+            follow=True,
+        )
+        self.assertEqual(inv_post.status_code, 200)
+        invited = User.objects.get(email="scoped-lp@canna.com")
+        self.assertEqual(invited.groups.get(), cust_grp)
+        self.assertTrue(invited.has_perm("portal.view_product"))
+        self.assertEqual(
+            self.client.post(
+                reverse("create_user"),
+                {"company_name": "Denied Co", "email": "denied@canna.com", "role": str(dm_grp.pk)},
+            ).status_code,
+            403,
+        )
+
+        # Create-only actor has access to Create Internal User without Invite User
+        dm_grp.permissions.set([view_prod_perm])
+        create_only = User.objects.create_user(
+            email="create-only@canna.com",
+            password="Password123!",
+            first_name="Create",
+            last_name="Only",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        create_only.user_permissions.add(add_perm, view_prod_perm)
+        create_only.countries.add(ca)
+
+        self.client.force_login(create_only)
+        page_create = self.client.get(reverse("users"))
+        self.assertEqual(page_create.status_code, 200)
+        self.assertContains(page_create, 'id="create-dialog"')
+        self.assertContains(page_create, "+ Create Internal User")
+        self.assertNotContains(page_create, 'id="invite-dialog"')
+        self.assertNotContains(page_create, "+ Invite User")
+
+        create_post = self.client.post(
+            reverse("create_user"),
+            {
+                "company_name": "Internal Co",
+                "email": "created-by-createonly@canna.com",
+                "role": str(dm_grp.pk),
+                "countries": [ca.code],
+            },
+            follow=True,
+        )
+        self.assertEqual(create_post.status_code, 200)
+        self.assertTrue(User.objects.filter(email="created-by-createonly@canna.com").exists())
+        self.assertEqual(
+            self.client.post(
+                reverse("invite_user"),
+                {"email": "blocked-invite@canna.com", "country": ca.code},
+            ).status_code,
+            403,
+        )
+
+    def test_product_odd_country_grid_full_width_and_webp_image_upload(self):
+        import io
+        from PIL import Image
+
+        # Setup has 2 countries (CA, DE -> even): sm:col-span-2 should not appear on add product
+        self.client.force_login(self.superuser)
+        even_get = self.client.get(reverse("product_create"))
+        self.assertEqual(even_get.status_code, 200)
+        self.assertContains(even_get, "Product Image (.png, .jpg, .jpeg, .webp)")
+        self.assertContains(even_get, ".webp")
+        self.assertNotContains(even_get, "sm:col-span-2")
+
+        # Adding a 3rd country (odd total) makes the last country card span full card width
+        Country.objects.create(code="NL", name="Netherlands", legal_entity=self.entity_ca)
+        odd_get = self.client.get(reverse("product_create"))
+        self.assertContains(odd_get, "sm:col-span-2")
+
+        # Valid WebP upload succeeds on Product creation
+        webp_buf = io.BytesIO()
+        Image.new("RGB", (12, 12), color=(0, 104, 94)).save(webp_buf, format="WEBP")
+        webp_file = SimpleUploadedFile(
+            "terra_flores.webp",
+            webp_buf.getvalue(),
+            content_type="image/webp",
+        )
+        post_webp = self.client.post(
+            reverse("product_create"),
+            {
+                "name": "Terra Flores WebP",
+                "category": str(self.cat_base.pk),
+                "countries": [self.country_ca.code],
+                "published_countries": [self.country_ca.code],
+                "image": webp_file,
+            },
+        )
+        self.assertEqual(post_webp.status_code, 302)
+        created_prod = Product.objects.get(name="Terra Flores WebP")
+        self.assertTrue(created_prod.image.name.endswith(".webp"))
+
+        # Unsupported image extension (e.g. .gif) is rejected cleanly
+        gif_buf = io.BytesIO()
+        Image.new("RGB", (8, 8), color=(0, 104, 94)).save(gif_buf, format="GIF")
+        gif_file = SimpleUploadedFile("bad.gif", gif_buf.getvalue(), content_type="image/gif")
+        post_gif = self.client.post(
+            reverse("product_create"),
+            {
+                "name": "Bad Format Product",
+                "category": str(self.cat_base.pk),
+                "countries": [self.country_ca.code],
+                "image": gif_file,
+            },
+        )
+        self.assertEqual(post_gif.status_code, 200)
+        self.assertContains(post_gif, "Only PNG, JPG, JPEG, and WebP images are allowed.")
+
+    def test_topbar_shows_only_username_and_login_split_layout_with_remember_me(self):
+        call_command("seed_portal")
+        cust_grp = Group.objects.get(name="Customer (LP User)")
+        cust = User.objects.create_user(
+            email="s.sathyan@cit-services.eu",
+            password="Password123!",
+            first_name="Siddharth",
+            last_name="Haria",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        cust.groups.add(cust_grp)
+        cust.user_permissions.set(cust_grp.permissions.all())
+        cust.countries.add(self.country_ca)
+
+        # Unauthenticated login screen renders Adobe XD 2-column branding & links
+        login_get = self.client.get(reverse("login"))
+        self.assertEqual(login_get.status_code, 200)
+        self.assertContains(login_get, "Regulatory Documentation for Licensed Producers")
+        self.assertContains(login_get, "Sign In to CANNA LP Portal")
+        self.assertContains(login_get, "Remember me")
+        self.assertContains(login_get, "Forgot password?")
+        self.assertContains(login_get, "Request LP Access")
+        self.assertContains(login_get, "canna-agri-logo-white.png")
+        self.assertContains(login_get, "login-hero-bg.jpg")
+        self.assertContains(login_get, "&copy; 2026 CANNA AGRI SOLUTIONS")
+
+        # Without Remember me: session expires on browser close
+        self.client.post(
+            reverse("login"),
+            {"email": cust.email, "password": "Password123!"},
+        )
+        self.assertTrue(self.client.session.get_expire_at_browser_close())
+
+        # Authenticated topbar displays only user's name (not role badge)
+        prod_resp = self.client.get(reverse("products"))
+        self.assertEqual(prod_resp.status_code, 200)
+        header_html = prod_resp.content.decode().split("<header")[1].split("</header>")[0]
+        self.assertIn("Siddharth Haria", header_html)
+        self.assertNotIn("Customer (LP User)", header_html)
+
+        # With Remember me checked: persistent session expiry
+        self.client.logout()
+        self.client.post(
+            reverse("login"),
+            {"email": cust.email, "password": "Password123!", "remember_me": "on"},
+        )
+        self.assertFalse(self.client.session.get_expire_at_browser_close())
