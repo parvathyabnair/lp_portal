@@ -85,6 +85,16 @@ def is_bu_role_group(group):
     )
 
 
+def is_global_role_group(group):
+    """Return True when the Role Template grants portal.view_all_entities."""
+    if not group:
+        return False
+    return any(
+        p.content_type.app_label == "portal" and p.codename == "view_all_entities"
+        for p in group.permissions.all()
+    )
+
+
 def _clean_required_company_name(value):
     """Normalize and enforce a non-empty company name."""
     cleaned = (value or "").strip()
@@ -479,7 +489,7 @@ class ProfileUpdateForm(forms.Form):
     """Self-service profile contact update form for authenticated users."""
 
     first_name = forms.CharField(label=_("First name"), max_length=150, required=True)
-    last_name = forms.CharField(label=_("Last name"), max_length=150, required=True)
+    last_name = forms.CharField(label=_("Last name"), max_length=150, required=False)
     phone = forms.CharField(label=_("Phone number"), max_length=50, required=False)
     company_name = forms.CharField(
         label=_("Company name"),
@@ -1693,11 +1703,11 @@ class PortalSettingsForm(forms.ModelForm):
     """Form for configuring General Settings role-group mappings."""
 
     default_customer_group = forms.ModelChoiceField(
-        label=_("Default User Role"),
+        label=_("Default LP User Role"),
         queryset=Group.objects.order_by("name"),
         required=True,
-        empty_label=_("Select Default User Role"),
-        error_messages={"required": _("Please select a default user role.")},
+        empty_label=_("Select Default LP User Role"),
+        error_messages={"required": _("Please select a default LP user role.")},
         help_text=_(
             "Role group used as the default customer role and single-country assignment target."
         ),

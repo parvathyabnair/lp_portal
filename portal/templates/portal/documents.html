@@ -43,7 +43,7 @@
 
   <!-- Filter Bar -->
   <form method="get" action="{% url 'documents' %}"
-    class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-4 flex flex-wrap lg:flex-nowrap items-center gap-2.5">
+    class="canna-card p-4 flex flex-wrap lg:flex-nowrap items-center gap-2.5">
     {% if not show_country and selected_country_code != "all" %}
     <input type="hidden" name="country" value="{{ selected_country_code }}">
     {% endif %}
@@ -126,7 +126,7 @@
   </form>
 
   <!-- Documents Table with Multi-Select ZIP Download -->
-  <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+  <section class="canna-card overflow-hidden">
     <div class="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div class="text-sm font-semibold text-slate-900">
         {% if is_uploader_only %}My Uploaded Documents{% elif can_see_non_published %}Regulatory Documents{% else %}Published Documents{% endif %}

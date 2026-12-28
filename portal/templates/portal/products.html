@@ -52,7 +52,7 @@
   {% endif %}
 
   <!-- Search & Category Filter Bar -->
-  <div class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-4 space-y-4">
+  <div class="canna-card p-4 space-y-4">
     <form method="get" action="{% url 'products' %}" class="flex flex-col sm:flex-row gap-3">
       {% if selected_country_code != "all" %}
       <input type="hidden" name="country" value="{{ selected_country_code }}">
@@ -112,7 +112,7 @@
 
   <!-- Product Grid -->
   {% if not products %}
-  <div class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] px-6 py-12 text-center space-y-2">
+  <div class="canna-card px-6 py-12 text-center space-y-2">
     <p class="text-sm font-semibold text-slate-800">No products found in your assigned scope.</p>
     <p class="text-xs text-slate-500">
       {% if search_query or selected_category %}
@@ -125,7 +125,7 @@
   {% else %}
   <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
     {% for product in products %}
-    <article class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden flex flex-col hover:border-slate-300 transition-colors">
+    <article class="canna-card overflow-hidden flex flex-col hover:border-slate-300 transition-colors">
       <a href="{% url 'product_detail' product.slug %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" aria-label="View {{ product.name }}"
         class="block relative h-44 bg-slate-100 overflow-hidden group">
         {% if product.image %}

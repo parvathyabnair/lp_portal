@@ -128,9 +128,17 @@
   ---001a18-canna-green-dark-3-: #001A18;
   ---000000-black: #000000;
 
+  /* CANNA Surface & Layered Shadow Tokens (Adobe XD Match) */
+  --surface-viewport: #F8FAF9;
+  --surface-search: #E4F7F5;
+  --gradient-topbar: linear-gradient(180deg, #004A42 0%, #00685E 100%);
+  --shadow-card: 0 4px 18px rgba(0, 26, 24, 0.08), 0 1px 3px rgba(0, 26, 24, 0.04);
+  --shadow-sidebar: 4px 0 18px rgba(0, 26, 24, 0.07);
+  --shadow-topbar: 0 2px 10px rgba(0, 26, 24, 0.14);
+
   /* Typography Tokens */
-  --unnamed-font-family-century-gothic: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --unnamed-font-family-brandon-text: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --unnamed-font-family-century-gothic: "Century Gothic", "CenturyGothic", "AppleGothic", "Avenir Next", "Montserrat", system-ui, -apple-system, sans-serif;
+  --unnamed-font-family-brandon-text: "Brandon Text", "Avenir Next", "Nunito Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
   --unnamed-font-style-normal: normal;
   --unnamed-font-weight-900: 900;
   --unnamed-font-weight-normal: normal;
@@ -148,8 +156,8 @@
 }
 
 @theme {
-  --font-sans: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --font-display: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: "Brandon Text", "Avenir Next", "Nunito Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-display: "Century Gothic", "CenturyGothic", "AppleGothic", "Avenir Next", "Montserrat", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   /* Align utility colors with the CANNA Adobe XD design palette */
@@ -193,7 +201,7 @@
   --color-rose-700: #C10007;
   --color-rose-800: #960005;
 
-  --color-slate-50: #F1F6F6;
+  --color-slate-50: #F8FAF9;
   --color-slate-100: #E8F1F1;
   --color-slate-200: #BFD9D7;
   --color-slate-300: #BFD9D7;
@@ -209,31 +217,57 @@
 @layer base {
   html,
   body,
+  input,
+  select,
+  textarea,
+  button {
+    font-family: var(--unnamed-font-family-brandon-text);
+  }
+
   h1,
   h2,
   h3,
   h4,
   h5,
-  h6,
-  input,
-  select,
-  textarea,
-  button,
+  h6 {
+    font-family: var(--unnamed-font-family-century-gothic);
+  }
+
   code,
   pre,
   kbd {
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-family: var(--font-mono);
   }
 
   body {
+    line-height: 1.5;
     color: var(---00685e-canna-green);
-    background-color: var(---f1f6f6-canna-green-light-5-);
+    background-color: var(--surface-viewport);
+  }
+}
+
+@layer components {
+  .canna-card {
+    background-color: var(---ffffff-white);
+    border: 1px solid rgba(232, 241, 241, 0.9);
+    border-radius: 6px;
+    box-shadow: var(--shadow-card);
+  }
+
+  .canna-sidebar {
+    background-color: var(---ffffff-white);
+    box-shadow: var(--shadow-sidebar);
+  }
+
+  .canna-topbar {
+    background: var(--gradient-topbar);
+    box-shadow: var(--shadow-topbar);
   }
 }
 
 /* Character Styles from Adobe XD */
 .unnamed-character-style-1 {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--unnamed-font-family-century-gothic);
   font-style: var(--unnamed-font-style-normal);
   font-weight: 800;
   font-size: var(--unnamed-font-size-30);
@@ -243,7 +277,7 @@
   text-transform: var(--unnamed-text-transform-uppercase);
 }
 .unnamed-character-style-2 {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--unnamed-font-family-century-gothic);
   font-style: var(--unnamed-font-style-normal);
   font-weight: 800;
   font-size: var(--unnamed-font-size-20);
@@ -253,7 +287,7 @@
   text-transform: var(--unnamed-text-transform-uppercase);
 }
 .unnamed-character-style-3 {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--unnamed-font-family-century-gothic);
   font-style: var(--unnamed-font-style-normal);
   font-weight: 800;
   font-size: var(--unnamed-font-size-18);
@@ -263,7 +297,7 @@
   text-transform: var(--unnamed-text-transform-uppercase);
 }
 .unnamed-character-style-4 {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--unnamed-font-family-brandon-text);
   font-style: var(--unnamed-font-style-normal);
   font-weight: var(--unnamed-font-weight-normal);
   font-size: var(--unnamed-font-size-16);
@@ -272,7 +306,7 @@
   color: var(---00685e-canna-green);
 }
 .unnamed-character-style-5 {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--unnamed-font-family-brandon-text);
   font-style: var(--unnamed-font-style-normal);
   font-weight: var(--unnamed-font-weight-bold);
   font-size: var(--unnamed-font-size-16);

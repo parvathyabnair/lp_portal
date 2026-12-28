@@ -21,7 +21,7 @@
   </div>
 
   <form method="get" action="{% url 'entities' %}"
-    class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-3 flex flex-col sm:flex-row gap-3">
+    class="canna-card p-3 flex flex-col sm:flex-row gap-3">
     {% if selected_country_code != "all" %}
     <input type="hidden" name="country" value="{{ selected_country_code }}">
     {% endif %}
@@ -40,7 +40,7 @@
   <!-- Side-by-Side Tables -->
   <div class="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
     <!-- Left Card: Legal Entities -->
-    <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+    <section class="canna-card overflow-hidden">
       <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
         <div class="flex items-center gap-2.5">
           <svg class="w-4 h-4 text-[#00685E]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -134,7 +134,7 @@
     </section>
 
     <!-- Right Card: Countries -->
-    <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+    <section class="canna-card overflow-hidden">
       <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
         <div class="flex items-center gap-2.5">
           <svg class="w-4 h-4 text-[#00685E]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"

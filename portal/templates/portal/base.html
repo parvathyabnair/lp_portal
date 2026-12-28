@@ -6,15 +6,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}CANNA LP Portal{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261224">
+  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261228">
 </head>
 
-<body class="{% block body_class %}min-h-screen bg-[#F1F6F6] text-[#00685E] antialiased flex items-center justify-center px-4 py-8{% endblock %}">
+<body class="{% block body_class %}min-h-screen bg-[#F8FAF9] text-[#00685E] antialiased flex items-center justify-center px-4 py-8{% endblock %}">
   {% block body_content %}
   <main class="w-full {% block card_width %}max-w-md{% endblock %}">
     <div class="bg-white border border-[#BFD9D7] border-t-4 border-t-[#00685E] rounded-md shadow-[0_4px_16px_rgba(0,26,24,0.08)] overflow-hidden">
       <div class="flex justify-center border-b border-[#E8F1F1] pb-4">
-        <img src="{% static 'img/canna-agri-logo.png' %}" alt="CANNA Agri Solutions" class="w-[105px] h-[96px] object-contain">
+        <img src="{% static 'img/canna-agri-logo-dark.svg' %}" alt="CANNA Agri Solutions" class="w-[105px] h-[96px] object-contain">
       </div>
       <div class="p-8">
         {% block card_header %}
