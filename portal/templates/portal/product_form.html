@@ -73,7 +73,7 @@
      
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 bg-slate-50 rounded border border-slate-200 max-h-60 overflow-y-auto">
         {% for row in country_rows %}
-        <div class="country-row flex items-center justify-between gap-3 px-3 py-2 rounded bg-white border border-slate-200 transition-colors">
+        <div class="country-row flex items-center justify-between gap-3 px-3 py-2 rounded bg-white border border-slate-200 transition-colors {% if forloop.last and not country_rows|length|divisibleby:2 %}sm:col-span-2{% endif %}">
           <label for="{{ row.cb.id_for_label }}" class="flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer flex-1 min-w-0">
             {{ row.cb.tag }}
             <span class="truncate">{{ row.cb.choice_label }}</span>

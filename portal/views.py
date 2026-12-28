@@ -4,6 +4,7 @@ import imaplib
 import io
 import mimetypes
 import re
+import secrets
 import smtplib
 import zipfile
 from pathlib import Path
@@ -529,6 +530,17 @@ def _assignable_groups_queryset(user, assignable_perms):
     return Group.objects.filter(pk__in=permitted_group_ids).order_by("name")
 
 
+def _can_access_users_page(user):
+    """Return True when user can access Users & Approvals via any user-management capability."""
+    return (
+        user.is_superuser
+        or user.has_perm("portal.view_user")
+        or user.has_perm("portal.invite_user")
+        or user.has_perm("portal.add_user")
+        or user.has_perm("portal.approve_user")
+    )
+
+
 def _shell_context(request, active_section):
     """Shared sidebar & topbar context for authenticated portal pages."""
     user = request.user
@@ -593,6 +605,7 @@ def _shell_context(request, active_section):
         "user_entities": user.legal_entities.all(),
         "can_view_dashboard": _can_view_dashboard(user),
         "can_view_products": _can_view_products(user),
+        "can_access_users": _can_access_users_page(user),
         "can_view_categories": can_view_categories,
         "can_view_documents": _can_view_documents(user),
         "can_view_batches": _can_view_batches(user),
@@ -785,9 +798,55 @@ def _send_approval_email(request, approved_user):
             f"Your CANNA LP Portal account has been approved.\n"
             f"Try logging in using the link below:\n\n"
             f"{login_url}\n\n"
-            f"If you have any questions, please contact your regional CANNA team."
+            f"If you have any questions, please contact your CANNA team."
         ),
     )
+
+
+def _generate_temporary_password(length=14):
+    """Generate a random strong temporary password avoiding visually ambiguous characters."""
+    upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+    lower = "abcdefghijkmnopqrstuvwxyz"
+    digits = "23456789"
+    symbols = "!@#$%^&*-_"
+    all_chars = upper + lower + digits + symbols
+    rng = secrets.SystemRandom()
+    chars = [
+        rng.choice(upper),
+        rng.choice(lower),
+        rng.choice(digits),
+        rng.choice(symbols),
+    ] + [rng.choice(all_chars) for _ in range(max(length - 4, 8))]
+    rng.shuffle(chars)
+    return "".join(chars)
+
+
+def _send_internal_user_created_email(request, created_user, temporary_password):
+    """Email login URL, temporary password, and My Profile reset caution to a new internal user."""
+    login_url = request.build_absolute_uri(reverse("login"))
+    recipient_name = (created_user.first_name or "").strip()
+    greeting = f"Hello {recipient_name}," if recipient_name else "Hello,"
+    _send_portal_email(
+        recipient_email=created_user.email,
+        subject="Your CANNA LP Portal internal account has been created",
+        message=(
+            f"{greeting}\n\n"
+            f"A user account has been created for you on the CANNA LP Portal.\n\n"
+            f"Login URL: {login_url}\n"
+            f"Email: {created_user.email}\n"
+            f"Temporary Password: {temporary_password}\n\n"
+            f"Security Caution: Please sign in with this temporary password and change or "
+            f"reset your password immediately under My Profile."
+        ),
+    )
+
+
+def _resolve_default_invite_group():
+    """Return configured General Settings Default User Role group, or fallback customer group."""
+    cfg = PortalSettings.get_solo()
+    if cfg.default_customer_group_id:
+        return cfg.default_customer_group
+    return Group.objects.filter(name__iexact="Customer (LP User)").first()
 
 
 def _scoped_users_queryset(request, is_global, selected_country_code):
@@ -906,15 +965,12 @@ def _build_users_context(
     for grp in role_groups:
         grp.is_customer_role = is_customer_role_group(grp)
         grp.is_bu_role = is_bu_role_group(grp)
+    internal_role_groups = [grp for grp in role_groups if not grp.is_customer_role]
 
-    default_invite_role_id = _default_invite_role_id(role_groups)
+    default_invite_group = _resolve_default_invite_group()
+    default_invite_role_id = default_invite_group.pk if default_invite_group else None
     if invite_form is None:
-        invite_form = InviteUserForm(
-            role_queryset=assignable_groups,
-            initial={"role": default_invite_role_id} if default_invite_role_id else None,
-        )
-    else:
-        invite_form.fields["role"].queryset = assignable_groups
+        invite_form = InviteUserForm()
     invite_form.fields["country"].queryset = assignable_countries
 
     if create_form is None:
@@ -959,7 +1015,14 @@ def _build_users_context(
             "assignable_countries": assignable_countries,
             "assignable_entities": assignable_entities,
             "role_groups": role_groups,
+            "internal_role_groups": internal_role_groups,
+            "default_invite_group": default_invite_group,
             "default_invite_role_id": default_invite_role_id,
+            "can_view_users_directory": (
+                request.user.is_superuser
+                or request.user.has_perm("portal.view_user")
+                or request.user.has_perm("portal.approve_user")
+            ),
             "selected_create_countries": selected_create_countries,
             "invite_form": invite_form,
             "create_form": create_form,
@@ -994,6 +1057,10 @@ def login_view(request):
     if request.method == "POST" and form.is_valid():
         user = form.get_user()
         auth_login(request, user)
+        if form.cleaned_data.get("remember_me"):
+            request.session.set_expiry(settings.SESSION_COOKIE_AGE)
+        else:
+            request.session.set_expiry(0)
         if next_url and url_has_allowed_host_and_scheme(
             next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
         ):
@@ -1841,9 +1908,10 @@ def activity_log_view(request):
 
 
 @login_required
-@permission_required("portal.view_user", raise_exception=True)
 def users_view(request):
     """Render Users & Approvals management page."""
+    if not _can_access_users_page(request.user):
+        raise PermissionDenied
     status_tab = request.GET.get("status", "pending_approval")
     return render(
         request,
@@ -1853,7 +1921,7 @@ def users_view(request):
 
 
 def _default_invite_role_id(role_groups):
-    """Return configured General Settings Default Customer Group ID when assignable."""
+    """Return configured General Settings Default User Role ID when assignable."""
     default_id = (
         PortalSettings.objects.filter(pk=PortalSettings.SINGLETON_PK)
         .values_list("default_customer_group_id", flat=True)
@@ -1868,11 +1936,9 @@ def _default_invite_role_id(role_groups):
 @require_POST
 @permission_required("portal.invite_user", raise_exception=True)
 def invite_user_view(request):
-    """Invite an LP user via email with pre-selected Default Customer Group; sends onboarding link."""
+    """Invite an LP user via email and automatically assign General Settings default role."""
     is_global = _is_global_scope(request.user)
-    assignable_perms = _assignable_permissions_queryset(request.user)
-    assignable_groups = _assignable_groups_queryset(request.user, assignable_perms)
-    form = InviteUserForm(request.POST, role_queryset=assignable_groups)
+    form = InviteUserForm(request.POST)
     form.fields["country"].queryset = _assignable_countries_queryset(request, is_global)
 
     if not form.is_valid():
@@ -1902,19 +1968,14 @@ def invite_user_view(request):
     invited_user.set_unusable_password()
     invited_user.save()
 
-    selected_group = form.cleaned_data.get("role")
-    if selected_group is None and "role" not in request.POST:
-        default_role_id = _default_invite_role_id(list(assignable_groups))
-        if default_role_id:
-            selected_group = assignable_groups.filter(pk=default_role_id).first()
-
+    selected_group = _resolve_default_invite_group()
     if selected_group is not None:
         invited_user.groups.add(selected_group)
         _sync_group_permissions_to_user(
             invited_user,
             selected_group,
-            assignable_perms,
-            request.user.is_superuser,
+            selected_group.permissions.all(),
+            True,
         )
 
     country = form.cleaned_data.get("country")
@@ -1940,7 +2001,7 @@ def invite_user_view(request):
 @require_POST
 @permission_required("portal.add_user", raise_exception=True)
 def create_user_view(request):
-    """Create a user directly with mandatory Company Name and Role Template."""
+    """Create an internal portal user, generating and emailing a random temporary password."""
     is_global = _is_global_scope(request.user)
     assignable_perms = _assignable_permissions_queryset(request.user)
     assignable_groups = _assignable_groups_queryset(request.user, assignable_perms)
@@ -1970,9 +2031,10 @@ def create_user_view(request):
         )
 
     group = form.cleaned_data.get("role")
+    temporary_password = _generate_temporary_password()
     new_user = User.objects.create_user(
         email=form.cleaned_data["email"],
-        password=form.cleaned_data["password"],
+        password=temporary_password,
         first_name=form.cleaned_data.get("first_name", "").strip(),
         last_name=form.cleaned_data.get("last_name", "").strip(),
         company_name=form.cleaned_data["company_name"],
@@ -1999,6 +2061,8 @@ def create_user_view(request):
     if countries:
         new_user.countries.set(countries)
 
+    _send_internal_user_created_email(request, new_user, temporary_password)
+
     posted_country = (request.POST.get("country") or "all").strip()
     assigned_codes = {c.code.upper() for c in countries} if countries else set()
     redirect_country = (
@@ -2006,7 +2070,10 @@ def create_user_view(request):
         if posted_country == "all" or posted_country.upper() in assigned_codes
         else "all"
     )
-    messages.success(request, f"Created user {new_user.email}.")
+    messages.success(
+        request,
+        f"Created internal user {new_user.email} and emailed login details.",
+    )
     return _users_redirect("active", redirect_country)
 
 
@@ -2058,6 +2125,30 @@ def user_edit_view(request, user_id):
                 request.POST.get("country", "all"),
             )
 
+    selected_codes = [c for c in request.POST.getlist("countries") if c]
+    assignable_countries = _assignable_countries_queryset(request, is_global)
+    effective_group = group_to_assign or target.groups.first()
+    if not selected_codes and is_bu_role_group(effective_group):
+        selected_entity_ids = request.POST.getlist("legal_entities")
+        if selected_entity_ids:
+            allowed_countries = assignable_countries.filter(
+                legal_entity_id__in=selected_entity_ids
+            ).distinct()
+        else:
+            allowed_countries = Country.objects.none()
+    else:
+        allowed_countries = assignable_countries.filter(pk__in=selected_codes)
+
+    if effective_group and is_customer_role_group(effective_group) and allowed_countries.count() > 1:
+        messages.error(
+            request,
+            "Customer (LP User) accounts can only be assigned to a single country.",
+        )
+        return _users_redirect(
+            request.POST.get("status_tab", "pending_approval"),
+            request.POST.get("country", "all"),
+        )
+
     target.first_name = request.POST.get("first_name", "").strip()
     target.last_name = request.POST.get("last_name", "").strip()
     target.phone = request.POST.get("phone", "").strip()
@@ -2088,19 +2179,6 @@ def user_edit_view(request, user_id):
                 request.user.is_superuser,
             )
 
-    selected_codes = request.POST.getlist("countries")
-    assignable_countries = _assignable_countries_queryset(request, is_global)
-    effective_group = group_to_assign or target.groups.first()
-    if not selected_codes and is_bu_role_group(effective_group):
-        selected_entity_ids = request.POST.getlist("legal_entities")
-        if selected_entity_ids:
-            allowed_countries = assignable_countries.filter(
-                legal_entity_id__in=selected_entity_ids
-            ).distinct()
-        else:
-            allowed_countries = Country.objects.none()
-    else:
-        allowed_countries = assignable_countries.filter(pk__in=selected_codes)
     target.countries.set(allowed_countries)
 
     messages.success(request, f"Updated {target.email}.")
@@ -3381,9 +3459,11 @@ PERMISSION_MATRIX_MODULES = [
     ("Documents", "view_document", "add_document", "change_document", "delete_document", "publish_document"),
     ("Batches", "view_batch", "add_batch", "change_batch", "delete_batch", None),
     ("Batch Document Logs", "view_batchuploadqueue", "add_batchuploadqueue", "change_batchuploadqueue", "delete_batchuploadqueue", None),
-    ("Users", "view_user", "add_user", "change_user", "delete_user", None),
+    ("Users", "view_user", None, "change_user", "delete_user", None),
+    ("Create Internal User", None, "add_user", None, None, None),
+    ("Invite User", None, "invite_user", None, None, None),
+    ("LP User Approvals", None, None, None, None, "approve_user"),
     ("Permissions Matrix (Groups)", "view_group", None, "change_group", None, None),
-    ("LP Invitations & Approvals", None, "invite_user", None, None, "approve_user"),
     ("Global Workspace Scope", "view_all_entities", None, None, None, None),
     ("Activity Log", "view_activity_log", None, None, None, None),
     ("General Settings", "view_portalsettings", None, "change_portalsettings", None, None),
