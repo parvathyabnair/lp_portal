@@ -46,7 +46,7 @@
   <div class="space-y-6">
     <!-- Customer Quick Overview Cards -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-      <div class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-5">
+      <div class="canna-card p-5">
         <div class="text-xs font-bold uppercase tracking-wider text-[#408E86]">Assigned Scope</div>
         <div class="mt-2 text-base font-bold text-[#00685E]">
           {% for c in user_countries %}{{ c.name }} ({{ c.code }}){% if not forloop.last %}, {% endif %}{% empty %}No country assigned{% endfor %}
@@ -58,7 +58,7 @@
 
       {% if can_view_products %}
       <a href="{% url 'products' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
-        class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-5 hover:border-[#00685E] transition-colors block">
+        class="canna-card p-5 hover:shadow-md transition-shadow block">
         <div class="text-xs font-bold uppercase tracking-wider text-[#408E86]">Products Catalog</div>
         <div class="mt-2 text-2xl font-black text-[#00685E] tabular-nums">{{ customer_products_count }}</div>
         <div class="mt-1 text-xs font-bold text-[#00685E]">Browse available formulations →</div>
@@ -67,7 +67,7 @@
 
       {% if can_view_documents %}
       <a href="{% url 'documents' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
-        class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-5 hover:border-[#00685E] transition-colors block">
+        class="canna-card p-5 hover:shadow-md transition-shadow block">
         <div class="text-xs font-bold uppercase tracking-wider text-[#408E86]">
           {% if is_uploader_only %}My Uploaded Documents{% else %}Published Documents{% endif %}
         </div>
@@ -81,7 +81,7 @@
 
     {% if can_view_batches %}
     <!-- Quick Batch QCC Lookup -->
-    <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-6">
+    <section class="canna-card p-6">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
         <div>
           <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">Batch QCC Certificate Search</h2>
@@ -108,7 +108,7 @@
 
     {% if can_view_documents %}
     <!-- Latest Regulatory Documents -->
-    <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+    <section class="canna-card overflow-hidden">
       <div class="px-6 py-4 border-b border-[#E8F1F1] flex items-center justify-between gap-4">
         <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">
           {% if is_uploader_only %}My Recent Uploaded Documents{% else %}Recently Published Documents{% endif %}
@@ -208,10 +208,10 @@
   <div class="space-y-6">
     <!-- Pending LP Approvals (Global Admin & BU User only) -->
     {% if can_review_approvals %}
-    <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+    <section class="canna-card overflow-hidden">
       <div class="px-6 py-4 border-b border-[#E8F1F1] flex items-center justify-between gap-4">
         <div class="flex items-center gap-2.5">
-          <svg class="w-4 h-4 text-[#96B800]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          <svg class="w-4 h-4 text-[#80B4AF]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             aria-hidden="true">
             <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
             <circle cx="9" cy="7" r="4" />
@@ -255,7 +255,7 @@
                 <div class="font-semibold">
                   {{ u.get_full_name|default:u.company_name|default:u.email }}
                 </div>
-                <div class="text-xs font-mono text-[#80B4AF]">{{ u.email }}</div>
+                <div class="text-xs font-mono text-[#408E86]">{{ u.email }}</div>
               </td>
               <td class="py-3 px-4 text-[#00685E] font-medium">
                 {% for c in u.countries.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}
@@ -263,7 +263,7 @@
               <td class="py-3 px-4 text-xs text-[#00685E]">
                 {% for le in u.legal_entities.all %}{{ le.name }}{% if not forloop.last %}, {% endif %}{% empty %}Unassigned{% endfor %}
               </td>
-              <td class="py-3 px-6 text-right text-xs font-mono tabular-nums text-[#80B4AF]">
+              <td class="py-3 px-6 text-right text-xs font-mono tabular-nums text-[#408E86]">
                 {{ u.created_at|date:"M d, Y, h:i a" }}
               </td>
             </tr>
@@ -278,10 +278,10 @@
     <div class="grid grid-cols-1 {% if can_view_batch_queue and show_dashboard_activity %}lg:grid-cols-2{% endif %} gap-6">
       {% if can_view_batch_queue %}
       <!-- Recent Batch Queue -->
-      <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+      <section class="canna-card overflow-hidden">
         <div class="px-6 py-4 border-b border-[#E8F1F1] flex items-center justify-between gap-4">
           <div class="flex items-center gap-2.5">
-            <svg class="w-4 h-4 text-[#96B800]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            <svg class="w-4 h-4 text-[#80B4AF]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               aria-hidden="true">
               <path
                 d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2" />
@@ -327,7 +327,7 @@
                   <div class="font-semibold text-[#00685E] truncate max-w-[200px]">
                     {{ item.filename }}
                   </div>
-                  <div class="text-xs text-[#80B4AF]">
+                  <div class="text-xs text-[#408E86]">
                     {% if item.doc_type %}{{ item.doc_type.code }}{% else %}—{% endif %}
                   </div>
                 </td>
@@ -365,10 +365,10 @@
 
       <!-- Recent Activity Log -->
       {% if show_dashboard_activity %}
-      <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+      <section class="canna-card overflow-hidden">
         <div class="px-6 py-4 border-b border-[#E8F1F1] flex items-center justify-between gap-4">
           <div class="flex items-center gap-2.5">
-            <svg class="w-4 h-4 text-[#96B800]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            <svg class="w-4 h-4 text-[#80B4AF]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               aria-hidden="true">
               <circle cx="12" cy="12" r="10" />
               <polyline points="12 6 12 12 16 14" />
@@ -392,8 +392,8 @@
           {% for entry in recent_activity %}
           <div class="px-6 py-3.5 hover:bg-[#F1F6F6]/70 transition-colors">
             <div class="text-sm font-semibold text-[#00685E]">{{ entry.details }}</div>
-            <div class="mt-1 flex items-center gap-2 text-xs text-[#80B4AF]">
-              <span class="font-medium text-[#408E86]">{{ entry.user_name }}</span>
+            <div class="mt-1 flex items-center gap-2 text-xs text-[#408E86]">
+              <span class="font-medium">{{ entry.user_name }}</span>
               <span aria-hidden="true">·</span>
               <span class="font-mono tabular-nums">{{ entry.timestamp|date:"M d, Y, h:i a" }}</span>
             </div>

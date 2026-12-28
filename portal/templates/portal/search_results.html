@@ -16,17 +16,17 @@
   </div>
 
   {% if not has_searchable_access %}
-  <div class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] px-6 py-10 text-center text-sm text-slate-500">
+  <div class="canna-card px-6 py-10 text-center text-sm text-slate-500">
     Your account does not currently have search permissions for any portal modules.
   </div>
   {% elif query and total_results == 0 %}
-  <div class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] px-6 py-10 text-center text-sm text-slate-500">
+  <div class="canna-card px-6 py-10 text-center text-sm text-slate-500">
     No matching records found for "{{ query }}".
   </div>
   {% endif %}
 
   {% if sections.products.count %}
-  <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+  <section class="canna-card overflow-hidden">
     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
       <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">Products ({{ sections.products.count }})</h2>
       <a href="{% url 'products' %}?q={{ query|urlencode }}{% if selected_country_code != 'all' %}&amp;country={{ selected_country_code|urlencode }}{% endif %}"
@@ -58,7 +58,7 @@
   {% endif %}
 
   {% if sections.packagings.count %}
-  <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+  <section class="canna-card overflow-hidden">
     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
       <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">Packaging ({{ sections.packagings.count }})</h2>
       <a href="{% url 'product_packaging' %}?q={{ query|urlencode }}{% if selected_country_code != 'all' %}&amp;country={{ selected_country_code|urlencode }}{% endif %}"
@@ -88,7 +88,7 @@
   {% endif %}
 
   {% if sections.documents.count %}
-  <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+  <section class="canna-card overflow-hidden">
     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
       <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">Documents ({{ sections.documents.count }})</h2>
       <a href="{% url 'documents' %}?q={{ query|urlencode }}{% if selected_country_code != 'all' %}&amp;country={{ selected_country_code|urlencode }}{% endif %}"
@@ -145,7 +145,7 @@
   {% endif %}
 
   {% if sections.batches.count %}
-  <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+  <section class="canna-card overflow-hidden">
     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
       <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">Batches ({{ sections.batches.count }})</h2>
       <a href="{% url 'batches' %}?batch={{ query|urlencode }}" class="text-xs font-semibold text-[#00685E] hover:underline">View in Batches &rarr;</a>
@@ -172,7 +172,7 @@
   {% endif %}
 
   {% if sections.users.count %}
-  <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+  <section class="canna-card overflow-hidden">
     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
       <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">Users ({{ sections.users.count }})</h2>
       <a href="{% url 'users' %}?status=all&amp;q={{ query|urlencode }}{% if selected_country_code != 'all' %}&amp;country={{ selected_country_code|urlencode }}{% endif %}"
@@ -200,7 +200,7 @@
   {% endif %}
 
   {% if sections.entities.count or sections.countries.count %}
-  <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+  <section class="canna-card overflow-hidden">
     <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
       <h2 class="text-base sm:text-[18px] font-black uppercase text-[#00685E] tracking-tight">Entities &amp; Countries</h2>
       <a href="{% url 'entities' %}?q={{ query|urlencode }}{% if selected_country_code != 'all' %}&amp;country={{ selected_country_code|urlencode }}{% endif %}"

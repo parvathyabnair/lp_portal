@@ -6,27 +6,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}CANNA LP Portal{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261224">
+  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261228">
 </head>
 
-<body class="min-h-screen bg-[#F1F6F6] text-[#00685E] antialiased">
+<body class="min-h-screen bg-[#F8FAF9] text-[#00685E] antialiased">
   <div class="min-h-screen flex">
     <!-- Left Sidebar (260px on desktop) -->
     <aside id="sidebar-nav"
-      class="hidden lg:flex w-[260px] shrink-0 bg-white border-r border-[#BFD9D7]/70 flex-col sticky top-0 h-screen shadow-[2px_0_12px_rgba(0,26,24,0.05)]"
+      class="hidden lg:flex w-[260px] shrink-0 canna-sidebar flex-col sticky top-0 h-screen"
       aria-label="Sidebar">
       <!-- Branding -->
-      <div class="pt-0 pb-4 px-5 flex flex-col items-center border-b border-[#E8F1F1] shrink-0">
+      <div class="pt-0 pb-3 px-5 flex flex-col items-center shrink-0">
         <a href="{% if can_view_dashboard %}{% url 'dashboard' %}{% else %}{% url 'products' %}{% endif %}"
           class="block focus:outline-none">
-          <img src="{% static 'img/canna-agri-logo.png' %}" alt="CANNA Agri Solutions"
+          <img src="{% static 'img/canna-agri-logo-dark.svg' %}" alt="CANNA Agri Solutions"
             class="w-[105px] h-[96px] object-contain mx-auto">
         </a>
       </div>
 
       <!-- Workspace Country Switcher -->
       {% if show_country_workspace %}
-      <div class="px-5 pt-4 pb-3.5 border-b border-[#E8F1F1]">
+      <div class="px-5 pt-2 pb-4">
         <form method="get"
           action="{% if request.resolver_match.url_name == 'product_categories' %}{% url 'product_categories' %}{% elif request.resolver_match.url_name == 'product_category_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'product_packaging' %}{% url 'product_packaging' %}{% elif request.resolver_match.url_name == 'product_packaging_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'product_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'document_types' %}{% url 'document_types' %}{% elif active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'permissions' %}{% url 'permissions_matrix' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% elif active_section == 'activity' %}{% url 'activity_log' %}{% elif active_section == 'search' %}{% url 'global_search' %}{% else %}{% url 'dashboard' %}{% endif %}"
           class="space-y-1.5">
@@ -36,18 +36,25 @@
           {% if active_section == 'search' and request.GET.q %}
           <input type="hidden" name="q" value="{{ request.GET.q }}">
           {% endif %}
-          <label for="id_country_workspace" class="block text-[11px] font-medium text-[#80B4AF]">
+          <label for="id_country_workspace" class="block text-[11px] font-semibold text-[#80B4AF]">
             Country Workspace
           </label>
-          <select id="id_country_workspace" name="country" onchange="this.form.submit()"
-            class="w-full px-2.5 py-2 text-xs font-medium text-[#00685E] bg-white border border-[#BFD9D7] rounded focus:outline-none focus:border-[#00685E]">
-            <option value="all" {% if selected_country_code == "all" %}selected{% endif %}>All countries</option>
-            {% for c in workspace_countries %}
-            <option value="{{ c.code }}" {% if selected_country_code == c.code %}selected{% endif %}>
-              {{ c.name }} ({{ c.code }})
-            </option>
-            {% endfor %}
-          </select>
+          <div class="relative">
+            <select id="id_country_workspace" name="country" onchange="this.form.submit()"
+              class="w-full appearance-none pl-3.5 pr-9 py-2.5 text-[13px] font-semibold text-[#00685E] bg-[#F1F6F6] border border-[#E2EEEE] rounded-[2px] hover:border-[#BFD9D7] focus:outline-none focus:border-[#00685E] focus:ring-2 focus:ring-[#00685E]/15 transition-colors cursor-pointer">
+              <option value="all" {% if selected_country_code == "all" %}selected{% endif %}>All countries</option>
+              {% for c in workspace_countries %}
+              <option value="{{ c.code }}" {% if selected_country_code == c.code %}selected{% endif %}>
+                {{ c.name }} ({{ c.code }})
+              </option>
+              {% endfor %}
+            </select>
+            <svg class="w-4 h-4 text-[#00685E] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+              stroke-linejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
         </form>
       </div>
       {% endif %}
@@ -58,7 +65,7 @@
         <a href="{% url 'dashboard' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "dashboard" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'dashboard' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'dashboard' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
+            class="w-4 h-4 shrink-0 text-[#AED000]"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <rect width="7" height="9" x="3" y="3" rx="1" />
@@ -74,7 +81,7 @@
         <a href="{% url 'products' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "products" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'products' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'products' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
+            class="w-4 h-4 shrink-0 text-[#AED000]"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path d="m7.5 4.27 9 5.15" />
@@ -91,7 +98,7 @@
         <a href="{% if can_view_documents %}{% url 'documents' %}{% else %}{% url 'document_upload' %}{% endif %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "documents" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'documents' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'documents' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
+            class="w-4 h-4 shrink-0 text-[#AED000]"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
@@ -108,7 +115,7 @@
         <a href="{% url 'batches' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "batches" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'batches' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'batches' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
+            class="w-4 h-4 shrink-0 text-[#AED000]"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path
@@ -124,7 +131,7 @@
         <a href="{% url 'entities' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "entities" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'entities' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'entities' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
+            class="w-4 h-4 shrink-0 text-[#AED000]"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z" />
@@ -146,7 +153,7 @@
             class="list-none w-full flex items-center justify-between gap-2 px-5 py-2.5 text-sm font-medium transition-colors cursor-pointer select-none {% if in_settings == 'general_settings' or in_settings == 'mail_config' or in_settings == 'cron_jobs' %}bg-[#E8F1F1] text-[#00685E] font-semibold{% else %}text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
             <span class="flex items-center gap-3 min-w-0">
               <svg
-                class="w-4 h-4 shrink-0 {% if in_settings == 'general_settings' or in_settings == 'mail_config' or in_settings == 'cron_jobs' %}text-[#00685E]{% else %}text-[#96B800]{% endif %}"
+                class="w-4 h-4 shrink-0 text-[#AED000]"
                 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
                 stroke-linejoin="round" aria-hidden="true">
                 <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
@@ -189,7 +196,7 @@
         <a href="{% url 'users' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "users" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'users' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'users' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
+            class="w-4 h-4 shrink-0 text-[#AED000]"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
@@ -205,7 +212,7 @@
         <a href="{% url 'permissions_matrix' %}" {% if active_section == "permissions" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'permissions' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'permissions' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
+            class="w-4 h-4 shrink-0 text-[#AED000]"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -218,7 +225,7 @@
         <a href="{% url 'activity_log' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "activity" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'activity' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'activity' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
+            class="w-4 h-4 shrink-0 text-[#AED000]"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
@@ -230,7 +237,7 @@
         <a href="{% url 'profile' %}" {% if active_section == "profile" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'profile' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
           <svg
-            class="w-4 h-4 shrink-0 {% if active_section == 'profile' %}text-[#AED000]{% else %}text-[#96B800]{% endif %}"
+            class="w-4 h-4 shrink-0 text-[#AED000]"
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="8" r="4" />
@@ -241,7 +248,7 @@
       </nav>
 
       <!-- Signed-in Scope Summary Footer -->
-      <div class="px-5 py-4 border-t border-[#E8F1F1] bg-gradient-to-t from-[#E8F1F1]/70 to-white">
+      <div class="px-5 py-4 border-t border-[#E8F1F1]/70 bg-white">
         <div class="text-xs font-semibold text-[#00685E] truncate">
           {{ request.user.get_full_name|default:request.user.email }}
         </div>
@@ -253,9 +260,8 @@
 
     <!-- Right Content Shell -->
     <div class="flex-1 flex flex-col min-w-0">
-      <!-- Sticky Topbar (64px CANNA Green Header) -->
       <header
-        class="h-16 sticky top-0 z-30 bg-[#00685E] border-b border-[#00443D] px-6 flex items-center justify-between gap-4 shadow-sm">
+        class="h-[72px] sticky top-0 z-30 canna-topbar px-6 flex items-center justify-between gap-4">
         <div class="flex items-center gap-3 flex-1 min-w-0">
           <!-- Mobile Nav Toggle -->
           <button type="button" popovertarget="mobile-nav-menu" popovertargetaction="toggle"
@@ -373,21 +379,16 @@
               <input id="id_global_search" name="q" type="search"
                 value="{% if active_section == 'search' %}{{ request.GET.q|default:'' }}{% endif %}"
                 placeholder="{{ global_search_placeholder }}"
-                class="w-full pl-10 pr-10 py-2 text-sm bg-white border border-transparent rounded text-[#00685E] placeholder:text-[#80B4AF] focus:outline-none focus:ring-2 focus:ring-[#AED000]/70">
+                class="w-full pl-10 pr-10 py-2 text-sm bg-[#E4F7F5] focus:bg-white border border-transparent rounded-[3px] text-[#00685E] placeholder:text-[#408E86] focus:outline-none focus:ring-2 focus:ring-[#AED000]/70">
               <span
-                class="hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-mono text-[#408E86] bg-[#F1F6F6] border border-[#BFD9D7] rounded">/</span>
+                class="hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-mono text-[#408E86] bg-white border border-[#BFD9D7] rounded">/</span
+              >
             </form>
           </search>
         </div>
 
         <!-- Right Header Controls -->
         <div class="flex items-center gap-3 shrink-0">
-          <div
-            class="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-white bg-[#00443D]/70 border border-[#408E86]/40 rounded">
-            <span class="w-2 h-2 rounded-full bg-[#AED000] shrink-0" aria-hidden="true"></span>
-            <span class="font-semibold">{{ request.user.get_full_name|default:request.user.email }}</span>
-          </div>
-
           <!-- Account Popover -->
           <button type="button" popovertarget="account-menu" popovertargetaction="toggle" aria-controls="account-menu"
             aria-label="Account menu"

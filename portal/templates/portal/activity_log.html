@@ -19,7 +19,7 @@
 
   <!-- Filter Bar -->
   <form method="get" action="{% url 'activity_log' %}"
-    class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] p-4 flex flex-wrap items-center gap-3">
+    class="canna-card p-4 flex flex-wrap items-center gap-3">
     <div class="flex-1 min-w-[220px]">
       <label for="id_activity_search" class="sr-only">Filter activity log</label>
       <input id="id_activity_search" name="q" type="search" value="{{ search_query }}"
@@ -97,7 +97,7 @@
   </script>
 
   <!-- Activity Log Table -->
-  <section class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+  <section class="canna-card overflow-hidden">
     {% if not activity_entries %}
     <div class="px-6 py-12 text-sm text-slate-500 text-center">
       No audit events match your filters in the current scope.

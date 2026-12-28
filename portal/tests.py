@@ -128,7 +128,6 @@ class CustomerSignupTests(TestCase):
             ["CANNA_CA"],
         )
 
-        # Invite link becomes invalid once completed
         revisit = self.client.get(self.invite_url)
         self.assertEqual(revisit.status_code, 200)
         self.assertContains(revisit, "Invitation link is invalid or has already been used.")
@@ -353,7 +352,6 @@ class PasswordResetTests(TestCase):
         self.assertTrue(self.active_user.check_password("UpdatedPassword123!"))
         self.assertFalse(self.active_user.check_password("InitialPassword123!"))
 
-        # Token is single-use once the password hash changes
         reuse = self.client.get(confirm_url)
         self.assertEqual(reuse.status_code, 200)
         self.assertContains(reuse, "Password reset link is invalid or has expired.")
@@ -593,11 +591,9 @@ class CustomerPortalViewsTests(TestCase):
         self.assertContains(detail, "1L Bottle DoC Canada")
         self.assertNotContains(detail, "Unpublished Draft CA")
 
-        # Out-of-scope product returns 404
         blocked = self.client.get(reverse("product_detail", args=[self.prod_de.slug]))
         self.assertEqual(blocked.status_code, 404)
 
-        # Even if legacy customer retains view_productcategory perm, category tab & view stay blocked
         legacy_cat_perm = Permission.objects.get(
             content_type__app_label="portal", codename="view_productcategory"
         )
@@ -631,7 +627,6 @@ class CustomerPortalViewsTests(TestCase):
         self.assertContains(resp, "data-pdf-viewer")
         self.assertNotContains(resp, 'target="_blank"')
 
-        # Preview inline & download allowed for published CA doc
         preview = self.client.get(reverse("document_preview", args=[self.doc_ca_pub.slug]))
         self.assertEqual(preview.status_code, 200)
         self.assertIn("inline", preview["Content-Disposition"])
@@ -640,7 +635,6 @@ class CustomerPortalViewsTests(TestCase):
         self.assertEqual(download.status_code, 200)
         self.assertIn("attachment", download["Content-Disposition"])
 
-        # Unpublished or out-of-country docs return 404
         self.assertEqual(
             self.client.get(reverse("document_preview", args=[self.doc_ca_unpub.slug])).status_code,
             404,
@@ -650,7 +644,6 @@ class CustomerPortalViewsTests(TestCase):
             404,
         )
 
-        # Multi-select ZIP ignores out-of-scope doc IDs and bundles only allowed ones
         zip_resp = self.client.post(
             reverse("documents_zip"),
             {"doc_ids": [str(self.doc_ca_pub.pk), str(self.doc_de_pub.pk)]},
@@ -662,18 +655,15 @@ class CustomerPortalViewsTests(TestCase):
             self.assertIn("terra_vega_sds_ca", zf.namelist()[0])
 
     def test_batches_exact_match_search_and_certificate_access(self):
-        # Exact match (case-insensitive) succeeds even across countries for released batches
         resp = self.client.get(reverse("batches"), {"batch": "de-24118"})
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "DE-24118")
         self.assertContains(resp, "Germany Exclusive")
 
-        # Partial match does not return results
         partial = self.client.get(reverse("batches"), {"batch": "24118"})
         self.assertEqual(partial.status_code, 200)
         self.assertContains(partial, "No released batch certificate matched")
 
-        # Quarantined batch is hidden from customers
         quarantined = self.client.get(reverse("batches"), {"batch": "CA-99999"})
         self.assertEqual(quarantined.status_code, 200)
         self.assertContains(quarantined, "No released batch certificate matched")
@@ -682,7 +672,6 @@ class CustomerPortalViewsTests(TestCase):
             404,
         )
 
-        # Released certificate downloads cleanly
         cert = self.client.get(reverse("batch_certificate_download", args=[self.batch_released.pk]))
         self.assertEqual(cert.status_code, 200)
         self.assertIn("attachment", cert["Content-Disposition"])
@@ -690,7 +679,6 @@ class CustomerPortalViewsTests(TestCase):
     def test_profile_update_and_password_change(self):
         profile_get = self.client.get(reverse("profile"))
         self.assertEqual(profile_get.status_code, 200)
-        # Customer profile removes top Account & Scope block and splits Contact Information and Change Password inside one section card
         profile_html = profile_get.content.decode()
         self.assertContains(profile_get, "Work Email")
         self.assertContains(profile_get, "Country")
@@ -731,7 +719,6 @@ class CustomerPortalViewsTests(TestCase):
         self.customer.refresh_from_db()
         self.assertTrue(self.customer.check_password("NewStrongPassword99!"))
 
-        # Non-customer roles retain Account & Scope summary
         admin = User.objects.create_superuser(
             email="profile-admin@canna.com",
             password="AdminPassword123!",
@@ -798,7 +785,6 @@ class EntitiesAndCountriesTests(TestCase):
     def test_admin_can_create_and_edit_legal_entity_and_country(self):
         self.client.force_login(self.admin)
 
-        # Create entity
         resp = self.client.post(
             reverse("entity_create"),
             {"code": "canna-de", "name": "CANNA Deutschland GmbH"},
@@ -807,7 +793,6 @@ class EntitiesAndCountriesTests(TestCase):
         entity_de = LegalEntity.objects.get(code="CANNA-DE")
         self.assertEqual(entity_de.name, "CANNA Deutschland GmbH")
 
-        # Duplicate code fails validation and reopens modal
         dup = self.client.post(
             reverse("entity_create"),
             {"code": "CANNA-DE", "name": "Duplicate"},
@@ -815,7 +800,6 @@ class EntitiesAndCountriesTests(TestCase):
         self.assertEqual(dup.status_code, 200)
         self.assertContains(dup, "already exists")
 
-        # Edit entity
         edit_resp = self.client.post(
             reverse("entity_edit", args=[entity_de.pk]),
             {"code": "CANNA-DE", "name": "CANNA Germany GmbH"},
@@ -824,7 +808,6 @@ class EntitiesAndCountriesTests(TestCase):
         entity_de.refresh_from_db()
         self.assertEqual(entity_de.name, "CANNA Germany GmbH")
 
-        # Create country
         c_resp = self.client.post(
             reverse("country_create"),
             {"code": "nl", "name": "Netherlands", "legal_entity": str(self.entity_alt.pk)},
@@ -833,7 +816,6 @@ class EntitiesAndCountriesTests(TestCase):
         nl = Country.objects.get(code="NL")
         self.assertEqual(nl.legal_entity, self.entity_alt)
 
-        # Edit country re-syncs customer's derived legal_entities
         c_edit = self.client.post(
             reverse("country_edit", args=[self.country.code]),
             {"name": "Canada Updated", "legal_entity": str(self.entity_alt.pk)},
@@ -849,7 +831,6 @@ class EntitiesAndCountriesTests(TestCase):
     def test_delete_protected_entity_shows_error_and_unlinked_deletes(self):
         self.client.force_login(self.admin)
 
-        # Entity with linked country cannot be deleted
         del_protected = self.client.post(
             reverse("entity_delete", args=[self.entity.pk]),
             follow=True,
@@ -858,7 +839,6 @@ class EntitiesAndCountriesTests(TestCase):
         self.assertContains(del_protected, "Cannot delete")
         self.assertTrue(LegalEntity.objects.filter(pk=self.entity.pk).exists())
 
-        # Delete unlinked country and verify user legal_entities re-sync
         del_country = self.client.post(
             reverse("country_delete", args=[self.country.code]),
             follow=True,
@@ -867,7 +847,6 @@ class EntitiesAndCountriesTests(TestCase):
         self.assertFalse(Country.objects.filter(code="CA").exists())
         self.assertEqual(list(self.customer.legal_entities.all()), [])
 
-        # Now unlinked entity deletes cleanly
         del_entity = self.client.post(
             reverse("entity_delete", args=[self.entity.pk]),
             follow=True,
@@ -911,7 +890,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         )
         pending.countries.set([ca])
 
-        # Rename the seeded Customer group to prove access doesn't depend on group names
         grp = Group.objects.get(name="Customer (LP User)")
         grp.name = "Renamed Buyers"
         grp.save()
@@ -959,7 +937,6 @@ class SeedPortalAndPermissionsTests(TestCase):
 
         self.client.force_login(self.superuser)
 
-        # Without a role template: Approve button is disabled, instruction is shown, and direct POST is blocked
         list_before = self.client.get(f"{reverse('users')}?status=pending_approval")
         self.assertEqual(list_before.status_code, 200)
         self.assertNotContains(list_before, "Custom / No template")
@@ -986,7 +963,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertEqual(pending.status, User.Status.PENDING_APPROVAL)
         self.assertEqual(len(mail.outbox), 0)
 
-        # Submitting Edit without a role template fails cleanly
         missing_role_edit = self.client.post(
             reverse("user_edit", args=[pending.pk]),
             {
@@ -1001,7 +977,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertContains(missing_role_edit, "Role Template (Group) is mandatory.")
         self.assertFalse(pending.groups.exists())
 
-        # Create Internal User form also requires a mandatory role template and company name
         create_missing_role = self.client.post(
             reverse("create_user"),
             {
@@ -1016,7 +991,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertContains(create_missing_role, "Please select a mandatory Role Template.")
         self.assertFalse(User.objects.filter(email="norole-created@canna.com").exists())
 
-        # Assigning a role template via Edit syncs template permissions and enables Approve
         self.client.post(
             reverse("user_edit", args=[pending.pk]),
             {
@@ -1047,7 +1021,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertIn("Your CANNA LP Portal account has been approved.", sent.body)
         self.assertIn(f"http://testserver{reverse('login')}", sent.body)
 
-        # Re-posting approve on an already active user should not resend email
         self.client.post(reverse("user_approve", args=[pending.pk]))
         self.assertEqual(len(mail.outbox), 1)
 
@@ -1092,7 +1065,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertContains(inactive_resp, "Inactive")
         self.assertNotContains(inactive_resp, "Deactivated")
 
-        # Missing company_name is rejected
         missing_company = self.client.post(
             reverse("create_user"),
             {
@@ -1107,7 +1079,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertEqual(missing_company.status_code, 200)
         self.assertContains(missing_company, "Please enter a company name.")
 
-        # Customer (LP User) is rejected in Create Internal User
         customer_in_create = self.client.post(
             reverse("create_user"),
             {
@@ -1122,7 +1093,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertEqual(customer_in_create.status_code, 200)
         self.assertFalse(User.objects.filter(email="customer-viacreate@canna.com").exists())
 
-        # Customer (LP User) single-country restriction still applies on Edit User
         edit_lp = User.objects.create_user(
             email="single-lp@canna.com",
             password="Password123!",
@@ -1146,7 +1116,6 @@ class SeedPortalAndPermissionsTests(TestCase):
             "Customer (LP User) accounts can only be assigned to a single country.",
         )
 
-        # Internal roles (e.g., BU User) support multi-country checkbox assignment and random email password
         mail.outbox.clear()
         create_bu = self.client.post(
             reverse("create_user"),
@@ -1178,7 +1147,6 @@ class SeedPortalAndPermissionsTests(TestCase):
 
         self.client.force_login(self.superuser)
 
-        # Filtering by DE shows the Country Workspace notice + Show all countries link
         filtered_resp = self.client.get(
             reverse("users"), {"status": "active", "country": "DE"}
         )
@@ -1187,7 +1155,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertContains(filtered_resp, "Germany (DE)")
         self.assertContains(filtered_resp, "Show all countries")
 
-        # Creating a CA internal user while country=DE was active redirects to all countries
         resp = self.client.post(
             reverse("create_user"),
             {
@@ -1215,7 +1182,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertContains(users_page, 'data-bu-entity-wrap')
         self.assertContains(users_page, entity_intl.name)
 
-        # Selecting BU role + Legal Entity auto-maps all countries for that entity
         resp_default = self.client.post(
             reverse("create_user"),
             {
@@ -1238,7 +1204,6 @@ class SeedPortalAndPermissionsTests(TestCase):
             ["CANNA-INTL"],
         )
 
-        # BU role preserves manually unchecked countries when customized (NL only, GB unchecked)
         resp_custom = self.client.post(
             reverse("create_user"),
             {
@@ -1255,8 +1220,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         bu_nl = User.objects.get(email="bu-intl-nl@canna.com")
         self.assertEqual(list(bu_nl.countries.values_list("code", flat=True)), ["NL"])
 
-        # Editing BU User also expands entity selection when countries aren't overridden,
-        # and respects customized countries when provided
         self.client.post(
             reverse("user_edit", args=[bu_nl.pk]),
             {
@@ -1284,7 +1247,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         )
         self.assertEqual(list(bu_nl.countries.values_list("code", flat=True)), ["GB"])
 
-        # Non-BU roles (e.g., DM Role) do not auto-assign countries from legal_entities
         self.client.post(
             reverse("create_user"),
             {
@@ -1340,15 +1302,11 @@ class SeedPortalAndPermissionsTests(TestCase):
         cust_user.groups.add(customer_grp)
         cust_user.countries.set([ca])
 
-        # Superuser sees superuser account and Global Admin dropdown option
         self.client.force_login(self.superuser)
         super_resp = self.client.get(f"{reverse('users')}?status=active")
         self.assertContains(super_resp, self.superuser.email)
         self.assertContains(super_resp, f'<option value="{global_admin_grp.pk}"')
 
-        # Global Admin login: Global Admin hidden in dropdown, Superuser hidden in Active/All tabs.
-        # Also verify that even if a Global Admin's direct user_permissions lack newly added
-        # ProductCountry permissions, group-inherited Global Admin perms still expose DM & BU roles.
         pc_perms = Permission.objects.filter(
             content_type__app_label="portal",
             codename__in=("view_productcountry", "change_productcountry"),
@@ -1367,14 +1325,12 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertContains(ga_resp, f'value="{customer_grp.pk}"')
         self.assertContains(ga_resp, f'value="{supplier_grp.pk}"')
 
-        # Permissions Matrix includes Product Country Visibility so saving keeps it intact
         matrix_resp = self.client.get(reverse("permissions_matrix"))
         self.assertContains(matrix_resp, "Product Country Visibility")
 
         ga_all_resp = self.client.get(f"{reverse('users')}?status=all")
         self.assertNotContains(ga_all_resp, self.superuser.email)
 
-        # Global Admin cannot create a user with Global Admin role via POST
         ga_create_admin = self.client.post(
             reverse("create_user"),
             {
@@ -1386,8 +1342,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertEqual(ga_create_admin.status_code, 200)
         self.assertFalse(User.objects.filter(email="escalated-ga@canna.com").exists())
 
-        # BU User (BUM) with add_user permission: BU User & Admin roles hidden in Create/Edit dropdown;
-        # Superuser & Global Admin hidden in Active/All tabs
         add_user_perm = Permission.objects.get(
             content_type__app_label="portal", codename="add_user"
         )
@@ -1409,7 +1363,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertNotContains(bu_all_resp, self.superuser.email)
         self.assertNotContains(bu_all_resp, global_admin.email)
 
-        # BU User cannot create a user with BU User or Global Admin role via POST
         for forbidden_grp in (global_admin_grp, bu_grp):
             bu_create_forbidden = self.client.post(
                 reverse("create_user"),
@@ -1440,7 +1393,6 @@ class SeedPortalAndPermissionsTests(TestCase):
 
         self.client.force_login(self.superuser)
 
-        # Rejected user without a role shows disabled Activate and blocks direct activation
         rej_tab = self.client.get(f"{reverse('users')}?status=rejected")
         self.assertEqual(rej_tab.status_code, 200)
         self.assertContains(rej_tab, "Role required")
@@ -1452,7 +1404,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertEqual(rejected_user.status, User.Status.REJECTED)
         self.assertEqual(len(mail.outbox), 0)
 
-        # Assigning role via Edit enables Activate on Rejected tab
         self.client.post(
             reverse("user_edit", args=[rejected_user.pk]),
             {
@@ -1470,7 +1421,6 @@ class SeedPortalAndPermissionsTests(TestCase):
             f'action="{reverse("user_approve", args=[rejected_user.pk])}"',
         )
 
-        # Activating via user_approve sets Active and sends approval email
         activate_resp = self.client.post(
             reverse("user_approve", args=[rejected_user.pk]),
             {"status_tab": "rejected"},
@@ -1484,7 +1434,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertIn("Your CANNA LP Portal account has been approved", mail.outbox[0].subject)
         self.assertIn(f"http://testserver{reverse('login')}", mail.outbox[0].body)
 
-        # Reject again and verify user_toggle_status also activates + emails approval
         self.client.post(
             reverse("user_reject", args=[rejected_user.pk]),
             {"rejection_reason": "Needs re-review"},
@@ -1515,7 +1464,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         )
         non_super.user_permissions.add(view_group_perm)
 
-        # Non-superuser with view_group can view matrix read-only, but cannot create/save
         self.client.force_login(non_super)
         view_resp = self.client.get(reverse("permissions_matrix"))
         self.assertEqual(view_resp.status_code, 200)
@@ -1534,7 +1482,6 @@ class SeedPortalAndPermissionsTests(TestCase):
             403,
         )
 
-        # Superuser can create a new group and map module permissions + sync members
         self.client.force_login(self.superuser)
         create_resp = self.client.post(
             reverse("group_create"),
@@ -1589,7 +1536,6 @@ class SeedPortalAndPermissionsTests(TestCase):
 
         self.client.force_login(global_admin)
 
-        # Global Admin sees Permissions page and Save Permissions, but NOT + Create Group or Delete Role
         resp = self.client.get(reverse("permissions_matrix"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Save Permissions")
@@ -1598,7 +1544,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertNotContains(resp, 'data-open-dialog="delete-group-dialog"')
         self.assertNotContains(resp, "Delete Role")
 
-        # Global Admin cannot create or delete a group
         self.assertEqual(
             self.client.post(reverse("group_create"), {"name": "Blocked Group"}).status_code,
             403,
@@ -1609,7 +1554,6 @@ class SeedPortalAndPermissionsTests(TestCase):
             403,
         )
 
-        # Global Admin can edit permissions on an existing group
         perm_view_prod = Permission.objects.get(
             content_type__app_label="portal", codename="view_product"
         )
@@ -1642,7 +1586,6 @@ class SeedPortalAndPermissionsTests(TestCase):
 
         self.client.force_login(self.superuser)
 
-        # UI shows warning count and Delete Role controls for superuser
         matrix_resp = self.client.get(
             reverse("permissions_matrix"), {"group": temp_role.pk}
         )
@@ -1651,7 +1594,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertContains(matrix_resp, "Delete Role")
         self.assertContains(matrix_resp, "1 user")
 
-        # Direct POST deletion is blocked while a user is assigned
         blocked_resp = self.client.post(
             reverse("group_delete", args=[temp_role.pk]),
             follow=True,
@@ -1662,7 +1604,6 @@ class SeedPortalAndPermissionsTests(TestCase):
             "Cannot delete role &#x27;Temp QA Role&#x27; while 1 user(s) are assigned to it.",
         )
 
-        # Unused group can be deleted by superuser
         ok_resp = self.client.post(
             reverse("group_delete", args=[unused_role.pk]),
             follow=True,
@@ -1670,7 +1611,6 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertFalse(Group.objects.filter(pk=unused_role.pk).exists())
         self.assertContains(ok_resp, "Deleted role group &#x27;Unused Temp Role&#x27;.")
 
-        # Django Admin GroupAdmin also blocks deletion of groups with users
         group_admin = admin.site._registry[Group]
         rf = RequestFactory()
         req = rf.post("/admin/auth/group/")
@@ -1713,7 +1653,6 @@ class MasterDataAndCatalogManagementTests(TestCase):
     def test_dm_can_crud_categories_and_packaging_scoped_to_country(self):
         self.client.force_login(self.dm_user)
 
-        # Create Category
         cat_resp = self.client.post(
             reverse("product_category_create"),
             {
@@ -1727,7 +1666,6 @@ class MasterDataAndCatalogManagementTests(TestCase):
         cat = ProductCategory.objects.get(code="SUBSTRATES")
         self.assertEqual(list(cat.countries.all()), [self.country_ca])
 
-        # Edit Category
         edit_cat = self.client.post(
             reverse("product_category_edit", args=[cat.pk]),
             {
@@ -1741,7 +1679,6 @@ class MasterDataAndCatalogManagementTests(TestCase):
         cat.refresh_from_db()
         self.assertEqual(cat.name, "Substrates & Coco")
 
-        # Create Packaging Variant
         pkg_resp = self.client.post(
             reverse("product_packaging_create"),
             {
@@ -1754,7 +1691,6 @@ class MasterDataAndCatalogManagementTests(TestCase):
         self.assertRedirects(pkg_resp, reverse("product_packaging"))
         pkg = ProductPackaging.objects.get(code="20L")
 
-        # Edit Packaging Variant
         edit_pkg = self.client.post(
             reverse("product_packaging_edit", args=[pkg.pk]),
             {
@@ -1768,7 +1704,6 @@ class MasterDataAndCatalogManagementTests(TestCase):
         pkg.refresh_from_db()
         self.assertEqual(pkg.name, "20 L Canister")
 
-        # Customer is not assigned view_productcategory and cannot view or mutate categories
         self.assertFalse(self.customer.has_perm("portal.view_productcategory"))
         self.client.force_login(self.customer)
         self.assertEqual(self.client.get(reverse("product_categories")).status_code, 403)
@@ -1789,11 +1724,9 @@ class MasterDataAndCatalogManagementTests(TestCase):
         pkg = ProductPackaging.objects.create(code="1L", name="1 L Bottle")
         pkg.countries.add(self.country_ca)
 
-        # Customer gets 403 on create & edit
         self.client.force_login(self.customer)
         self.assertEqual(self.client.get(reverse("product_create")).status_code, 403)
 
-        # DM Role can create, edit, and unpublish product
         self.client.force_login(self.dm_user)
         self.assertEqual(self.client.get(reverse("product_create")).status_code, 200)
         create_resp = self.client.post(
@@ -1818,7 +1751,6 @@ class MasterDataAndCatalogManagementTests(TestCase):
             ).exists()
         )
 
-        # Edit product
         edit_resp = self.client.post(
             reverse("product_edit", args=[prod.slug]),
             {
@@ -1836,7 +1768,6 @@ class MasterDataAndCatalogManagementTests(TestCase):
         self.assertEqual(prod.name, "Terra Vega Pro")
         self.assertEqual(prod.usage_instructions, "Mix 40 ml per 10 L")
 
-        # Unpublish product via toggle-active sets both Product and Country Visibility to Unpublished
         toggle_resp = self.client.post(reverse("product_toggle_active", args=[prod.pk]))
         self.assertRedirects(toggle_resp, reverse("products"))
         prod.refresh_from_db()
@@ -1847,7 +1778,6 @@ class MasterDataAndCatalogManagementTests(TestCase):
             ).is_published
         )
 
-        # Customer cannot view unpublished product; DM still can
         self.assertEqual(
             self.client.get(reverse("product_detail", args=[prod.slug])).status_code, 200
         )
@@ -1899,7 +1829,6 @@ class MasterDataAndCatalogManagementTests(TestCase):
         self.assertEqual(dt.name, "Certificate of Analysis (Updated)")
         self.assertTrue(dt.has_country)
 
-        # DM lacks delete_documenttype by default; Customer lacks view_documenttype
         self.assertEqual(
             self.client.post(reverse("document_type_delete", args=[dt.pk])).status_code,
             403,
@@ -2026,7 +1955,6 @@ class DocumentUploadAndMappingTests(TestCase):
     def test_pdf_only_validation_rejects_bad_extensions_and_bad_magic_headers(self):
         self.client.force_login(self.supplier1)
 
-        # Reject non-.pdf extension even with PDF magic header
         bad_ext = self.client.post(
             reverse("document_upload"),
             {
@@ -2041,7 +1969,6 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertContains(bad_ext, "Only PDF files (.pdf) are allowed")
         self.assertEqual(Document.objects.count(), 0)
 
-        # Reject .pdf extension with non-PDF magic bytes (e.g., ZIP PK header)
         bad_magic = self.client.post(
             reverse("document_upload"),
             {
@@ -2056,7 +1983,6 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertContains(bad_magic, "valid PDF header (%PDF-)")
         self.assertEqual(Document.objects.count(), 0)
 
-        # Reject empty .pdf file
         empty_pdf = self.client.post(
             reverse("document_upload"),
             {
@@ -2071,7 +1997,6 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertContains(empty_pdf, "empty")
         self.assertEqual(Document.objects.count(), 0)
 
-        # Accept uppercase .PDF with valid %PDF- magic header and preserve full bytes on disk
         raw_bytes = b"%PDF-1.7\n%CANNA-TEST-CONTENT\n"
         ok_resp = self.client.post(
             reverse("document_upload"),
@@ -2117,7 +2042,6 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertEqual(str(DocumentType(code="DOC", name="Declaration of Conformity (DoC)")), "Declaration of Conformity (DoC)")
         self.assertEqual(str(DocumentType(code="QCC", name="Quality Control Certificate")), "Quality Control Certificate (QCC)")
 
-        # SDS requires product & country
         missing_sds = self.client.post(
             reverse("document_upload"),
             {
@@ -2130,7 +2054,6 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertContains(missing_sds, "Product is required for SDS documents.")
         self.assertContains(missing_sds, "Country is required for SDS documents.")
 
-        # DOC requires package & country, ignores/clears stray product
         missing_doc = self.client.post(
             reverse("document_upload"),
             {
@@ -2162,7 +2085,6 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertEqual(doc_obj.country, self.country_ca)
         self.assertEqual(doc_obj.status, Document.Status.UNPUBLISHED)
 
-        # QCC requires batch_number & product, not country
         missing_qcc = self.client.post(
             reverse("document_upload"),
             {
@@ -2192,7 +2114,6 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertIsNone(qcc_obj.country)
         self.assertEqual(qcc_obj.status, Document.Status.UNPUBLISHED)
 
-        # Custom DocumentType with all booleans False needs no mapping tags
         valid_policy = self.client.post(
             reverse("document_upload"),
             {
@@ -2247,7 +2168,6 @@ class DocumentUploadAndMappingTests(TestCase):
             created_by=self.admin,
         )
 
-        # Supplier 1 sees ONLY own upload in /documents/ and product_detail, can preview own, 404 on others
         self.client.force_login(self.supplier1)
         list_s1 = self.client.get(reverse("documents"))
         self.assertEqual(list_s1.status_code, 200)
@@ -2274,7 +2194,6 @@ class DocumentUploadAndMappingTests(TestCase):
             404,
         )
 
-        # Supplier cannot select out-of-scope country/product on upload
         cross_entity = self.client.post(
             reverse("document_upload"),
             {
@@ -2288,7 +2207,6 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertEqual(cross_entity.status_code, 200)
         self.assertFalse(Document.objects.filter(title="Cross Entity Attempt").exists())
 
-        # Customer sees ONLY published CA docs
         self.client.force_login(self.customer_ca)
         list_cust = self.client.get(reverse("documents"))
         self.assertEqual(list_cust.status_code, 200)
@@ -2297,7 +2215,6 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertNotContains(list_cust, "Supplier 2 Pending DoC")
         self.assertEqual(self.client.get(reverse("document_upload")).status_code, 403)
 
-        # BU User sees all CA statuses (pending + published), scoped out of DE, cannot upload/edit
         self.client.force_login(self.bu_ca)
         list_bu = self.client.get(reverse("documents"))
         self.assertEqual(list_bu.status_code, 200)
@@ -2328,14 +2245,12 @@ class DocumentUploadAndMappingTests(TestCase):
             created_by=self.admin,
         )
 
-        # Supplier lacks change_document by default -> 403 on edit
         self.client.force_login(self.supplier1)
         self.assertEqual(
             self.client.get(reverse("document_edit", args=[doc_s1.slug])).status_code,
             403,
         )
 
-        # DM Role in CA can edit CA docs (even without replacing file), gets 404 on DE docs
         self.client.force_login(self.dm_ca)
         self.assertEqual(
             self.client.get(reverse("document_edit", args=[doc_de.slug])).status_code,
@@ -2345,7 +2260,6 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertEqual(edit_get.status_code, 200)
         self.assertContains(edit_get, "initial.pdf")
 
-        # Invalid replacement file is rejected
         bad_replace = self.client.post(
             reverse("document_edit", args=[doc_s1.slug]),
             {
@@ -2359,7 +2273,6 @@ class DocumentUploadAndMappingTests(TestCase):
         self.assertEqual(bad_replace.status_code, 200)
         self.assertContains(bad_replace, "valid PDF header (%PDF-)")
 
-        # Valid metadata update without uploading new file preserves existing PDF and UNPUBLISHED status
         edit_post = self.client.post(
             reverse("document_edit", args=[doc_s1.slug]),
             {
@@ -2380,7 +2293,6 @@ class DocumentUploadAndMappingTests(TestCase):
         with doc_s1.file.open("rb") as fh:
             self.assertEqual(fh.read(), b"%PDF-1.4 INITIAL")
 
-        # Valid PDF replacement updates stored file cleanly
         replace_post = self.client.post(
             reverse("document_edit", args=[doc_s1.slug]),
             {
@@ -2396,7 +2308,6 @@ class DocumentUploadAndMappingTests(TestCase):
         with doc_s1.file.open("rb") as fh:
             self.assertEqual(fh.read(), b"%PDF-1.7 REPLACED")
 
-        # Editing a PUBLISHED document guards against UniqueConstraint collision
         pub_1 = Document.objects.create(
             product=self.prod_ca,
             country=self.country_ca,
@@ -2546,7 +2457,6 @@ class DocumentPublishingLifecycleTests(TestCase):
             created_by=self.admin,
         )
 
-        # Supplier & Customer cannot toggle status (403)
         self.client.force_login(self.supplier_ca)
         self.assertEqual(
             self.client.post(reverse("document_status", args=[doc_ca.pk]), {"status": "published"}).status_code,
@@ -2558,14 +2468,12 @@ class DocumentPublishingLifecycleTests(TestCase):
             403,
         )
 
-        # BU User in CA cannot touch DE docs (404)
         self.client.force_login(self.bu_ca)
         self.assertEqual(
             self.client.post(reverse("document_status", args=[doc_de.pk]), {"status": "published"}).status_code,
             404,
         )
 
-        # BU User publishes CA upload
         pub_resp = self.client.post(
             reverse("document_status", args=[doc_ca.pk]),
             {"status": "published"},
@@ -2576,11 +2484,9 @@ class DocumentPublishingLifecycleTests(TestCase):
         self.assertIsNotNone(doc_ca.published_at)
         self.assertEqual(doc_ca.reviewed_by, self.bu_ca)
 
-        # Customer now sees the published document
         self.client.force_login(self.customer_ca)
         self.assertContains(self.client.get(reverse("documents")), "Terra Vega SDS CA v1")
 
-        # BU User unpublishes/archives via default toggle (no explicit status field)
         self.client.force_login(self.bu_ca)
         toggle_resp = self.client.post(reverse("document_status", args=[doc_ca.pk]))
         self.assertRedirects(toggle_resp, reverse("documents"))
@@ -2588,11 +2494,9 @@ class DocumentPublishingLifecycleTests(TestCase):
         self.assertEqual(doc_ca.status, Document.Status.UNPUBLISHED)
         self.assertIsNone(doc_ca.published_at)
 
-        # Customer no longer sees unpublished document
         self.client.force_login(self.customer_ca)
         self.assertNotContains(self.client.get(reverse("documents")), "Terra Vega SDS CA v1")
 
-        # Documents list shows Uploaded Date + Not Published, and hides Mark Pending Review / Pending Review
         self.client.force_login(self.dm_ca)
         dm_docs = self.client.get(reverse("documents"))
         self.assertContains(dm_docs, "Uploaded Date")
@@ -2600,7 +2504,6 @@ class DocumentPublishingLifecycleTests(TestCase):
         self.assertNotContains(dm_docs, "Mark Pending Review")
         self.assertNotContains(dm_docs, "Pending Review")
 
-        # Legacy pending_review status value is rejected cleanly
         invalid_resp = self.client.post(
             reverse("document_status", args=[doc_ca.pk]),
             {"status": "pending_review"},
@@ -4995,7 +4898,7 @@ class GeneralSettingsTests(TestCase):
             },
         )
         self.assertEqual(missing_role_resp.status_code, 200)
-        self.assertContains(missing_role_resp, "Please select a default user role.")
+        self.assertContains(missing_role_resp, "Please select a default LP user role.")
 
         resp = self.client.post(
             reverse("general_settings"),
@@ -5351,8 +5254,6 @@ class InternalOnboardingLoginAndProductEnhancementTests(TestCase):
         self.assertNotContains(page_inv, 'id="create-dialog"')
         self.assertNotContains(page_inv, "+ Create Internal User")
 
-        # Invite-only actor can invite LP user (receiving General Settings default role),
-        # and gets 403 on Create Internal User
         mail.outbox.clear()
         inv_post = self.client.post(
             reverse("invite_user"),
@@ -5490,8 +5391,8 @@ class InternalOnboardingLoginAndProductEnhancementTests(TestCase):
         self.assertContains(login_get, "Remember me")
         self.assertContains(login_get, "Forgot password?")
         self.assertContains(login_get, "Request LP Access")
-        self.assertContains(login_get, "canna-agri-logo-white.png")
-        self.assertContains(login_get, "login-hero-bg.jpg")
+        self.assertContains(login_get, "canna-agri-logo.svg")
+        self.assertContains(login_get, "login-hero-bg.png")
         self.assertContains(login_get, "&copy; 2026 CANNA AGRI SOLUTIONS")
 
         # Without Remember me: session expires on browser close
@@ -5508,10 +5409,353 @@ class InternalOnboardingLoginAndProductEnhancementTests(TestCase):
         self.assertIn("Siddharth Haria", header_html)
         self.assertNotIn("Customer (LP User)", header_html)
 
-        # With Remember me checked: persistent session expiry
         self.client.logout()
         self.client.post(
             reverse("login"),
             {"email": cust.email, "password": "Password123!", "remember_me": "on"},
         )
         self.assertFalse(self.client.session.get_expire_at_browser_close())
+
+    def test_global_role_group_displays_all_countries_and_skips_country_assignment(self):
+        from django.contrib.auth.models import Permission
+        from .forms import is_global_role_group
+
+        call_command("seed_portal")
+        global_grp = Group.objects.get(name="Global Admin")
+        dm_grp = Group.objects.get(name="DM Role")
+        custom_global = Group.objects.create(name="Regional Oversight")
+        view_all_perm = Permission.objects.get(
+            content_type__app_label="portal", codename="view_all_entities"
+        )
+        custom_global.permissions.add(view_all_perm)
+
+        self.assertTrue(is_global_role_group(global_grp))
+        self.assertTrue(is_global_role_group(custom_global))
+        self.assertFalse(is_global_role_group(dm_grp))
+
+        self.client.force_login(self.superuser)
+        create_resp = self.client.post(
+            reverse("create_user"),
+            {
+                "company_name": "CANNA Global",
+                "email": "created-global@canna.com",
+                "role": str(global_grp.pk),
+                "countries": [self.country_ca.code],
+            },
+        )
+        self.assertEqual(create_resp.status_code, 302)
+        global_user = User.objects.get(email="created-global@canna.com")
+        self.assertEqual(global_user.countries.count(), 0)
+
+        users_get = self.client.get(reverse("users") + "?status=active")
+        self.assertEqual(users_get.status_code, 200)
+        self.assertContains(users_get, "All countries (Global scope)")
+        self.assertContains(users_get, "All legal entities")
+        self.assertContains(users_get, 'data-global-role="1"')
+        self.assertContains(users_get, 'data-role-name="Global Admin"')
+
+        self.client.post(
+            reverse("user_edit", args=[global_user.pk]),
+            {
+                "first_name": "Global",
+                "last_name": "Scoped",
+                "role": str(dm_grp.pk),
+                "countries": [self.country_ca.code],
+                "status_tab": "active",
+            },
+        )
+        global_user.refresh_from_db()
+        self.assertEqual(list(global_user.countries.values_list("code", flat=True)), [self.country_ca.code])
+
+        self.client.post(
+            reverse("user_edit", args=[global_user.pk]),
+            {
+                "first_name": "Global",
+                "last_name": "Admin",
+                "role": str(custom_global.pk),
+                "countries": [self.country_ca.code],
+                "status_tab": "active",
+            },
+        )
+        global_user.refresh_from_db()
+        self.assertEqual(global_user.countries.count(), 0)
+
+
+class RoleMatrixAndWorkflowEndToEndTests(TestCase):
+    """End-to-end backend matrix covering all 6 roles, profile updates, permissions sync, and QCC batch upload."""
+
+    def setUp(self):
+        call_command("seed_portal")
+        self.ca = Country.objects.get(code="CA")
+        self.de = Country.objects.get(code="DE")
+
+        self.superuser = User.objects.create_superuser(
+            email="root@canna.com",
+            password="Password123!",
+            first_name="Root",
+            last_name="Admin",
+        )
+        self.users_by_role = {}
+        for role_name in (
+            "Global Admin",
+            "DM Role",
+            "BU User",
+            "Supplier",
+            "Customer (LP User)",
+        ):
+            grp = Group.objects.get(name=role_name)
+            slug = role_name.lower().replace(" ", "_").replace("(", "").replace(")", "")
+            u = User.objects.create_user(
+                email=f"{slug}@canna.com",
+                password="Password123!",
+                first_name=role_name,
+                last_name="Tester",
+                company_name="CANNA Test Co",
+                status=User.Status.ACTIVE,
+                is_active=True,
+            )
+            u.groups.add(grp)
+            u.user_permissions.set(grp.permissions.all())
+            if role_name != "Global Admin":
+                u.countries.add(self.ca)
+            self.users_by_role[role_name] = u
+
+    def test_profile_optional_last_name_and_healthz(self):
+        health = self.client.get(reverse("healthz"))
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(health.json(), {"status": "ok"})
+
+        cust = self.users_by_role["Customer (LP User)"]
+        self.client.force_login(cust)
+        get_resp = self.client.get(reverse("profile"))
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertFalse(get_resp.context["profile_form"].fields["last_name"].required)
+
+        post_resp = self.client.post(
+            reverse("profile"),
+            {
+                "action": "update_profile",
+                "first_name": "Mononym",
+                "last_name": "",
+                "phone": "+1 555 0100",
+                "company_name": "Single Name LP",
+            },
+        )
+        self.assertRedirects(post_resp, reverse("profile"))
+        cust.refresh_from_db()
+        self.assertEqual(cust.first_name, "Mononym")
+        self.assertEqual(cust.last_name, "")
+        self.assertEqual(cust.get_full_name(), "Mononym")
+
+    def test_all_seeded_roles_endpoint_access_matrix(self):
+        def assert_access(user, allowed_gets, denied_gets, denied_posts=()):
+            self.client.force_login(user)
+            for name in allowed_gets:
+                resp = self.client.get(reverse(name))
+                self.assertIn(
+                    resp.status_code,
+                    (200, 302),
+                    f"{user.email} expected 200/302 on GET {name}, got {resp.status_code}",
+                )
+            for name in denied_gets:
+                resp = self.client.get(reverse(name))
+                self.assertEqual(
+                    resp.status_code,
+                    403,
+                    f"{user.email} expected 403 on GET {name}, got {resp.status_code}",
+                )
+            for name in denied_posts:
+                resp = self.client.post(reverse(name), {})
+                self.assertEqual(
+                    resp.status_code,
+                    403,
+                    f"{user.email} expected 403 on POST {name}, got {resp.status_code}",
+                )
+
+        assert_access(
+            self.users_by_role["Customer (LP User)"],
+            allowed_gets=("dashboard", "products", "product_packaging", "documents", "batches", "profile", "global_search"),
+            denied_gets=(
+                "product_create",
+                "product_categories",
+                "document_upload",
+                "document_types",
+                "batches_upload",
+                "users",
+                "permissions_matrix",
+                "entities",
+                "activity_log",
+                "general_settings",
+                "mail_config",
+                "cron_jobs",
+            ),
+            denied_posts=("invite_user", "create_user", "product_packaging_create", "entity_create"),
+        )
+
+        assert_access(
+            self.users_by_role["Supplier"],
+            allowed_gets=("dashboard", "products", "product_categories", "product_packaging", "documents", "document_upload", "document_types", "batches", "profile"),
+            denied_gets=(
+                "product_create",
+                "users",
+                "permissions_matrix",
+                "entities",
+                "activity_log",
+                "general_settings",
+                "mail_config",
+                "cron_jobs",
+            ),
+            denied_posts=("invite_user", "create_user", "product_category_create", "product_packaging_create", "document_type_create", "entity_create"),
+        )
+
+        assert_access(
+            self.users_by_role["DM Role"],
+            allowed_gets=(
+                "dashboard",
+                "products",
+                "product_create",
+                "product_categories",
+                "product_packaging",
+                "document_types",
+                "documents",
+                "batches",
+                "users",
+                "activity_log",
+                "entities",
+                "profile",
+            ),
+            denied_gets=("document_upload", "permissions_matrix", "general_settings", "mail_config", "cron_jobs"),
+            denied_posts=("invite_user", "create_user", "entity_create"),
+        )
+
+        assert_access(
+            self.users_by_role["BU User"],
+            allowed_gets=(
+                "dashboard",
+                "products",
+                "product_categories",
+                "product_packaging",
+                "document_types",
+                "documents",
+                "batches",
+                "users",
+                "activity_log",
+                "entities",
+                "profile",
+            ),
+            denied_gets=(
+                "product_create",
+                "document_upload",
+                "batches_upload",
+                "permissions_matrix",
+                "general_settings",
+                "mail_config",
+                "cron_jobs",
+            ),
+            denied_posts=("create_user", "product_category_create", "document_type_create", "entity_create"),
+        )
+
+        assert_access(
+            self.users_by_role["Global Admin"],
+            allowed_gets=(
+                "dashboard",
+                "products",
+                "product_create",
+                "product_categories",
+                "product_packaging",
+                "document_upload",
+                "document_types",
+                "documents",
+                "batches",
+                "users",
+                "permissions_matrix",
+                "entities",
+                "activity_log",
+                "general_settings",
+                "mail_config",
+                "cron_jobs",
+                "profile",
+            ),
+            denied_gets=(),
+            denied_posts=("group_create",),
+        )
+
+        assert_access(
+            self.superuser,
+            allowed_gets=(
+                "dashboard",
+                "users",
+                "permissions_matrix",
+                "entities",
+                "general_settings",
+                "mail_config",
+                "cron_jobs",
+            ),
+            denied_gets=(),
+        )
+
+    def test_end_to_end_permissions_matrix_sync_and_qcc_batch_upload(self):
+        from django.contrib.auth.models import Permission
+        from .models import BatchUploadQueue, DocumentType, Product, ProductCategory
+
+        bu_user = self.users_by_role["BU User"]
+        bu_grp = Group.objects.get(name="BU User")
+        add_doc_perm = Permission.objects.get(content_type__app_label="portal", codename="add_document")
+        self.assertFalse(bu_user.has_perm("portal.add_document"))
+
+        self.client.force_login(self.superuser)
+        new_perm_ids = [str(p.pk) for p in bu_grp.permissions.all()] + [str(add_doc_perm.pk)]
+        save_resp = self.client.post(
+            reverse("permissions_matrix_save", args=[bu_grp.pk]),
+            {"permissions": new_perm_ids},
+        )
+        self.assertEqual(save_resp.status_code, 302)
+        bu_user = User.objects.get(pk=bu_user.pk)
+        self.assertTrue(bu_user.has_perm("portal.add_document"))
+
+        self.client.force_login(bu_user)
+        self.assertEqual(self.client.get(reverse("document_upload")).status_code, 200)
+
+        cat = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
+        cat.countries.add(self.ca)
+        prod = Product.objects.create(name="Terra Vega", category=cat, is_active=True)
+        prod.countries.add(self.ca)
+        dt_qcc = DocumentType.objects.get(code="QCC")
+
+        supplier = self.users_by_role["Supplier"]
+        self.client.force_login(supplier)
+        pdf_payload = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF"
+        with patch("portal.views.process_queue_item") as mock_proc:
+            def _fake_process(queue_item):
+                batch = Batch.objects.create(
+                    product=prod,
+                    doc_type=dt_qcc,
+                    batch_number="CA-77701",
+                    certificate=SimpleUploadedFile("qcc_ca77701.pdf", pdf_payload, content_type="application/pdf"),
+                    status=Batch.Status.RELEASED,
+                    created_by=queue_item.created_by,
+                )
+                queue_item.status = BatchUploadQueue.Status.PROCESSED
+                queue_item.extracted_batch_number = "CA-77701"
+                queue_item.matched_product = prod
+                queue_item.doc_type = dt_qcc
+                queue_item.matched_batch = batch
+                queue_item.save()
+                return batch
+
+            mock_proc.side_effect = _fake_process
+            up_resp = self.client.post(
+                reverse("batches_upload"),
+                {"file": SimpleUploadedFile("qcc_upload.pdf", pdf_payload, content_type="application/pdf")},
+            )
+            self.assertEqual(up_resp.status_code, 302)
+            self.assertIn("batch=CA-77701", up_resp["Location"])
+            mock_proc.assert_called_once()
+
+        dup_resp = self.client.post(
+            reverse("batches_upload"),
+            {"file": SimpleUploadedFile("qcc_dup.pdf", pdf_payload, content_type="application/pdf")},
+            follow=True,
+        )
+        self.assertEqual(dup_resp.status_code, 200)
+        self.assertContains(dup_resp, "Duplicate file: identical PDF was already processed")

@@ -9,7 +9,7 @@
   </div>
 
   {% if can_view_outgoing and outgoing_form %}
-    <form method="post" action="{% url 'mail_config' %}" class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+    <form method="post" action="{% url 'mail_config' %}" class="canna-card overflow-hidden">
       {% csrf_token %}
       <input type="hidden" name="action" value="save_outgoing" />
 
@@ -117,7 +117,7 @@
   {% endif %}
 
   {% if can_view_incoming and incoming_form %}
-    <form method="post" action="{% url 'mail_config' %}" class="bg-white rounded-md border border-[#BFD9D7]/70 shadow-[0_2px_6px_rgba(0,26,24,0.06)] overflow-hidden">
+    <form method="post" action="{% url 'mail_config' %}" class="canna-card overflow-hidden">
       {% csrf_token %}
       <input type="hidden" name="action" value="save_incoming" />
 

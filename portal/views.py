@@ -64,6 +64,7 @@ from .forms import (
     ScheduleConfigForm,
     is_bu_role_group,
     is_customer_role_group,
+    is_global_role_group,
 )
 from .models import (
     ActivityEvent,
@@ -852,7 +853,10 @@ def _resolve_default_invite_group():
 def _scoped_users_queryset(request, is_global, selected_country_code):
     """Return User queryset scoped to country access and role hierarchy visibility."""
     qs = User.objects.prefetch_related(
-        "countries", "legal_entities", "groups", "user_permissions"
+        "countries",
+        "legal_entities",
+        "groups__permissions__content_type",
+        "user_permissions__content_type",
     ).order_by("-created_at")
     if not request.user.is_superuser:
         qs = qs.filter(is_superuser=False)
@@ -926,6 +930,15 @@ def _build_users_context(
     for u in all_scoped_users:
         u.has_role_group = len(list(u.groups.all())) > 0
         u.display_role = _user_display_role(u)
+        u.is_global_scope = (
+            u.is_superuser
+            or any(
+                p.codename == "view_all_entities"
+                and p.content_type.app_label == "portal"
+                for p in u.user_permissions.all()
+            )
+            or any(is_global_role_group(g) for g in u.groups.all())
+        )
         u.is_invited = u.status == User.Status.PENDING_APPROVAL and not u.has_usable_password()
         u.perm_ids_csv = ",".join(str(p.pk) for p in u.user_permissions.all())
         if u.is_invited:
@@ -965,6 +978,7 @@ def _build_users_context(
     for grp in role_groups:
         grp.is_customer_role = is_customer_role_group(grp)
         grp.is_bu_role = is_bu_role_group(grp)
+        grp.is_global_role = is_global_role_group(grp)
     internal_role_groups = [grp for grp in role_groups if not grp.is_customer_role]
 
     default_invite_group = _resolve_default_invite_group()
@@ -1718,7 +1732,6 @@ def dashboard_view(request):
 
     target_codes = _target_country_codes(user, is_global, selected_country_code)
 
-    # Pending LP Approvals
     pending_approvals = User.objects.none()
     if can_review_approvals:
         pending_qs = (
@@ -1741,7 +1754,6 @@ def dashboard_view(request):
             )
         pending_approvals = pending_qs.distinct()[:10]
 
-    # Not Published Documents count (only if user can view documents)
     unpublished_docs_count = 0
     if user.has_perm("portal.view_document"):
         unpublished_docs_count = (
@@ -1750,7 +1762,6 @@ def dashboard_view(request):
             .count()
         )
 
-    # Recent Batch Upload Queue
     recent_batch_queue = BatchUploadQueue.objects.none()
     if can_view_batch_queue:
         queue_qs = _scoped_batch_queue_queryset(user, is_global, selected_country_code)
@@ -1762,7 +1773,6 @@ def dashboard_view(request):
             )
         recent_batch_queue = queue_qs[:8]
 
-    # Recent Activity derived from AuditModel timestamps across core tables
     recent_activity = []
     if show_dashboard_activity:
         recent_activity = _collect_activity_events(
@@ -1921,7 +1931,7 @@ def users_view(request):
 
 
 def _default_invite_role_id(role_groups):
-    """Return configured General Settings Default User Role ID when assignable."""
+    """Return configured General Settings Default Customer Group ID when assignable."""
     default_id = (
         PortalSettings.objects.filter(pk=PortalSettings.SINGLETON_PK)
         .values_list("default_customer_group_id", flat=True)
@@ -1936,7 +1946,7 @@ def _default_invite_role_id(role_groups):
 @require_POST
 @permission_required("portal.invite_user", raise_exception=True)
 def invite_user_view(request):
-    """Invite an LP user via email and automatically assign General Settings default role."""
+    """Invite an LP user via email with pre-selected Default Customer Group; sends onboarding link."""
     is_global = _is_global_scope(request.user)
     form = InviteUserForm(request.POST)
     form.fields["country"].queryset = _assignable_countries_queryset(request, is_global)
@@ -2057,7 +2067,7 @@ def create_user_view(request):
             request.user.is_superuser,
         )
 
-    countries = form.cleaned_data.get("countries")
+    countries = None if is_global_role_group(group) else form.cleaned_data.get("countries")
     if countries:
         new_user.countries.set(countries)
 
@@ -2128,7 +2138,9 @@ def user_edit_view(request, user_id):
     selected_codes = [c for c in request.POST.getlist("countries") if c]
     assignable_countries = _assignable_countries_queryset(request, is_global)
     effective_group = group_to_assign or target.groups.first()
-    if not selected_codes and is_bu_role_group(effective_group):
+    if is_global_role_group(effective_group):
+        allowed_countries = Country.objects.none()
+    elif not selected_codes and is_bu_role_group(effective_group):
         selected_entity_ids = request.POST.getlist("legal_entities")
         if selected_entity_ids:
             allowed_countries = assignable_countries.filter(
