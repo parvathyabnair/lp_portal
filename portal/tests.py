@@ -1140,6 +1140,11 @@ class SeedPortalAndPermissionsTests(TestCase):
             set(bu_grp.permissions.values_list("pk", flat=True)),
         )
 
+        active_resp = self.client.get(f"{reverse('users')}?status=active")
+        self.assertContains(active_resp, '<th scope="col" class="py-3 px-4">Company Name</th>', html=False)
+        self.assertContains(active_resp, "Multi BU")
+        self.assertContains(active_resp, "CANNA Regional")
+
     def test_create_user_clears_mismatched_country_filter_and_shows_banner(self):
         call_command("seed_portal")
         ca = Country.objects.get(code="CA")
@@ -1520,6 +1525,26 @@ class SeedPortalAndPermissionsTests(TestCase):
         member = User.objects.get(pk=member.pk)
         self.assertTrue(member.has_perm("portal.view_activity_log"))
         self.assertFalse(member.has_perm("portal.view_product"))
+
+    def test_background_angle_elements_rendered_on_app_and_auth_pages(self):
+        call_command("seed_portal")
+        self.client.force_login(self.superuser)
+
+        for url_name in ("dashboard", "products", "documents", "users", "profile"):
+            resp = self.client.get(reverse(url_name))
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, "bg-angle-element-left.svg")
+            self.assertContains(resp, "bg angle element.svg")
+            self.assertContains(resp, 'class="canna-bg-angle-left"')
+            self.assertContains(resp, 'class="canna-bg-angle-right"')
+
+        self.client.logout()
+        for url_name in ("signup", "password_reset"):
+            resp = self.client.get(reverse(url_name))
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, "bg angle element.svg")
+            self.assertContains(resp, 'class="canna-bg-angle-left-corner"')
+            self.assertContains(resp, 'class="canna-bg-angle-right"')
 
     def test_global_admin_can_view_and_edit_permissions_but_cannot_create_groups(self):
         call_command("seed_portal")
@@ -5322,6 +5347,9 @@ class InternalOnboardingLoginAndProductEnhancementTests(TestCase):
         even_get = self.client.get(reverse("product_create"))
         self.assertEqual(even_get.status_code, 200)
         self.assertContains(even_get, "Product Image (.png, .jpg, .jpeg, .webp)")
+        self.assertContains(even_get, 'id="product-image-picker"')
+        self.assertContains(even_get, 'id="product-image-btn"')
+        self.assertContains(even_get, 'id="product-image-filename"')
         self.assertContains(even_get, ".webp")
         self.assertNotContains(even_get, "sm:col-span-2")
 

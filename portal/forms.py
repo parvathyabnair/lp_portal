@@ -861,7 +861,7 @@ class ProductForm(forms.Form):
     image = forms.ImageField(
         label=_("Product Image (.png, .jpg, .jpeg, .webp)"),
         required=False,
-        widget=forms.ClearableFileInput(
+        widget=forms.FileInput(
             attrs={"accept": ".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"}
         ),
     )
@@ -886,7 +886,14 @@ class ProductForm(forms.Form):
             self.fields["packaging"].queryset = packaging_queryset
         _apply_input_classes(
             self,
-            extra_classes={"category": "bg-white", "image": "bg-white"},
+            extra_classes={"category": "bg-white"},
+        )
+        self.fields["image"].widget.attrs["class"] = (
+            "absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+        )
+        self.fields["image"].widget.attrs["style"] = (
+            "position: absolute; inset: 0; width: 100%; height: 100%; "
+            "opacity: 0; cursor: pointer; z-index: 10;"
         )
 
     def clean_name(self):

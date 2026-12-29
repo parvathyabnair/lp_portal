@@ -257,11 +257,58 @@
   .canna-sidebar {
     background-color: var(---ffffff-white);
     box-shadow: var(--shadow-sidebar);
+    overflow: hidden;
+    z-index: 20;
   }
 
   .canna-topbar {
     background: var(--gradient-topbar);
     box-shadow: var(--shadow-topbar);
+  }
+
+  .canna-bg-angle-left {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: auto;
+    pointer-events: none;
+    user-select: none;
+    z-index: 0;
+  }
+
+  .canna-bg-angle-right {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    width: clamp(340px, 50vw, 904px);
+    max-width: 100%;
+    height: auto;
+    transform: translateY(58%);
+    pointer-events: none;
+    user-select: none;
+    z-index: 0;
+  }
+
+  .canna-bg-angle-left-corner {
+    position: fixed;
+    left: 0;
+    bottom: 0;
+    width: clamp(280px, 42vw, 720px);
+    max-width: 100%;
+    height: auto;
+    transform: scaleX(-1) translateY(58%);
+    pointer-events: none;
+    user-select: none;
+    z-index: 0;
+  }
+
+  .canna-mobile-menu {
+    background-image: url("../img/bg-angle-element-left.svg");
+    background-repeat: no-repeat;
+    background-position: left bottom;
+    background-size: 100% auto;
   }
 }
 

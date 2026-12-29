@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="190" viewBox="0 0 260 190" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="bgAngleLeftGrad" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#e8f1f1" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#e8f1f1" stop-opacity="0.72"/>
+    </linearGradient>
+  </defs>
+  <path d="M0,0 L260,70 L260,190 L0,190 Z" fill="url(#bgAngleLeftGrad)"/>
+</svg>

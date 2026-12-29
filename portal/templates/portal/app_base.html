@@ -6,7 +6,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}CANNA LP Portal{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261228">
+  <link rel="stylesheet" href="{% static 'css/portal.css' %}?v=20261229">
 </head>
 
 <body class="min-h-screen bg-[#F8FAF9] text-[#00685E] antialiased">
@@ -15,8 +15,11 @@
     <aside id="sidebar-nav"
       class="hidden lg:flex w-[260px] shrink-0 canna-sidebar flex-col sticky top-0 h-screen"
       aria-label="Sidebar">
+      <img src="{% static 'img/bg-angle-element-left.svg' %}" alt="" aria-hidden="true"
+        class="canna-bg-angle-left">
+
       <!-- Branding -->
-      <div class="pt-0 pb-3 px-5 flex flex-col items-center shrink-0">
+      <div class="relative z-10 pt-0 pb-3 px-5 flex flex-col items-center shrink-0">
         <a href="{% if can_view_dashboard %}{% url 'dashboard' %}{% else %}{% url 'products' %}{% endif %}"
           class="block focus:outline-none">
           <img src="{% static 'img/canna-agri-logo-dark.svg' %}" alt="CANNA Agri Solutions"
@@ -26,7 +29,7 @@
 
       <!-- Workspace Country Switcher -->
       {% if show_country_workspace %}
-      <div class="px-5 pt-2 pb-4">
+      <div class="relative z-10 px-5 pt-2 pb-4">
         <form method="get"
           action="{% if request.resolver_match.url_name == 'product_categories' %}{% url 'product_categories' %}{% elif request.resolver_match.url_name == 'product_category_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'product_packaging' %}{% url 'product_packaging' %}{% elif request.resolver_match.url_name == 'product_packaging_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'product_detail' %}{{ request.path }}{% elif request.resolver_match.url_name == 'document_types' %}{% url 'document_types' %}{% elif active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'permissions' %}{% url 'permissions_matrix' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% elif active_section == 'activity' %}{% url 'activity_log' %}{% elif active_section == 'search' %}{% url 'global_search' %}{% else %}{% url 'dashboard' %}{% endif %}"
           class="space-y-1.5">
@@ -60,7 +63,7 @@
       {% endif %}
 
       <!-- Navigation Links -->
-      <nav class="flex-1 overflow-y-auto py-3 space-y-0.5" aria-label="Primary">
+      <nav class="relative z-10 flex-1 overflow-y-auto py-3 space-y-0.5" aria-label="Primary">
         {% if can_view_dashboard %}
         <a href="{% url 'dashboard' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == "dashboard" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors whitespace-nowrap {% if active_section == 'dashboard' %}bg-[#00685E] text-white font-semibold{% else %}font-medium text-[#00685E] hover:text-[#00685E] hover:bg-[#F1F6F6]{% endif %}">
@@ -248,7 +251,7 @@
       </nav>
 
       <!-- Signed-in Scope Summary Footer -->
-      <div class="px-5 py-4 border-t border-[#E8F1F1]/70 bg-white">
+      <div class="relative z-10 px-5 py-4 shrink-0">
         <div class="text-xs font-semibold text-[#00685E] truncate">
           {{ request.user.get_full_name|default:request.user.email }}
         </div>
@@ -275,7 +278,7 @@
           </button>
 
           <ul id="mobile-nav-menu" popover="auto"
-            class="m-0 p-2 w-64 rounded-md border border-[#BFD9D7] bg-white shadow-lg">
+            class="m-0 p-2 w-64 rounded-md border border-[#BFD9D7] bg-white shadow-lg canna-mobile-menu">
             {% if can_view_dashboard %}
             <li>
               <a href="{% url 'dashboard' %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" {% if active_section == 'dashboard' %}aria-current="page"{% endif %}
@@ -423,8 +426,14 @@
         </div>
       </header>
 
+      <!-- Decorative bottom background angle elements -->
+      <img src="{% static 'img/bg angle element.svg' %}" alt="" aria-hidden="true"
+        class="canna-bg-angle-left-corner lg:hidden">
+      <img src="{% static 'img/bg angle element.svg' %}" alt="" aria-hidden="true"
+        class="canna-bg-angle-right">
+
       <!-- Main Viewport -->
-      <main class="flex-1 p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+      <main class="relative z-10 flex-1 p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
         {% if messages %}
         <div class="mb-6 space-y-2" role="status" aria-live="polite">
           {% for msg in messages %}
