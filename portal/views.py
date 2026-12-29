@@ -982,8 +982,12 @@ def _build_users_context(
         "rejected": 0,
         "all": len(all_scoped_users),
     }
+    default_invite_group = _resolve_default_invite_group()
+    default_invite_role_id = default_invite_group.pk if default_invite_group else None
+
     for u in all_scoped_users:
-        u.has_role_group = len(list(u.groups.all())) > 0
+        user_groups = list(u.groups.all())
+        u.has_role_group = len(user_groups) > 0
         u.display_role = _user_display_role(u)
         u.is_global_scope = (
             u.is_superuser
@@ -992,7 +996,10 @@ def _build_users_context(
                 and p.content_type.app_label == "portal"
                 for p in u.user_permissions.all()
             )
-            or any(is_global_role_group(g) for g in u.groups.all())
+            or any(is_global_role_group(g) for g in user_groups)
+        )
+        u.is_customer_role = bool(
+            default_invite_group and any(g.pk == default_invite_group.pk for g in user_groups)
         )
         u.is_invited = u.status == User.Status.PENDING_APPROVAL and not u.has_usable_password()
         u.perm_ids_csv = ",".join(str(p.pk) for p in u.user_permissions.all())
@@ -1036,8 +1043,6 @@ def _build_users_context(
         grp.is_global_role = is_global_role_group(grp)
     internal_role_groups = [grp for grp in role_groups if not grp.is_customer_role]
 
-    default_invite_group = _resolve_default_invite_group()
-    default_invite_role_id = default_invite_group.pk if default_invite_group else None
     if invite_form is None:
         invite_form = InviteUserForm()
     invite_form.fields["country"].queryset = assignable_countries
@@ -3580,6 +3585,7 @@ def _build_entities_context(
     open_modal="",
     edit_action="",
     edit_target_code="",
+    edit_target_id="",
 ):
     """Build template context for the Entities & Countries management screen."""
     ctx = _shell_context(request, "entities")
@@ -3610,15 +3616,44 @@ def _build_entities_context(
             | Q(legal_entity__code__icontains=search_query)
         )
 
+    has_entity_or_country_write = any(
+        request.user.has_perm(p)
+        for p in (
+            "portal.add_legalentity",
+            "portal.change_legalentity",
+            "portal.add_country",
+            "portal.change_country",
+        )
+    )
+    all_entities_records = (
+        [
+            {"id": str(e.pk), "code": e.code, "name": e.name}
+            for e in LegalEntity.objects.order_by("name")
+        ]
+        if has_entity_or_country_write
+        else []
+    )
+    all_countries_records = (
+        [
+            {"code": c.code, "name": c.name}
+            for c in Country.objects.order_by("name")
+        ]
+        if has_entity_or_country_write
+        else []
+    )
+
     ctx.update(
         {
             "entities_list": entities_qs,
             "countries_list": countries_qs,
+            "all_entities_records": all_entities_records,
+            "all_countries_records": all_countries_records,
             "entity_form": entity_form or LegalEntityForm(),
             "country_form": country_form or CountryForm(),
             "open_modal": open_modal,
             "edit_action": edit_action,
             "edit_target_code": edit_target_code,
+            "edit_target_id": edit_target_id,
             "search_query": search_query,
         }
     )
@@ -3677,6 +3712,7 @@ def entity_edit_view(request, entity_id):
                 entity_form=form,
                 open_modal="edit-entity",
                 edit_action=reverse("entity_edit", args=[entity.pk]),
+                edit_target_id=str(entity.pk),
             ),
         )
 

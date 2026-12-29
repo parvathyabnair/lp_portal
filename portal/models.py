@@ -7,6 +7,7 @@ from django.contrib.auth.models import (
     BaseUserManager,
     PermissionsMixin,
 )
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models.signals import m2m_changed, post_save
 from django.dispatch import receiver
@@ -73,6 +74,24 @@ class SluggedModel(models.Model):
             self.slug = self._build_unique_slug()
         super().save(*args, **kwargs)
 
+def find_case_insensitive_conflict(
+    model_cls,
+    field_name,
+    value,
+    exclude_pk=None,
+    *,
+    uppercase=False,
+):
+    """Normalize a string value and return (cleaned, exists_in_other_row)."""
+    cleaned = (value or "").strip()
+    if uppercase:
+        cleaned = cleaned.upper()
+    qs = model_cls.objects.filter(**{f"{field_name}__iexact": cleaned})
+    if exclude_pk is not None:
+        qs = qs.exclude(pk=exclude_pk)
+    return cleaned, qs.exists()
+
+
 class LegalEntity(AuditModel):
     """
     Represents registered corporate entities governing one or more operating countries.
@@ -88,6 +107,38 @@ class LegalEntity(AuditModel):
         db_table = "legal_entities"
         ordering = ["name"]
         verbose_name_plural = "Legal Entities"
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        exclude_pk = None if self._state.adding else self.pk
+        if self.code:
+            code, exists = find_case_insensitive_conflict(
+                LegalEntity,
+                "code",
+                self.code,
+                exclude_pk=exclude_pk,
+                uppercase=True,
+            )
+            self.code = code
+            if exists:
+                errors["code"] = _(
+                    "A legal entity with code '%(code)s' already exists."
+                ) % {"code": code}
+        if self.name:
+            name, exists = find_case_insensitive_conflict(
+                LegalEntity,
+                "name",
+                self.name,
+                exclude_pk=exclude_pk,
+            )
+            self.name = name
+            if exists:
+                errors["name"] = _(
+                    "A legal entity with name '%(name)s' already exists."
+                ) % {"name": name}
+        if errors:
+            raise ValidationError(errors)
 
     def __str__(self):
         return f"{self.name} ({self.code})"
@@ -112,6 +163,35 @@ class Country(AuditModel):
         db_table = "countries"
         ordering = ["name"]
         verbose_name_plural = "Countries"
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        exclude_pk = None if self._state.adding else self.pk
+        if self.code:
+            code, exists = find_case_insensitive_conflict(
+                Country,
+                "code",
+                self.code,
+                exclude_pk=exclude_pk,
+                uppercase=True,
+            )
+            if self._state.adding:
+                self.code = code
+            if exists:
+                errors["code"] = _("Country code '%(code)s' already exists.") % {"code": code}
+        if self.name:
+            name, exists = find_case_insensitive_conflict(
+                Country,
+                "name",
+                self.name,
+                exclude_pk=exclude_pk,
+            )
+            self.name = name
+            if exists:
+                errors["name"] = _("A country with name '%(name)s' already exists.") % {"name": name}
+        if errors:
+            raise ValidationError(errors)
 
     def __str__(self):
         return f"{self.name} ({self.code})"

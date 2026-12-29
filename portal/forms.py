@@ -19,6 +19,7 @@ from .models import (
     ProductCategory,
     ProductPackaging,
     User,
+    find_case_insensitive_conflict,
 )
 
 
@@ -43,18 +44,44 @@ def _apply_input_classes(form, extra_classes=None):
             field.widget.attrs["aria-describedby"] = f"id_{name}_error"
 
 
+def _validate_unique_ci_value(
+    model_cls,
+    field_name,
+    value,
+    instance,
+    error_template,
+    label=None,
+    *,
+    uppercase=False,
+):
+    """Normalize value and raise ValidationError when another row matches case-insensitively."""
+    exclude_pk = instance.pk if instance is not None else None
+    cleaned, exists = find_case_insensitive_conflict(
+        model_cls,
+        field_name,
+        value,
+        exclude_pk=exclude_pk,
+        uppercase=uppercase,
+    )
+    if exists:
+        params = {"value": cleaned, "code": cleaned, "name": cleaned}
+        if label is not None:
+            params["label"] = label
+        raise forms.ValidationError(error_template, params=params)
+    return cleaned
+
+
 def _validate_unique_upper_code(model_cls, field_name, value, instance, label):
     """Normalize a master-data code to uppercase and enforce uniqueness."""
-    code = value.strip().upper()
-    qs = model_cls.objects.filter(**{f"{field_name}__iexact": code})
-    if instance is not None:
-        qs = qs.exclude(pk=instance.pk)
-    if qs.exists():
-        raise forms.ValidationError(
-            _("%(label)s with code '%(code)s' already exists."),
-            params={"label": label, "code": code},
-        )
-    return code
+    return _validate_unique_ci_value(
+        model_cls,
+        field_name,
+        value,
+        instance,
+        _("%(label)s with code '%(code)s' already exists."),
+        label=label,
+        uppercase=True,
+    )
 
 
 def is_customer_role_group(group):
@@ -398,9 +425,14 @@ class InviteUserForm(forms.Form):
 
 
 class CreateUserForm(forms.Form):
-    """Direct user creation form with mandatory Company Name and Role Template."""
+    """Direct user creation form with mandatory First Name, Company Name, and Role Template."""
 
-    first_name = forms.CharField(label=_("First Name"), max_length=150, required=False)
+    first_name = forms.CharField(
+        label=_("First Name"),
+        max_length=150,
+        required=True,
+        error_messages={"required": _("Please enter a first name.")},
+    )
     last_name = forms.CharField(label=_("Last Name"), max_length=150, required=False)
     company_name = forms.CharField(
         label=_("Company Name"),
@@ -663,19 +695,23 @@ class LegalEntityForm(forms.Form):
         _apply_input_classes(self)
 
     def clean_code(self):
-        code = self.cleaned_data["code"].strip().upper()
-        qs = LegalEntity.objects.filter(code__iexact=code)
-        if self.instance is not None:
-            qs = qs.exclude(pk=self.instance.pk)
-        if qs.exists():
-            raise forms.ValidationError(
-                _("A legal entity with code '%(code)s' already exists."),
-                params={"code": code},
-            )
-        return code
+        return _validate_unique_ci_value(
+            LegalEntity,
+            "code",
+            self.cleaned_data["code"],
+            self.instance,
+            _("A legal entity with code '%(code)s' already exists."),
+            uppercase=True,
+        )
 
     def clean_name(self):
-        return self.cleaned_data["name"].strip()
+        return _validate_unique_ci_value(
+            LegalEntity,
+            "name",
+            self.cleaned_data["name"],
+            self.instance,
+            _("A legal entity with name '%(name)s' already exists."),
+        )
 
 
 class CountryForm(forms.Form):
@@ -715,15 +751,23 @@ class CountryForm(forms.Form):
         code = self.cleaned_data["code"].strip().upper()
         if len(code) != 2 or not code.isalpha():
             raise forms.ValidationError(_("Enter a 2-letter ISO country code (e.g., CA)."))
-        if Country.objects.filter(code__iexact=code).exists():
-            raise forms.ValidationError(
-                _("Country code '%(code)s' already exists."),
-                params={"code": code},
-            )
-        return code
+        return _validate_unique_ci_value(
+            Country,
+            "code",
+            code,
+            None,
+            _("Country code '%(code)s' already exists."),
+            uppercase=True,
+        )
 
     def clean_name(self):
-        return self.cleaned_data["name"].strip()
+        return _validate_unique_ci_value(
+            Country,
+            "name",
+            self.cleaned_data["name"],
+            self.instance,
+            _("A country with name '%(name)s' already exists."),
+        )
 
 
 class GroupCreateForm(forms.Form):
@@ -1076,7 +1120,7 @@ class DocumentForm(forms.Form):
         label=_("Batch / Lot Number"),
         max_length=100,
         required=False,
-        widget=forms.TextInput(attrs={"placeholder": "Batch / Lot Number"}),
+        widget=forms.TextInput(attrs={"placeholder": "Batch Number"}),
     )
     file = forms.FileField(
         label=_("PDF File"),

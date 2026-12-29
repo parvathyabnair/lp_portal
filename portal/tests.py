@@ -828,6 +828,121 @@ class EntitiesAndCountriesTests(TestCase):
             ["CANNA-INTL"],
         )
 
+    def test_case_insensitive_conflict_errors_on_entity_and_country_create_and_edit(self):
+        from django.core.exceptions import ValidationError
+
+        self.client.force_login(self.admin)
+
+        # Case-insensitive LegalEntity code conflict on create & edit
+        dup_entity_code = self.client.post(
+            reverse("entity_create"),
+            {"code": "canna-ca", "name": "New Distinct Name"},
+        )
+        self.assertEqual(dup_entity_code.status_code, 200)
+        self.assertContains(dup_entity_code, "A legal entity with code &#x27;CANNA-CA&#x27; already exists.")
+        self.assertEqual(LegalEntity.objects.count(), 2)
+
+        edit_entity_code_conflict = self.client.post(
+            reverse("entity_edit", args=[self.entity_alt.pk]),
+            {"code": "canna-ca", "name": "CANNA International NV"},
+        )
+        self.assertEqual(edit_entity_code_conflict.status_code, 200)
+        self.assertContains(
+            edit_entity_code_conflict,
+            "A legal entity with code &#x27;CANNA-CA&#x27; already exists.",
+        )
+
+        # Case-insensitive LegalEntity name conflict on create & edit
+        dup_entity_name = self.client.post(
+            reverse("entity_create"),
+            {"code": "CANNA-CT", "name": "  canna canada corp.  "},
+        )
+        self.assertEqual(dup_entity_name.status_code, 200)
+        self.assertContains(
+            dup_entity_name,
+            "A legal entity with name &#x27;canna canada corp.&#x27; already exists.",
+        )
+        self.assertFalse(LegalEntity.objects.filter(code="CANNA-CT").exists())
+
+        edit_entity_name_conflict = self.client.post(
+            reverse("entity_edit", args=[self.entity_alt.pk]),
+            {"code": "CANNA-INTL", "name": "CANNA CANADA CORP."},
+        )
+        self.assertEqual(edit_entity_name_conflict.status_code, 200)
+        self.assertContains(
+            edit_entity_name_conflict,
+            "A legal entity with name &#x27;CANNA CANADA CORP.&#x27; already exists.",
+        )
+
+        # Updating same entity preserving its own code & name still succeeds
+        self_edit_entity = self.client.post(
+            reverse("entity_edit", args=[self.entity.pk]),
+            {"code": "canna-ca", "name": "CANNA Canada Corp."},
+        )
+        self.assertRedirects(self_edit_entity, reverse("entities"))
+
+        # Case-insensitive Country ISO code & name conflicts on create & edit
+        dup_country_code = self.client.post(
+            reverse("country_create"),
+            {"code": "ca", "name": "Distinct Country", "legal_entity": str(self.entity.pk)},
+        )
+        self.assertEqual(dup_country_code.status_code, 200)
+        self.assertContains(dup_country_code, "Country code &#x27;CA&#x27; already exists.")
+        self.assertEqual(Country.objects.count(), 1)
+
+        dup_country_name = self.client.post(
+            reverse("country_create"),
+            {"code": "GB", "name": "  canada ", "legal_entity": str(self.entity_alt.pk)},
+        )
+        self.assertEqual(dup_country_name.status_code, 200)
+        self.assertContains(dup_country_name, "A country with name &#x27;canada&#x27; already exists.")
+        self.assertFalse(Country.objects.filter(code="GB").exists())
+
+        de = Country.objects.create(code="DE", name="Germany", legal_entity=self.entity_alt)
+        edit_country_name_conflict = self.client.post(
+            reverse("country_edit", args=[de.code]),
+            {"name": "CANADA", "legal_entity": str(self.entity_alt.pk)},
+        )
+        self.assertEqual(edit_country_name_conflict.status_code, 200)
+        self.assertContains(
+            edit_country_name_conflict,
+            "A country with name &#x27;CANADA&#x27; already exists.",
+        )
+        de.refresh_from_db()
+        self.assertEqual(de.name, "Germany")
+
+        # Updating same country preserving its own name still succeeds
+        self_edit_country = self.client.post(
+            reverse("country_edit", args=[de.code]),
+            {"name": "germany", "legal_entity": str(self.entity_alt.pk)},
+        )
+        self.assertRedirects(self_edit_country, reverse("entities"))
+        de.refresh_from_db()
+        self.assertEqual(de.name, "germany")
+
+        # Entities page embeds full conflict catalog even when workspace country filter hides DE
+        filtered_page = self.client.get(f"{reverse('entities')}?country=CA")
+        self.assertEqual(filtered_page.status_code, 200)
+        self.assertContains(filtered_page, 'id="entities-conflict-records"')
+        self.assertContains(filtered_page, 'id="countries-conflict-records"')
+        self.assertContains(filtered_page, "CANNA-INTL")
+        self.assertContains(filtered_page, '"DE"')
+
+        search_page = self.client.get(reverse("entities"), {"q": "International"})
+        self.assertEqual(search_page.status_code, 200)
+        self.assertNotContains(search_page, "Clear search")
+        self.assertContains(search_page, "Reset")
+
+        # Model full_clean() also enforces case-insensitive uniqueness
+        with self.assertRaises(ValidationError):
+            LegalEntity(code="canna-ca", name="Other Corp").full_clean()
+        with self.assertRaises(ValidationError):
+            LegalEntity(code="CANNA-XX", name="canna canada corp.").full_clean()
+        with self.assertRaises(ValidationError):
+            Country(code="ca", name="Other", legal_entity=self.entity).full_clean()
+        with self.assertRaises(ValidationError):
+            Country(code="US", name="canada", legal_entity=self.entity).full_clean()
+
     def test_delete_protected_entity_shows_error_and_unlinked_deletes(self):
         self.client.force_login(self.admin)
 
@@ -1065,6 +1180,22 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertContains(inactive_resp, "Inactive")
         self.assertNotContains(inactive_resp, "Deactivated")
 
+        missing_first_name = self.client.post(
+            reverse("create_user"),
+            {
+                "first_name": "   ",
+                "last_name": "User",
+                "company_name": "CANNA CA",
+                "email": "nofirstname@canna.com",
+                "role": str(bu_grp.pk),
+                "countries": [ca.code],
+            },
+        )
+        self.assertEqual(missing_first_name.status_code, 200)
+        self.assertContains(missing_first_name, "Please enter a first name.")
+        self.assertFalse(User.objects.filter(email="nofirstname@canna.com").exists())
+        self.assertContains(missing_first_name, 'id="id_create_first_name" name="first_name" type="text" required')
+
         missing_company = self.client.post(
             reverse("create_user"),
             {
@@ -1144,6 +1275,45 @@ class SeedPortalAndPermissionsTests(TestCase):
         self.assertContains(active_resp, '<th scope="col" class="py-3 px-4">Company Name</th>', html=False)
         self.assertContains(active_resp, "Multi BU")
         self.assertContains(active_resp, "CANNA Regional")
+        self.assertContains(active_resp, 'id="edit-country-single"')
+        self.assertContains(active_resp, 'id="id_edit_country_single"')
+        self.assertContains(active_resp, 'id="edit-country-multi"')
+        edit_select_html = active_resp.content.decode().split('id="id_edit_role"')[1].split("</select>")[0]
+        self.assertIn(
+            f'<option value="{customer_grp.pk}" data-single-country="1"',
+            edit_select_html,
+        )
+        self.assertIn(
+            f'<option value="{bu_grp.pk}" data-single-country="0"',
+            edit_select_html,
+        )
+
+        # Updating a user to Customer with a single country saves cleanly
+        single_customer_resp = self.client.post(
+            reverse("user_edit", args=[bu_user.pk]),
+            {
+                "first_name": "Converted",
+                "last_name": "Customer",
+                "phone": "",
+                "role": str(customer_grp.pk),
+                "countries": [de.code],
+                "status_tab": "active",
+            },
+        )
+        self.assertRedirects(single_customer_resp, f"{reverse('users')}?status=active")
+        bu_user.refresh_from_db()
+        self.assertEqual(list(bu_user.countries.values_list("code", flat=True)), [de.code])
+        converted_resp = self.client.get(f"{reverse('users')}?status=active")
+        self.assertContains(
+            converted_resp,
+            f'data-action="{reverse("user_edit", args=[bu_user.pk])}"',
+        )
+        converted_btn_html = (
+            converted_resp.content.decode()
+            .split(f'data-action="{reverse("user_edit", args=[bu_user.pk])}"')[1]
+            .split(">")[0]
+        )
+        self.assertIn('data-is-customer="1"', converted_btn_html)
 
     def test_create_user_clears_mismatched_country_filter_and_shows_banner(self):
         call_command("seed_portal")
@@ -1163,6 +1333,7 @@ class SeedPortalAndPermissionsTests(TestCase):
         resp = self.client.post(
             reverse("create_user"),
             {
+                "first_name": "NorthStar",
                 "company_name": "NorthStar CA",
                 "email": "northstar-ca@test.com",
                 "role": str(dm_grp.pk),
@@ -1339,6 +1510,7 @@ class SeedPortalAndPermissionsTests(TestCase):
         ga_create_admin = self.client.post(
             reverse("create_user"),
             {
+                "first_name": "Escalated",
                 "company_name": "Escalated Co",
                 "email": "escalated-ga@canna.com",
                 "role": str(global_admin_grp.pk),
@@ -1372,6 +1544,7 @@ class SeedPortalAndPermissionsTests(TestCase):
             bu_create_forbidden = self.client.post(
                 reverse("create_user"),
                 {
+                    "first_name": "Blocked",
                     "company_name": "Blocked Role Co",
                     "email": f"blocked-{forbidden_grp.pk}@canna.com",
                     "role": str(forbidden_grp.pk),
@@ -3250,12 +3423,16 @@ class SupplierBatchesMenuTests(TestCase):
         self.assertEqual(batches_page.status_code, 200)
         self.assertContains(batches_page, "Batch Documents")
         self.assertContains(batches_page, "Batch Document Logs")
+        self.assertContains(batches_page, '<th scope="col" class="py-3 px-4">Uploaded Date</th>', html=False)
+        self.assertNotContains(batches_page, '<th scope="col" class="py-3 px-4">Created</th>', html=False)
         self.assertContains(batches_page, "CA-24118")
         self.assertNotContains(batches_page, "CA-99999")
 
         logs_page = self.client.get(reverse("batches"), {"tab": "logs"})
         self.assertEqual(logs_page.status_code, 200)
         self.assertContains(logs_page, "Batch Document Logs")
+        self.assertContains(logs_page, '<th scope="col" class="py-3 px-4">Uploaded Date</th>', html=False)
+        self.assertNotContains(logs_page, '<th scope="col" class="py-3 px-4">Uploaded</th>', html=False)
         self.assertContains(logs_page, "QCC_CA-24118_Supplier1.pdf")
         self.assertContains(logs_page, "QCC_CA-24119_Supplier2.pdf")
 
@@ -5097,6 +5274,21 @@ class GeneralSettingsTests(TestCase):
             "Customer (LP User) accounts can only be assigned to a single country.",
         )
 
+        users_custom_resp = self.client.get(f"{reverse('users')}?status=active")
+        custom_edit_select_html = (
+            users_custom_resp.content.decode()
+            .split('id="id_edit_role"')[1]
+            .split("</select>")[0]
+        )
+        self.assertIn(
+            f'<option value="{custom_customer.pk}" data-single-country="1"',
+            custom_edit_select_html,
+        )
+        self.assertIn(
+            f'<option value="{orig_customer.pk}" data-single-country="0"',
+            custom_edit_select_html,
+        )
+
     def test_permissions_and_group_delete_guard_for_general_settings(self):
         from django.contrib import admin
         from django.test import RequestFactory
@@ -5426,6 +5618,7 @@ class InternalOnboardingLoginAndProductEnhancementTests(TestCase):
         create_post = self.client.post(
             reverse("create_user"),
             {
+                "first_name": "Internal",
                 "company_name": "Internal Co",
                 "email": "created-by-createonly@canna.com",
                 "role": str(dm_grp.pk),
@@ -5570,6 +5763,7 @@ class InternalOnboardingLoginAndProductEnhancementTests(TestCase):
         create_resp = self.client.post(
             reverse("create_user"),
             {
+                "first_name": "Global",
                 "company_name": "CANNA Global",
                 "email": "created-global@canna.com",
                 "role": str(global_grp.pk),
