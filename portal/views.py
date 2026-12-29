@@ -1,5 +1,6 @@
 import ast
 from datetime import datetime, timedelta
+import hashlib
 import imaplib
 import io
 import mimetypes
@@ -36,6 +37,7 @@ from django.utils.http import (
     urlsafe_base64_decode,
     urlsafe_base64_encode,
 )
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from django_q.models import Failure, OrmQ, Schedule, Success, Task
 from django_q.tasks import async_task
@@ -542,6 +544,64 @@ def _can_access_users_page(user):
     )
 
 
+def _resolve_selected_country_code(request, workspace_countries):
+    """Resolve and validate the optional ?country= query parameter."""
+    raw_country = (request.GET.get("country") or "").strip()
+    if not raw_country or raw_country.lower() == "all":
+        return "all"
+    matched_country = workspace_countries.filter(code__iexact=raw_country).first()
+    return matched_country.code if matched_country is not None else "all"
+
+
+def _product_catalog_snapshot(
+    user,
+    is_global,
+    selected_country_code,
+    visibility="all",
+    category_code="",
+):
+    """Return (visible_slugs, fingerprint) for live catalog visibility polling."""
+    can_manage_catalog = _can_manage_catalog_visibility(user)
+    qs = _scoped_products_queryset(
+        user,
+        is_global,
+        selected_country_code,
+        active_only=not can_manage_catalog,
+    )
+    if can_manage_catalog:
+        if visibility == "active":
+            qs = qs.filter(is_active=True)
+        elif visibility in ("unpublished", "archived"):
+            qs = qs.filter(is_active=False)
+    if category_code:
+        qs = qs.filter(category__code=category_code)
+
+    prod_rows = list(qs.values_list("id", "slug", "is_active", "updated_at"))
+    prod_ids = [pid for pid, _, _, _ in prod_rows]
+    target_codes = _target_country_codes(user, is_global, selected_country_code)
+    mapping_qs = ProductCountry.objects.filter(product_id__in=prod_ids).order_by(
+        "product_id", "country_id"
+    )
+    if target_codes is not None:
+        mapping_qs = mapping_qs.filter(country_id__in=target_codes)
+    if not can_manage_catalog:
+        mapping_qs = mapping_qs.filter(is_published=True)
+    mapping_rows = list(
+        mapping_qs.values_list("product_id", "country_id", "is_published")
+    )
+
+    parts = [
+        f"m:{int(can_manage_catalog)}",
+        *(
+            f"p:{pid}:{slug}:{int(active)}:{ts.isoformat() if ts else ''}"
+            for pid, slug, active, ts in prod_rows
+        ),
+        *(f"c:{pid}:{cid}:{int(pub)}" for pid, cid, pub in mapping_rows),
+    ]
+    fingerprint = hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:16]
+    return [slug for _, slug, _, _ in prod_rows], fingerprint
+
+
 def _shell_context(request, active_section):
     """Shared sidebar & topbar context for authenticated portal pages."""
     user = request.user
@@ -553,13 +613,7 @@ def _shell_context(request, active_section):
     legal_entities = LegalEntity.objects.order_by("name")
     workspace_countries = _user_assignable_countries(user, is_global=is_global)
     show_country_workspace = is_global or workspace_countries.count() > 1
-
-    raw_country = (request.GET.get("country") or "").strip()
-    if not raw_country or raw_country.lower() == "all":
-        selected_country_code = "all"
-    else:
-        matched_country = workspace_countries.filter(code__iexact=raw_country).first()
-        selected_country_code = matched_country.code if matched_country is not None else "all"
+    selected_country_code = _resolve_selected_country_code(request, workspace_countries)
 
     initials = (
         f"{user.first_name[:1]}{user.last_name[:1]}".upper()
@@ -614,6 +668,7 @@ def _shell_context(request, active_section):
     }
 
 @login_required
+@never_cache
 def global_search_view(request):
     """Permission-aware and country-scoped global search across portal modules."""
     ctx = _shell_context(request, "search")
@@ -1294,6 +1349,7 @@ ACTIVITY_ACTION_CHOICES = [
     ("DOCUMENT_UPDATED", "Document Updated"),
     ("DOCUMENT_PUBLISHED", "Document Published"),
     ("DOCUMENT_UNPUBLISHED", "Document Unpublished"),
+    ("DOCUMENT_DELETED", "Document Deleted"),
     ("PRODUCT_CREATED", "Product Created"),
     ("PRODUCT_UPDATED", "Product Updated"),
     ("PRODUCT_UNPUBLISHED", "Product Unpublished"),
@@ -1323,13 +1379,83 @@ ACTIVITY_ACTION_CHOICES = [
 _ACTIVITY_ACTION_LABELS = dict(ACTIVITY_ACTION_CHOICES)
 
 
-def _record_activity_event(actor, action, details):
-    """Persist an immutable system/configuration activity log entry."""
-    return ActivityEvent.objects.create(
+def _record_activity_event(
+    actor, action, details, countries=None, document_id=None
+):
+    """Persist an immutable activity log entry with optional document and country scope."""
+    event = ActivityEvent.objects.create(
         actor=actor if getattr(actor, "is_authenticated", False) else None,
         action=action,
         details=details,
+        document_id=document_id,
     )
+    if countries:
+        event.countries.set(countries)
+    return event
+
+
+def _document_activity_countries(doc, fallback_actor=None):
+    """Resolve Country objects associated with a regulatory Document."""
+    if doc.country_id and doc.country:
+        return [doc.country]
+    if doc.product_id and doc.product:
+        return list(doc.product.countries.all())
+    if doc.package_id and doc.package:
+        return list(doc.package.countries.all())
+    if doc.created_by_id and doc.created_by:
+        countries = list(doc.created_by.countries.all())
+        if countries:
+            return countries
+    if fallback_actor is not None and getattr(fallback_actor, "is_authenticated", False):
+        return list(fallback_actor.countries.all())
+    return []
+
+
+def _document_country_suffix(doc):
+    return f" for {doc.country.name} ({doc.country.code})" if doc.country else ""
+
+
+def _ensure_legacy_document_activity(doc):
+    """
+    Backfill upload/publish audit events for legacy Documents before appending
+    new edit/status events so prior history is never lost.
+    """
+    if ActivityEvent.objects.filter(document_id=doc.pk).exists():
+        return
+    doc_countries = _document_activity_countries(doc)
+    country_suffix = _document_country_suffix(doc)
+    upload_actor = doc.created_by or doc.updated_by
+    upload_event = _record_activity_event(
+        upload_actor,
+        "DOCUMENT_UPLOADED",
+        f"Uploaded '{doc.title}' ({doc.doc_type_id}){country_suffix} — Not Published",
+        countries=doc_countries,
+        document_id=doc.pk,
+    )
+    ActivityEvent.objects.filter(pk=upload_event.pk).update(created_at=doc.created_at)
+
+    if doc.status == Document.Status.PUBLISHED:
+        pub_actor = doc.reviewed_by or doc.updated_by or doc.created_by
+        pub_event = _record_activity_event(
+            pub_actor,
+            "DOCUMENT_PUBLISHED",
+            f"Published '{doc.title}' ({doc.doc_type_id}){country_suffix}",
+            countries=doc_countries,
+            document_id=doc.pk,
+        )
+        ActivityEvent.objects.filter(pk=pub_event.pk).update(
+            created_at=doc.published_at or doc.updated_at
+        )
+    elif doc.status == Document.Status.UNPUBLISHED and doc.reviewed_by is not None:
+        unpub_actor = doc.reviewed_by or doc.updated_by or doc.created_by
+        unpub_event = _record_activity_event(
+            unpub_actor,
+            "DOCUMENT_UNPUBLISHED",
+            f"Unpublished '{doc.title}' ({doc.doc_type_id}){country_suffix}",
+            countries=doc_countries,
+            document_id=doc.pk,
+        )
+        ActivityEvent.objects.filter(pk=unpub_event.pk).update(created_at=doc.updated_at)
 
 
 def _format_event_countries(countries, allowed_codes=None):
@@ -1423,18 +1549,34 @@ def _collect_activity_events(user, is_global, selected_country_code, per_source_
         .prefetch_related("countries")
         .order_by("-updated_at")
     )
-    if target_country_codes is None:
-        act_system_events = ActivityEvent.objects.select_related("actor").order_by(
-            "-created_at"
-        )
+    act_system_events = (
+        ActivityEvent.objects.select_related("actor")
+        .prefetch_related("countries")
+        .order_by("-created_at")
+    )
+    if target_country_codes is not None:
+        if is_admin_viewer:
+            act_system_events = act_system_events.filter(
+                countries__code__in=target_country_codes
+            ).distinct()
+        else:
+            act_system_events = act_system_events.filter(
+                Q(actor=user)
+                & (
+                    Q(countries__code__in=target_country_codes)
+                    | Q(countries__isnull=True)
+                )
+            ).distinct()
     elif not is_admin_viewer:
-        act_system_events = (
-            ActivityEvent.objects.select_related("actor")
-            .filter(actor=user)
-            .order_by("-created_at")
+        act_system_events = act_system_events.filter(actor=user)
+
+    tracked_doc_ids = set(
+        ActivityEvent.objects.filter(document_id__isnull=False).values_list(
+            "document_id", flat=True
         )
-    else:
-        act_system_events = ActivityEvent.objects.none()
+    )
+    if tracked_doc_ids:
+        act_docs = act_docs.exclude(pk__in=tracked_doc_ids)
 
     if target_country_codes is not None:
         act_docs = act_docs.filter(
@@ -1679,11 +1821,14 @@ def _collect_activity_events(user, is_global, selected_country_code, per_source_
         )
 
     for ev in act_system_events:
+        ev_countries = list(ev.countries.all())
         _append_event(
             ev.created_at,
             ev.actor,
             ev.action,
-            "Global",
+            _format_event_countries(ev_countries, allowed_codes_set)
+            if ev_countries
+            else "Global",
             ev.details,
         )
 
@@ -1695,6 +1840,7 @@ def _collect_activity_events(user, is_global, selected_country_code, per_source_
 
 
 @login_required
+@never_cache
 def dashboard_view(request):
     """Render the operational compliance dashboard using permission-based RBAC."""
     user = request.user
@@ -2325,6 +2471,7 @@ def user_resend_invite_view(request, user_id):
 
 
 @login_required
+@never_cache
 def products_view(request):
     """Products Catalog scoped to assigned countries (with visibility filter for managers)."""
     if not _can_view_products(request.user):
@@ -2382,6 +2529,14 @@ def products_view(request):
             mappings if can_manage_catalog else [m for m in mappings if m.is_published]
         )
 
+    _, catalog_fingerprint = _product_catalog_snapshot(
+        request.user,
+        ctx["is_global"],
+        ctx["selected_country_code"],
+        visibility=visibility,
+        category_code=selected_category,
+    )
+
     ctx.update(
         {
             "products": products_list,
@@ -2392,12 +2547,41 @@ def products_view(request):
             "can_manage_catalog": can_manage_catalog,
             "visibility": visibility,
             "show_countries": _has_multiple_countries(request.user),
+            "catalog_fingerprint": catalog_fingerprint,
         }
     )
     return render(request, "portal/products.html", ctx)
 
 
 @login_required
+@never_cache
+def products_availability_view(request):
+    """Return currently accessible product slugs and catalog fingerprint for live sync."""
+    if not _can_view_products(request.user):
+        raise PermissionDenied
+
+    is_global = _is_global_scope(request.user)
+    workspace_countries = _user_assignable_countries(request.user, is_global=is_global)
+    selected_country_code = _resolve_selected_country_code(request, workspace_countries)
+    visibility = request.GET.get("visibility", "all")
+    category_code = (request.GET.get("category") or "").strip()
+    visible_slugs, fingerprint = _product_catalog_snapshot(
+        request.user,
+        is_global,
+        selected_country_code,
+        visibility=visibility,
+        category_code=category_code,
+    )
+    return JsonResponse(
+        {
+            "visible_slugs": visible_slugs,
+            "fingerprint": fingerprint,
+        }
+    )
+
+
+@login_required
+@never_cache
 def product_detail_view(request, slug):
     """Product detail view showing instructions, packaging sizes, and country-scoped docs."""
     if not _can_view_products(request.user):
@@ -2411,7 +2595,14 @@ def product_detail_view(request, slug):
         ctx["selected_country_code"],
         active_only=not can_manage_catalog,
     )
-    product = get_object_or_404(scoped_products, slug=slug)
+    product = scoped_products.filter(slug=slug).first()
+    if product is None:
+        return render(
+            request,
+            "portal/product_not_found.html",
+            {**ctx, "requested_slug": slug},
+            status=404,
+        )
 
     can_see_non_published = (
         ctx["is_global"]
@@ -2565,12 +2756,20 @@ def _apply_document_status(document, target_status, actor):
                     .exclude(pk=document.pk)
                 )
                 for prev in conflicts:
+                    _ensure_legacy_document_activity(prev)
                     prev.status = Document.Status.UNPUBLISHED
                     prev.published_at = None
                     prev.reviewed_by = actor
                     prev.updated_by = actor
                     prev.save()
                     replaced_titles.append(prev.title)
+                    _record_activity_event(
+                        actor,
+                        "DOCUMENT_UNPUBLISHED",
+                        f"Unpublished '{prev.title}' ({prev.doc_type_id}){_document_country_suffix(prev)}",
+                        countries=_document_activity_countries(prev, fallback_actor=actor),
+                        document_id=prev.pk,
+                    )
             if document.status != Document.Status.PUBLISHED or document.published_at is None:
                 document.published_at = timezone.now()
             document.reviewed_by = actor
@@ -2587,6 +2786,7 @@ def _apply_document_status(document, target_status, actor):
 
 
 @login_required
+@never_cache
 def documents_view(request):
     """Documents Library scoped by permission: own uploads for Suppliers, entity scope for DM/BU, published for Customers."""
     if not _can_view_documents(request.user):
@@ -2657,6 +2857,19 @@ def documents_view(request):
         _attach_publish_conflicts(docs_qs) if can_publish_docs else docs_qs
     )
 
+    visible_product_ids = (
+        set(
+            _scoped_products_queryset(
+                request.user,
+                ctx["is_global"],
+                ctx["selected_country_code"],
+                active_only=not _can_manage_catalog_visibility(request.user),
+            ).values_list("pk", flat=True)
+        )
+        if _can_view_products(request.user)
+        else set()
+    )
+
     ctx.update(
         {
             "documents": documents_list,
@@ -2672,6 +2885,7 @@ def documents_view(request):
             "can_see_non_published": can_see_non_published,
             "is_uploader_only": is_uploader_only,
             "search_query": search_query,
+            "visible_product_ids": visible_product_ids,
         }
     )
     return render(request, "portal/documents.html", ctx)
@@ -2828,6 +3042,13 @@ def document_upload_view(request):
             created_by=request.user,
             updated_by=request.user,
         )
+        _record_activity_event(
+            request.user,
+            "DOCUMENT_UPLOADED",
+            f"Uploaded '{doc.title}' ({doc.doc_type.code}){_document_country_suffix(doc)} — Not Published",
+            countries=_document_activity_countries(doc, fallback_actor=request.user),
+            document_id=doc.pk,
+        )
         messages.success(
             request,
             f"Uploaded '{doc.title}' ({doc.doc_type.code}) as Not Published.",
@@ -2877,16 +3098,79 @@ def document_edit_view(request, slug):
 
     if request.method == "POST" and form.is_valid():
         cd = form.cleaned_data
+        _ensure_legacy_document_activity(document)
+        before_state = {
+            "doc_type_id": document.doc_type_id,
+            "title": document.title,
+            "product_id": document.product_id,
+            "package_id": document.package_id,
+            "country_id": document.country_id,
+            "batch_number": document.batch_number,
+            "status": document.status,
+        }
+        replaced_file = bool(cd.get("file"))
         document.doc_type = cd["doc_type"]
         document.title = cd["title"]
         document.product = cd.get("product")
         document.package = cd.get("package")
         document.country = cd.get("country")
         document.batch_number = cd.get("batch_number", "")
-        if cd.get("file"):
+        if replaced_file:
             document.file = cd["file"]
         target_status = cd.get("status") or document.status
         replaced = _apply_document_status(document, target_status, request.user)
+
+        changed_parts = []
+        if replaced_file:
+            changed_parts.append("PDF file")
+        if document.title != before_state["title"]:
+            changed_parts.append("Title")
+        if document.doc_type_id != before_state["doc_type_id"]:
+            changed_parts.append("Document Type")
+        if document.product_id != before_state["product_id"]:
+            changed_parts.append("Product")
+        if document.package_id != before_state["package_id"]:
+            changed_parts.append("Packaging")
+        if document.country_id != before_state["country_id"]:
+            changed_parts.append("Country")
+        if document.batch_number != before_state["batch_number"]:
+            changed_parts.append("Batch No.")
+
+        doc_countries = _document_activity_countries(document, fallback_actor=request.user)
+        country_suffix = _document_country_suffix(document)
+        status_changed = document.status != before_state["status"]
+        if changed_parts or not status_changed:
+            change_note = (
+                f" — Changed: {', '.join(changed_parts)}"
+                if changed_parts
+                else ""
+            )
+            _record_activity_event(
+                request.user,
+                "DOCUMENT_UPDATED",
+                f"Updated '{document.title}' ({document.doc_type.code}){country_suffix}{change_note}",
+                countries=doc_countries,
+                document_id=document.pk,
+            )
+        if status_changed:
+            status_action = (
+                "DOCUMENT_PUBLISHED"
+                if document.status == Document.Status.PUBLISHED
+                else "DOCUMENT_UNPUBLISHED"
+            )
+            status_verb = (
+                "Published"
+                if document.status == Document.Status.PUBLISHED
+                else "Unpublished"
+            )
+            _record_activity_event(
+                request.user,
+                status_action,
+                f"{status_verb} '{document.title}' ({document.doc_type.code}){country_suffix}",
+                countries=doc_countries,
+                document_id=document.pk,
+            )
+
         if replaced:
             messages.success(
                 request,
@@ -2929,7 +3213,25 @@ def document_status_view(request, doc_id):
             else Document.Status.PUBLISHED
         )
 
+    _ensure_legacy_document_activity(document)
     replaced = _apply_document_status(document, target_status, request.user)
+    status_action = (
+        "DOCUMENT_PUBLISHED"
+        if target_status == Document.Status.PUBLISHED
+        else "DOCUMENT_UNPUBLISHED"
+    )
+    status_verb = (
+        "Published"
+        if target_status == Document.Status.PUBLISHED
+        else "Unpublished"
+    )
+    _record_activity_event(
+        request.user,
+        status_action,
+        f"{status_verb} '{document.title}' ({document.doc_type_id}){_document_country_suffix(document)}",
+        countries=_document_activity_countries(document, fallback_actor=request.user),
+        document_id=document.pk,
+    )
     if target_status == Document.Status.PUBLISHED:
         if replaced:
             messages.success(
@@ -2952,9 +3254,19 @@ def document_delete_view(request, doc_id):
     is_global = _is_global_scope(request.user)
     scoped_docs = _scoped_documents_queryset(request.user, is_global, "all")
     document = get_object_or_404(scoped_docs, pk=doc_id)
+    _ensure_legacy_document_activity(document)
     title = document.title
     code = document.doc_type_id
+    doc_countries = _document_activity_countries(document, fallback_actor=request.user)
+    country_suffix = _document_country_suffix(document)
     document.delete()
+    _record_activity_event(
+        request.user,
+        "DOCUMENT_DELETED",
+        f"Deleted '{title}' ({code}){country_suffix}",
+        countries=doc_countries,
+        document_id=doc_id,
+    )
     messages.success(request, f"Deleted document '{title}' ({code}).")
     return _safe_next_redirect(request, "documents")
 
@@ -2994,7 +3306,10 @@ def documents_zip_view(request):
         scoped_products = _scoped_products_queryset(
             request.user, is_global, "all", active_only=not can_manage_catalog
         )
-        product = get_object_or_404(scoped_products, pk=product_id)
+        product = scoped_products.filter(pk=product_id).first()
+        if product is None:
+            messages.error(request, "This product is unavailable or has been unpublished.")
+            return redirect("products")
         packaging_ids = list(product.packaging.values_list("pk", flat=True))
         docs = list(
             scoped_docs.filter(
@@ -3966,6 +4281,7 @@ def product_categories_view(request):
 
 
 @login_required
+@never_cache
 def product_category_detail_view(request, slug):
     """Read-only category detail page listing scoped products assigned to this category."""
     if _is_customer_user(request.user) or not (
@@ -4041,6 +4357,15 @@ def product_category_detail_view(request, slug):
         .order_by("name")
     )
 
+    catalog_fingerprint = ""
+    if ctx["can_view_products"]:
+        _, catalog_fingerprint = _product_catalog_snapshot(
+            request.user,
+            ctx["is_global"],
+            ctx["selected_country_code"],
+            category_code=category.code,
+        )
+
     ctx.update(
         {
             "category": category,
@@ -4049,6 +4374,7 @@ def product_category_detail_view(request, slug):
             "back_product": back_product,
             "can_manage_catalog": can_manage_catalog,
             "show_countries": show_countries,
+            "catalog_fingerprint": catalog_fingerprint,
         }
     )
     return render(request, "portal/product_category_detail.html", ctx)
@@ -4121,6 +4447,7 @@ def product_packaging_view(request):
 
 
 @login_required
+@never_cache
 @permission_required("portal.view_productpackaging", raise_exception=True)
 def product_packaging_detail_view(request, slug):
     """Read-only packaging detail page listing all scoped documents linked to this packaging."""
@@ -4150,7 +4477,10 @@ def product_packaging_detail_view(request, slug):
     back_product_ref = request.GET.get("product", "").strip()
     if back_product_ref and _can_view_products(request.user):
         scoped_products = _scoped_products_queryset(
-            request.user, ctx["is_global"], "all", active_only=False
+            request.user,
+            ctx["is_global"],
+            "all",
+            active_only=not _can_manage_catalog_visibility(request.user),
         )
         back_product = scoped_products.filter(slug=back_product_ref).first()
 
@@ -4373,7 +4703,14 @@ def product_edit_view(request, slug):
     scoped_products = _scoped_products_queryset(
         request.user, ctx["is_global"], "all", active_only=False
     )
-    product = get_object_or_404(scoped_products, slug=slug)
+    product = scoped_products.filter(slug=slug).first()
+    if product is None:
+        return render(
+            request,
+            "portal/product_not_found.html",
+            {**ctx, "requested_slug": slug},
+            status=404,
+        )
     countries_qs, categories_qs, packaging_qs = _product_form_querysets(request.user)
     scoped_country_ids = (
         None if ctx["is_global"] else set(countries_qs.values_list("pk", flat=True))

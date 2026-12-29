@@ -1,0 +1,19 @@
+{% extends "portal/base.html" %}
+
+{% block title %}Page Not Found — CANNA LP Portal{% endblock %}
+{% block card_width %}max-w-lg{% endblock %}
+{% block heading %}Page Not Found{% endblock %}
+{% block subheading %}
+<p class="mt-2 text-sm text-[#408E86]">
+  The requested page or resource is unavailable, unpublished, or has been removed.
+</p>
+{% endblock %}
+
+{% block content %}
+<div class="flex justify-center">
+  <a href="{% url 'home' %}"
+    class="inline-flex items-center justify-center px-4 py-2.5 rounded bg-[#00685E] hover:bg-[#00443D] text-sm font-semibold text-white transition-colors">
+    Return to Portal
+  </a>
+</div>
+{% endblock %}

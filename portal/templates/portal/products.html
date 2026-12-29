@@ -3,7 +3,16 @@
 {% block title %}Products Catalog — CANNA LP Portal{% endblock %}
 
 {% block content %}
-<div class="space-y-6">
+<div class="space-y-6"
+  data-product-sync
+  data-sync-mode="list"
+  data-catalog-fingerprint="{{ catalog_fingerprint }}"
+  data-availability-url="{% url 'products_availability' %}?visibility={{ visibility|urlencode }}{% if selected_country_code != 'all' %}&amp;country={{ selected_country_code|urlencode }}{% endif %}{% if selected_category %}&amp;category={{ selected_category|urlencode }}{% endif %}">
+  <div id="catalog-live-notice" role="status"
+    class="hidden rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+    <span id="catalog-live-notice-text"></span>
+  </div>
+
   <!-- Page Header -->
   <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
     <div>
@@ -125,7 +134,7 @@
   {% else %}
   <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
     {% for product in products %}
-    <article class="canna-card overflow-hidden flex flex-col hover:border-slate-300 transition-colors">
+    <article data-product-slug="{{ product.slug }}" class="canna-card overflow-hidden flex flex-col hover:border-slate-300 transition-colors">
       <a href="{% url 'product_detail' product.slug %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}" aria-label="View {{ product.name }}"
         class="block relative h-44 bg-slate-100 overflow-hidden group">
         {% if product.image %}
@@ -241,4 +250,5 @@
   </div>
   {% endif %}
 </div>
+{% include "portal/_product_live_sync.html" %}
 {% endblock %}

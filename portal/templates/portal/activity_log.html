@@ -127,7 +127,7 @@
               {% endif %}
             </td>
             <td class="py-3.5 px-4 whitespace-nowrap">
-              <span class="inline-flex items-center px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold {% if 'PUBLISHED' in entry.action or 'APPROVED' in entry.action or 'RELEASED' in entry.action %}bg-emerald-50 text-emerald-700 border border-emerald-200{% elif 'FAILED' in entry.action or 'REJECTED' in entry.action or 'QUARANTINED' in entry.action %}bg-red-50 text-red-700 border border-red-200{% elif 'UNPUBLISHED' in entry.action or 'ARCHIVED' in entry.action or 'DEACTIVATED' in entry.action %}bg-amber-50 text-amber-800 border border-amber-200{% else %}bg-slate-100 text-slate-700 border border-slate-200{% endif %}">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold {% if 'PUBLISHED' in entry.action or 'APPROVED' in entry.action or 'RELEASED' in entry.action %}bg-emerald-50 text-emerald-700 border border-emerald-200{% elif 'FAILED' in entry.action or 'REJECTED' in entry.action or 'QUARANTINED' in entry.action or 'DELETED' in entry.action %}bg-red-50 text-red-700 border border-red-200{% elif 'UNPUBLISHED' in entry.action or 'ARCHIVED' in entry.action or 'DEACTIVATED' in entry.action %}bg-amber-50 text-amber-800 border border-amber-200{% else %}bg-slate-100 text-slate-700 border border-slate-200{% endif %}">
                 {{ entry.action }}
               </span>
             </td>

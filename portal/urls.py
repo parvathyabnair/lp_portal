@@ -7,6 +7,7 @@ urlpatterns = [
     path("dashboard/", views.dashboard_view, name="dashboard"),
     path("search/", views.global_search_view, name="global_search"),
     path("products/", views.products_view, name="products"),
+    path("products/availability/", views.products_availability_view, name="products_availability"),
     path("products/create/", views.product_create_view, name="product_create"),
     path("products/categories/", views.product_categories_view, name="product_categories"),
     path(

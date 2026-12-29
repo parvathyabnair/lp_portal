@@ -193,9 +193,13 @@
             </td>
             <td class="py-3 px-3 text-xs text-slate-700 max-w-[160px]">
               {% if doc.product %}
+                {% if doc.product_id in visible_product_ids %}
                 <a href="{% url 'product_detail' doc.product.slug %}" class="font-medium text-[#00685E] hover:underline">
                   {{ doc.product.name }}
                 </a>
+                {% else %}
+                <span class="font-medium text-slate-700">{{ doc.product.name }}</span>
+                {% endif %}
               {% endif %}
               {% if doc.package %}
                 <span class="text-slate-500">{% if doc.product %} · {% endif %}{{ doc.package.name }}</span>

@@ -48,18 +48,18 @@
 
     {% if is_edit and document.file %}
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-md border border-slate-200 bg-slate-50">
-      <div>
+      <div class="min-w-0 flex-1">
         <div class="text-xs font-semibold text-slate-700">Current Attached PDF</div>
-        <div class="mt-0.5 text-xs font-mono text-slate-600">{{ document.filename }}</div>
+        <div class="mt-0.5 text-xs font-mono text-slate-600 truncate" title="{{ document.filename }}">{{ document.filename }}</div>
       </div>
-      <div class="flex items-center gap-3 text-xs font-semibold shrink-0">
+      <div class="flex items-center flex-wrap gap-3 text-xs font-semibold shrink-0">
         <a href="{% url 'document_preview' document.slug %}"
           data-pdf-viewer
           data-pdf-title="{{ document.title }}"
           data-pdf-download="{% url 'document_download' document.slug %}"
-          class="text-[#00685E] hover:underline">Preview Inline</a>
+          class="text-[#00685E] hover:underline whitespace-nowrap">Preview Inline</a>
         <a href="{% url 'document_download' document.slug %}"
-          class="text-slate-700 hover:underline">Download PDF</a>
+          class="text-slate-700 hover:underline whitespace-nowrap">Download PDF</a>
       </div>
     </div>
     {% endif %}
@@ -235,9 +235,9 @@
     const choosePdfBtn = document.getElementById("choose-pdf-btn");
 
     if (titleInput) {
-      titleInput.dataset.autoFilled = titleInput.value.trim() === "" ? "1" : "0";
+      titleInput.dataset.userEdited = "0";
       titleInput.addEventListener("input", () => {
-        titleInput.dataset.autoFilled = titleInput.value.trim() === "" ? "1" : "0";
+        titleInput.dataset.userEdited = titleInput.value.trim() === "" ? "0" : "1";
       });
     }
 
@@ -264,9 +264,9 @@
         dropzone.classList.add("border-[#00685E]", "bg-teal-50/40");
         dropzone.classList.remove("border-slate-300");
       }
-      if (titleInput && (titleInput.value.trim() === "" || titleInput.dataset.autoFilled === "1")) {
+      if (titleInput && (titleInput.value.trim() === "" || titleInput.dataset.userEdited !== "1")) {
         titleInput.value = file.name.replace(/\.pdf$/i, "");
-        titleInput.dataset.autoFilled = "1";
+        titleInput.dataset.userEdited = "0";
       }
     }
 

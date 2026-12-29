@@ -1534,7 +1534,7 @@ class SeedPortalAndPermissionsTests(TestCase):
             resp = self.client.get(reverse(url_name))
             self.assertEqual(resp.status_code, 200)
             self.assertContains(resp, "bg-angle-element-left.svg")
-            self.assertContains(resp, "bg angle element.svg")
+            self.assertContains(resp, "bg%20angle%20element.svg")
             self.assertContains(resp, 'class="canna-bg-angle-left"')
             self.assertContains(resp, 'class="canna-bg-angle-right"')
 
@@ -1542,7 +1542,7 @@ class SeedPortalAndPermissionsTests(TestCase):
         for url_name in ("signup", "password_reset"):
             resp = self.client.get(reverse(url_name))
             self.assertEqual(resp.status_code, 200)
-            self.assertContains(resp, "bg angle element.svg")
+            self.assertContains(resp, "bg%20angle%20element.svg")
             self.assertContains(resp, 'class="canna-bg-angle-left-corner"')
             self.assertContains(resp, 'class="canna-bg-angle-right"')
 
@@ -2284,6 +2284,8 @@ class DocumentUploadAndMappingTests(TestCase):
         edit_get = self.client.get(reverse("document_edit", args=[doc_s1.slug]))
         self.assertEqual(edit_get.status_code, 200)
         self.assertContains(edit_get, "initial.pdf")
+        self.assertContains(edit_get, 'class="min-w-0 flex-1"')
+        self.assertContains(edit_get, 'titleInput.dataset.userEdited = "0"')
 
         bad_replace = self.client.post(
             reverse("document_edit", args=[doc_s1.slug]),
@@ -3053,6 +3055,84 @@ class ActivityLogTests(TestCase):
             dash_resp,
             "Rejected registration for rejected_with_reason@northstar.ca — Reason: Missing LP license verification document",
         )
+
+    def test_activity_log_tracks_document_edits_for_respective_user(self):
+        # Grant BU User change_document so BU User can edit alongside DM and Global Admin
+        change_doc_perm = Permission.objects.get(
+            content_type__app_label="portal", codename="change_document"
+        )
+        self.bu_ca.user_permissions.add(change_doc_perm)
+
+        # 1. Global Admin edits an already-published CA document (previously created by supplier/DM)
+        self.client.force_login(self.global_admin)
+        ga_edit = self.client.post(
+            reverse("document_edit", args=[self.doc_ca.slug]),
+            {
+                "doc_type": "SDS",
+                "title": "CA_Terra_Vega_SDS_AdminEdit",
+                "product": str(self.prod_ca.pk),
+                "country": "CA",
+                "status": Document.Status.PUBLISHED,
+                "file": SimpleUploadedFile(
+                    "ca_sds_v2.pdf", b"%PDF-1.4 V2", content_type="application/pdf"
+                ),
+            },
+        )
+        self.assertRedirects(ga_edit, reverse("documents"))
+
+        # 2. DM User (CA) edits the same published document (title change while staying Published)
+        self.client.force_login(self.dm_ca)
+        dm_edit = self.client.post(
+            reverse("document_edit", args=[self.doc_ca.slug]),
+            {
+                "doc_type": "SDS",
+                "title": "CA_Terra_Vega_SDS_DMEdit",
+                "product": str(self.prod_ca.pk),
+                "country": "CA",
+                "status": Document.Status.PUBLISHED,
+            },
+        )
+        self.assertRedirects(dm_edit, reverse("documents"))
+
+        # DM's own activity log shows DM's DOCUMENT_UPDATED edit (not GA's edit or BU's events)
+        dm_log = self.client.get(reverse("activity_log"))
+        self.assertEqual(dm_log.status_code, 200)
+        self.assertContains(dm_log, "DOCUMENT_UPDATED")
+        self.assertContains(dm_log, "CA_Terra_Vega_SDS_DMEdit")
+        self.assertContains(dm_log, "Changed: Title")
+        self.assertNotContains(dm_log, "CA_Terra_Vega_SDS_AdminEdit")
+
+        # BU User edits the document too -> appears in BU User's own activity log (and not DM's)
+        self.client.force_login(self.bu_ca)
+        bu_edit = self.client.post(
+            reverse("document_edit", args=[self.doc_ca.slug]),
+            {
+                "doc_type": "SDS",
+                "title": "CA_Terra_Vega_SDS_BUEdit",
+                "product": str(self.prod_ca.pk),
+                "country": "CA",
+                "status": Document.Status.PUBLISHED,
+            },
+        )
+        self.assertRedirects(bu_edit, reverse("documents"))
+
+        bu_log = self.client.get(reverse("activity_log"))
+        self.assertContains(bu_log, "DOCUMENT_UPDATED")
+        self.assertContains(bu_log, "CA_Terra_Vega_SDS_BUEdit")
+        self.assertNotContains(bu_log, "CA_Terra_Vega_SDS_DMEdit")
+        self.assertNotContains(bu_log, "CA_Terra_Vega_SDS_AdminEdit")
+
+        # Global Admin sees all edits across users and can filter by action & country
+        self.client.force_login(self.global_admin)
+        ga_updated = self.client.get(
+            reverse("activity_log"),
+            {"action": "DOCUMENT_UPDATED", "country": "CA"},
+        )
+        self.assertEqual(ga_updated.status_code, 200)
+        self.assertContains(ga_updated, "CA_Terra_Vega_SDS_AdminEdit")
+        self.assertContains(ga_updated, "Changed: PDF file, Title")
+        self.assertContains(ga_updated, "CA_Terra_Vega_SDS_DMEdit")
+        self.assertContains(ga_updated, "CA_Terra_Vega_SDS_BUEdit")
 
 
 class SupplierBatchesMenuTests(TestCase):
@@ -4230,9 +4310,15 @@ class ProductCountryScopingAndMigrationTests(TestCase):
             ProductCountry.objects.get(product=staged, country=self.country_de).is_published
         )
         self.client.force_login(self.cust_ca)
-        self.assertEqual(
-            self.client.get(reverse("product_detail", args=[staged.slug])).status_code, 404
-        )
+        blocked_resp = self.client.get(reverse("product_detail", args=[staged.slug]))
+        self.assertEqual(blocked_resp.status_code, 404)
+        self.assertContains(blocked_resp, "Product Not Found", status_code=404)
+        self.assertContains(blocked_resp, "Back to Products", status_code=404)
+        self.assertIn("no-store", blocked_resp.get("Cache-Control", ""))
+
+        avail_after_unpub = self.client.get(reverse("products_availability"))
+        self.assertEqual(avail_after_unpub.status_code, 200)
+        self.assertNotIn(staged.slug, avail_after_unpub.json()["visible_slugs"])
 
         # Re-publishing main switch turns Product.is_active=True, NOT countries (stays Unpublished)
         self.client.force_login(global_admin)
@@ -4324,6 +4410,25 @@ class ProductCountryScopingAndMigrationTests(TestCase):
             self.client.get(reverse("products"), {"visibility": "unpublished"}),
             "CANNA Coco HC A",
         )
+
+        # Live availability fingerprint changes when a published product is unpublished or deleted
+        self.client.post(reverse("product_country_toggle", args=[staged.slug, "CA"]), follow=True)
+        self.client.force_login(self.cust_ca)
+        prod_page = self.client.get(reverse("products"))
+        self.assertIn("no-store", prod_page.get("Cache-Control", ""))
+        self.assertContains(prod_page, "data-product-sync")
+        avail_pub = self.client.get(reverse("products_availability")).json()
+        self.assertIn(staged.slug, avail_pub["visible_slugs"])
+
+        self.client.force_login(global_admin)
+        self.client.post(reverse("product_delete", args=[staged.pk]), follow=True)
+        self.client.force_login(self.cust_ca)
+        avail_del = self.client.get(reverse("products_availability")).json()
+        self.assertNotIn(staged.slug, avail_del["visible_slugs"])
+        self.assertNotEqual(avail_pub["fingerprint"], avail_del["fingerprint"])
+        del_detail = self.client.get(reverse("product_detail", args=[staged.slug]))
+        self.assertEqual(del_detail.status_code, 404)
+        self.assertContains(del_detail, "Product Not Found", status_code=404)
 
 
 class DjangoQ2CronTests(TestCase):

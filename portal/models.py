@@ -331,7 +331,7 @@ class Product(AuditModel, SluggedModel):
     usage_instructions = models.TextField(blank=True)
     image = models.ImageField(upload_to="products/", null=True, blank=True)
     is_active = models.BooleanField(default=True, db_index=True)
-    RESERVED_SLUGS = frozenset({"create", "categories", "packaging"})
+    RESERVED_SLUGS = frozenset({"create", "categories", "packaging", "availability"})
 
     class Meta:
         db_table = "products"
@@ -660,7 +660,7 @@ class PortalSettings(AuditModel):
 
 
 class ActivityEvent(models.Model):
-    """Immutable audit log entries for portal settings, email config, and scheduled jobs."""
+    """Immutable audit log entries for document actions, portal settings, email config, and scheduled jobs."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     actor = models.ForeignKey(
@@ -672,6 +672,12 @@ class ActivityEvent(models.Model):
     )
     action = models.CharField(max_length=64, db_index=True)
     details = models.TextField()
+    document_id = models.UUIDField(null=True, blank=True, db_index=True)
+    countries = models.ManyToManyField(
+        Country,
+        blank=True,
+        related_name="activity_events",
+    )
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:

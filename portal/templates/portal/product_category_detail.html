@@ -3,7 +3,18 @@
 {% block title %}{{ category.name }} ({{ category.code }}) — CANNA LP Portal{% endblock %}
 
 {% block content %}
-<div class="space-y-6">
+<div class="space-y-6"
+  {% if can_view_products %}
+  data-product-sync
+  data-sync-mode="list"
+  data-catalog-fingerprint="{{ catalog_fingerprint }}"
+  data-availability-url="{% url 'products_availability' %}?category={{ category.code|urlencode }}{% if selected_country_code != 'all' %}&amp;country={{ selected_country_code|urlencode }}{% endif %}"
+  {% endif %}>
+  <div id="catalog-live-notice" role="status"
+    class="hidden rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+    <span id="catalog-live-notice-text"></span>
+  </div>
+
   <!-- Top Navigation -->
   <div class="flex items-center gap-4 flex-wrap">
     {% if back_product %}
@@ -92,7 +103,7 @@
         </thead>
         <tbody class="divide-y divide-slate-100 text-sm">
           {% for prod in category_products %}
-          <tr class="hover:bg-slate-50/80 transition-colors">
+          <tr data-product-slug="{{ prod.slug }}" class="hover:bg-slate-50/80 transition-colors">
             <td class="py-3.5 px-6">
               <a href="{% url 'product_detail' prod.slug %}{% if selected_country_code != 'all' %}?country={{ selected_country_code|urlencode }}{% endif %}"
                 class="font-semibold text-slate-900 hover:text-[#00685E] hover:underline">
@@ -147,4 +158,7 @@
     {% endif %}
   </section>
 </div>
+{% if can_view_products %}
+{% include "portal/_product_live_sync.html" %}
+{% endif %}
 {% endblock %}

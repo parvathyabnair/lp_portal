@@ -1,0 +1,84 @@
+<script>
+  (() => {
+    const syncRoot = document.querySelector("[data-product-sync]");
+    if (!syncRoot) return;
+
+    const availabilityUrl = syncRoot.getAttribute("data-availability-url");
+    if (!availabilityUrl) return;
+
+    const mode = syncRoot.getAttribute("data-sync-mode") || "list";
+    const detailSlug = syncRoot.getAttribute("data-detail-slug") || "";
+    const initialFingerprint = syncRoot.getAttribute("data-catalog-fingerprint") || "";
+    const noticeBanner = document.getElementById("catalog-live-notice");
+    const noticeText = document.getElementById("catalog-live-notice-text");
+    const noticeStorageKey = "canna_catalog_notice";
+
+    if (noticeBanner && noticeText) {
+      const pendingNotice = sessionStorage.getItem(noticeStorageKey);
+      if (pendingNotice) {
+        sessionStorage.removeItem(noticeStorageKey);
+        noticeText.textContent = pendingNotice;
+        noticeBanner.classList.remove("hidden");
+      }
+    }
+
+    let checking = false;
+    let lastCheckedAt = 0;
+
+    async function checkProductAvailability(force = false) {
+      if (document.visibilityState === "hidden" && !force) return;
+      const now = Date.now();
+      if (checking || (!force && now - lastCheckedAt < 1000)) return;
+      checking = true;
+      lastCheckedAt = now;
+      try {
+        const resp = await fetch(availabilityUrl, {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+        });
+        if (!resp.ok || resp.redirected) return;
+        const contentType = resp.headers.get("content-type") || "";
+        if (!contentType.includes("application/json")) return;
+        const data = await resp.json();
+        const visibleSlugs = Array.isArray(data.visible_slugs) ? data.visible_slugs : null;
+        if (!visibleSlugs) return;
+
+        if (mode === "detail") {
+          if (detailSlug && !visibleSlugs.includes(detailSlug)) {
+            window.location.reload();
+          }
+          return;
+        }
+
+        if (data.fingerprint && initialFingerprint && data.fingerprint !== initialFingerprint) {
+          const visibleSet = new Set(visibleSlugs);
+          const renderedSlugs = Array.from(document.querySelectorAll("[data-product-slug]")).map((el) =>
+            el.getAttribute("data-product-slug")
+          );
+          const lostProduct = renderedSlugs.some((slug) => slug && !visibleSet.has(slug));
+          if (lostProduct) {
+            sessionStorage.setItem(
+              noticeStorageKey,
+              "One or more products were unpublished or removed and are no longer available."
+            );
+          }
+          window.location.reload();
+        }
+      } catch (_err) {
+        // Ignore transient network errors while polling
+      } finally {
+        checking = false;
+      }
+    }
+
+    window.addEventListener("focus", () => checkProductAvailability());
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") checkProductAvailability();
+    });
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) checkProductAvailability(true);
+    });
+    window.setInterval(() => checkProductAvailability(), 5000);
+  })();
+</script>
